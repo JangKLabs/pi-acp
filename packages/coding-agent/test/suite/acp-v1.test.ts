@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import acp from "../../src/extensions/acp/index.ts";
+import acp, { registerAgent } from "../../src/extensions/acp/index.ts";
+import { acpV1 } from "../../src/extensions/acp/v1.ts";
+import { acpV2 } from "../../src/extensions/acp/v2.ts";
 import { createHarness, getAssistantTexts, type Harness } from "./harness.ts";
 
 describe("ACP virtual model families", () => {
@@ -31,6 +33,43 @@ describe("ACP virtual model families", () => {
 		await session.setModel(v1!);
 		return session;
 	}
+
+	it.each([
+		{ family: acpV1, file: "acp-v1-agent.mjs" },
+		{ family: acpV2, file: "acp-agent.mjs" },
+	])("selects the advertised model before prompting $family.name", async ({ family, file }) => {
+		cwd = mkdtempSync(join(tmpdir(), "pi-acp-catalog-"));
+		const fixture = fileURLToPath(new URL(`../fixtures/${file}`, import.meta.url));
+		const launch = { command: process.execPath, args: [fixture, join(cwd, "cancelled"), "catalog"], cwd };
+		harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					for (const modelId of ["hydrogen", "unavailable"]) {
+						registerAgent(pi, family, modelId, { ...launch, modelId });
+					}
+				},
+			],
+		});
+		const { session } = harness;
+		await session.setModel(session.modelRuntime.getModel(family.provider, "hydrogen")!);
+		await session.prompt("ping");
+		expect(getAssistantTexts(harness)[0]).toContain("hydrogen: ping");
+		await session.setModel(session.modelRuntime.getModel(family.provider, "unavailable")!);
+		await session.prompt("do not send this to the default model");
+		expect(session.messages.at(-1)).toMatchObject({ stopReason: "error", retryable: false });
+	});
+
+	it("registers both families on the same local Roger socket", async () => {
+		cwd = mkdtempSync(join(tmpdir(), "pi-acp-local-"));
+		const local = { peer: "local", dataDir: cwd, socket: join(cwd, "peer.sock"), cwd };
+		const config = JSON.stringify({ worker: local });
+		vi.stubEnv("PI_ACP_V1_AGENTS", config);
+		vi.stubEnv("PI_ACP_AGENTS", config);
+		harness = await createHarness({ extensionFactories: [acp] });
+		for (const provider of ["acp-v1", "acp"]) {
+			expect(harness.session.modelRuntime.getModel(provider, "worker")).toBeDefined();
+		}
+	});
 
 	it("runs the same alias in independent v1 and v2 sessions, without re-executing tools", async () => {
 		const session = await connect();

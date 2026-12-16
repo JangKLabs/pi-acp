@@ -1,0 +1,241 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import * as z from "zod/v4";
+import { getAgentDir } from "../../config.ts";
+import type { ExtensionAPI } from "../../core/extensions/types.ts";
+
+const address = z.string().regex(/^[a-f0-9]{64}$/);
+const group = z.string().regex(/^(?:\*\.)?[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/);
+const settings = z.strictObject({
+	identity: z.union([z.literal("session"), z.literal("shared"), address]).default("session"),
+	nick: z.string().min(1).max(128).default("pi"),
+	groups: z.strictObject({ acp1: group, acp2: group }).default({ acp1: "*.lfg.acp1", acp2: "*.lfg.acp2" }),
+	autoDiscover: z.boolean().default(true),
+	refreshSeconds: z.number().int().min(0).default(30),
+	cwd: z.string().refine(isAbsolute).optional(),
+});
+export type RogerSettings = z.infer<typeof settings>;
+export function readSettings(): RogerSettings {
+	const path = join(getAgentDir(), "roger.json");
+	return settings.parse(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {});
+}
+
+const roster = z.object({
+	self: address,
+	admitted: z.array(address),
+	boards: z.array(
+		z.object({
+			peer: address,
+			board: z.object({
+				addresses: z.array(z.object({ address, connected: z.boolean(), nick: z.string().nullish() })),
+				peers: z.array(z.object({ peer: address, connected: z.boolean() })),
+			}),
+		}),
+	),
+});
+const listing = z.object({
+	host: address,
+	issuer: address,
+	offer: z.string().regex(/^[!-~]{1,128}$/),
+	opening_sha256: address,
+});
+const article = z.object({ from: address, group: z.string(), record: z.object({ body: z.string().optional() }) });
+const decision = z.object({
+	proof: z.object({
+		body: z.object({
+			status: z.literal("opened"),
+			actor: address,
+			host: address,
+			id: z.string(),
+			request_sha256: address,
+		}),
+		request: z.object({ body: z.object({ group: z.string(), body: z.string().optional() }) }),
+	}),
+});
+const advertisedModel = z.object({
+	id: z.string().regex(/^[\w./:+-]{1,256}$/),
+	name: z
+		.string()
+		.trim()
+		.min(1)
+		.max(256)
+		.regex(/^[^\p{Cc}\p{Cf}]+$/u),
+});
+const advertisement = z.object({
+	acp: z.union([z.literal(1), z.literal(2)]),
+	peer: address,
+	id: address,
+	expires_ms: z.number().int(),
+	nick: z.string().nullish(),
+	models: z.array(advertisedModel).optional(),
+});
+
+function decode(raw?: string): unknown {
+	if (!raw) return undefined;
+	try {
+		return JSON.parse(raw);
+	} catch {
+		return undefined;
+	}
+}
+
+export interface Server {
+	id: string;
+	models?: z.infer<typeof advertisedModel>[];
+	peer: string;
+	target: string;
+	local: boolean;
+	version: 1 | 2;
+	name: string;
+	expires: number;
+}
+
+export function readOffer(item: z.infer<typeof article>, raw: unknown, peer: string, version: 1 | 2) {
+	const entry = listing.safeParse(decode(item.record.body)).data;
+	const proof = decision.safeParse(raw).data?.proof;
+	if (
+		!entry ||
+		!proof ||
+		entry.host !== peer ||
+		entry.issuer !== item.from ||
+		proof.body.actor !== entry.issuer ||
+		proof.body.host !== entry.host ||
+		proof.body.id !== entry.offer ||
+		proof.body.request_sha256 !== entry.opening_sha256 ||
+		proof.request.body.group !== item.group
+	)
+		return;
+	const ad = advertisement.safeParse(decode(proof.request.body.body)).data;
+	if (!ad) return { offer: entry.offer };
+	if (ad.acp !== version || ad.peer !== peer || ad.id !== entry.issuer || ad.expires_ms <= Date.now()) return;
+	return { offer: entry.offer, ad };
+}
+
+// Roger locks a mailbox for the lifetime of a command. Serialize calls for this
+// identity and keep its keys outside the pool roger-acp serve can borrow.
+export class Discovery {
+	private readonly subscribed = new Set<string>();
+	private readonly args: string[] = [];
+	private readonly abort = new AbortController();
+	private identity?: string;
+
+	private readonly pi: ExtensionAPI;
+	private readonly config: RogerSettings;
+
+	constructor(pi: ExtensionAPI, config: RogerSettings, session: string) {
+		this.pi = pi;
+		this.config = config;
+		if (config.identity === "session" || config.identity === "shared") {
+			const key = config.identity === "session" ? createHash("sha256").update(session).digest("hex") : "shared";
+			this.args.push("--data-dir", join(getAgentDir(), "roger", key));
+		} else this.identity = config.identity;
+	}
+
+	stop() {
+		this.abort.abort();
+	}
+
+	private async call(...args: string[]): Promise<unknown> {
+		this.abort.signal.throwIfAborted();
+		const result = await this.pi.exec("roger", ["--json", ...this.args, ...args], {
+			timeout: 5000,
+			signal: this.abort.signal,
+			maxBuffer: 8 * 1024 * 1024,
+		});
+		if (result.code !== 0) throw new Error(result.stderr.trim() || "Roger did not respond");
+		return JSON.parse(result.stdout);
+	}
+
+	private async client(...args: string[]) {
+		if (!this.identity) {
+			const saved = z
+				.object({ identities: z.array(z.object({ id: address })) })
+				.parse(await this.call("identity", "list"));
+			this.identity =
+				saved.identities[0]?.id ??
+				z.object({ id: address }).parse(await this.call("identity", "create", "--nick", this.config.nick)).id;
+		}
+		return this.call(...args, "--id", this.identity);
+	}
+
+	async scan() {
+		await this.client("group", "subscriptions");
+		const peers = roster.parse(await this.call("peers"));
+		const home = peers.boards.find((b) => b.peer === peers.self);
+		const live = new Set(
+			home?.board.peers.filter((p) => p.connected && peers.admitted.includes(p.peer)).map((p) => p.peer),
+		);
+		live.add(peers.self);
+		const servers = new Map<string, Server>();
+		const offers: string[] = [];
+		for (const peer of live) {
+			const members = peers.boards.find((b) => b.peer === peer)?.board.addresses ?? [];
+			const local = peer === peers.self;
+			const where = local ? "local" : peer.slice(0, 12);
+			for (const version of [1, 2] as const) {
+				const group = this.config.groups[`acp${version}`];
+				const [owner] = group.split(".");
+				const qualified = address.safeParse(owner).success;
+				if (qualified && owner !== peer) continue;
+				const suffix = qualified ? group.slice(65) : group.replace(/^\*\./, "");
+				const name = `${peer}.${suffix}`;
+				if (!this.subscribed.has(name)) {
+					await this.client("group", "subscribe", "--pattern", name);
+					this.subscribed.add(name);
+				}
+				const groups = z
+					.object({
+						groups: z.array(z.object({ group: z.string(), high_water: z.number() })),
+					})
+					.parse(await this.client("group", "list", "--peer", peer, "--prefix", suffix));
+				const head = groups.groups.find((g) => g.group === name)?.high_water;
+				if (!head) continue;
+				const page = z
+					.object({ articles: z.array(article) })
+					.parse(
+						await this.client(
+							"group",
+							"articles",
+							"--group",
+							name,
+							"--after",
+							String(Math.max(0, head - 50)),
+							"--limit",
+							"50",
+						),
+					);
+				for (const item of page.articles.reverse()) {
+					const entry = listing.safeParse(decode(item.record.body)).data;
+					if (!entry || item.group !== name || entry.host !== peer || entry.issuer !== item.from) continue;
+					const raw = await this.client("op-status", "--host", peer, "--from", item.from, "--op-id", entry.offer);
+					const found = readOffer(item, raw, peer, version);
+					if (!found) continue;
+					const member = members.find((m) => m.address === item.from);
+					const nick = (member?.nick ?? found.ad?.nick ?? "")
+						.replace(/[^\w .-]/g, "")
+						.trim()
+						.slice(0, 48);
+					const label = [nick, item.from.slice(0, 12), where].filter(Boolean).join(" · ");
+					if (!found.ad) {
+						offers.push(`${suffix} · ${label} · ${found.offer}`);
+					} else if (member?.connected) {
+						const key = `v${version}-${item.from.slice(0, 20)}`;
+						if (servers.has(key)) continue;
+						servers.set(key, {
+							id: key,
+							peer,
+							target: item.from,
+							version,
+							local,
+							name: `ACP v${version} · ${label}`,
+							expires: found.ad.expires_ms,
+							models: found.ad.models,
+						});
+					}
+				}
+			}
+		}
+		return { servers: [...servers.values()], offers };
+	}
+}

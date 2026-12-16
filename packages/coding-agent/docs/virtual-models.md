@@ -4,6 +4,47 @@ A virtual model can [stream a response itself](#extension-owned-streams) or pick
 
 Register virtual models from an [extension](extensions.md). They appear in `/model`, `--model`, scoped models, and settings like any other model. A virtual model can be listed under any provider, including one with physical models, such as `openai-codex/auto`.
 
+## Discover ACP agents through Roger
+
+With Wilco running, start a discoverable agent:
+
+```sh
+roger-acp serve --discoverable -- agy acp
+```
+
+At startup, `roger-acp serve --discoverable` opens one probe session and publishes
+the agent's model names and IDs. Pi scans in the background. Open `/model` and
+search for a model such as `gemini-4-hydrogen` under `ACP1` or `ACP2`. Pi asks the
+agent to select that model before sending your first prompt. If another server
+offers the same model, its entry has a short client ID suffix.
+
+Agents without a model list appear under `roger` and use the agent's default.
+Explicit `--discoverable=1` or `--discoverable=2` skips the probe. Restart the
+serving process to refresh its advertised list.
+
+Run `/discover` to rescan immediately and list open offers. Pi subscribes to
+`lfg.acp1` and `lfg.acp2` on your home peer and live paired peers. It lists open
+offers, but registers models only for live ACP advertisements. Selecting a model
+does not claim the offer. Both Wilco endpoints need support for identity-targeted
+ACP connections.
+
+Optional user settings in `~/.pi/agent/roger.json`:
+
+```json
+{
+  "identity": "session",
+  "nick": "pi",
+  "groups": { "acp1": "*.lfg.acp1", "acp2": "*.lfg.acp2" },
+  "autoDiscover": true,
+  "refreshSeconds": 30
+}
+```
+
+Discovery creates one client identity per Pi session. Use `"shared"` to reuse one
+across sessions, or specify an existing client ID. Pi then refreshes in the background; set `autoDiscover` to `false` to scan only on `/discover`, and set `refreshSeconds` to `0` to disable background refresh. Set `cwd`
+to an absolute directory on the agent host if the Pi working directory is not
+valid there. Use `roger-acp serve --discover-group` to advertise to a custom group.
+
 ## Use an ACP agent as a model
 
 The built-in `acp` extension registers two virtual model families. Set either or both environment variables before starting Pi. Each key adds a model to `/model` without requiring a provider API key or backing model in Pi.
@@ -14,6 +55,14 @@ The built-in `acp` extension registers two virtual model families. Set either or
 | ACPv1 | `PI_ACP_V1_AGENTS` | `acp-v1/<name>` | The agent replies to `session/prompt` with a stop reason |
 
 Both families accept the same launch settings. You can use the same name in both: `acp/worker` and `acp-v1/worker` are separate selections. A protocol mismatch fails the request without trying the other family.
+
+To use a server on the same Wilco socket, set `peer` to `"local"` or the home peer's ID. Start Wilco, run `roger-acp serve -- agy acp` in a separate terminal, then launch Pi:
+
+```sh
+env PI_ACP_V1_AGENTS='{"agy":{"peer":"local","cwd":"/work"}}' pi --model acp-v1/agy
+```
+
+Pi starts `roger-acp connect --local`. Wilco connects the two clients through `peer.sock` without pairing. The server starts a fresh agent for each connection. Use `PI_ACP_AGENTS` and `acp/<name>` for a v2 agent. Both clients need the same socket; the server, not Pi, chooses the program.
 
 For a paired Wilco peer running `roger-acp serve -- <agent> [args...]`, put `roger-acp` on Pi's PATH. Replace the example ID with the peer's 64 lowercase hex digits. `cwd` is an absolute path **on the agent host**.
 

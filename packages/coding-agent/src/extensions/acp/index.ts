@@ -22,12 +22,12 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 	const roger = z
 		.strictObject({
 			cwd: path,
-			peer: z.string().regex(/^[a-f0-9]{64}$/),
+			peer: z.union([z.literal("local"), z.string().regex(/^[a-f0-9]{64}$/)]),
 			dataDir: path.optional(),
 			socket: path.optional(),
 		})
 		.transform(({ cwd, peer, dataDir, socket }): Launch => {
-			const args = ["connect", "--peer", peer];
+			const args = peer === "local" ? ["connect", "--local"] : ["connect", "--peer", peer];
 			if (dataDir) args.push("--data-dir", dataDir);
 			if (socket) args.push("--socket", socket);
 			return { command: "roger-acp", args, cwd };
@@ -44,7 +44,13 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 	for (const [id, launch] of Object.entries(parsed.data)) registerAgent(pi, family, id, launch);
 }
 
-function registerAgent(pi: ExtensionAPI, family: AcpFamily, id: string, launch: Launch): void {
+export function registerAgent(
+	pi: ExtensionAPI,
+	family: AcpFamily,
+	id: string,
+	launch: Launch,
+	name = `${family.name} · ${id}`,
+): () => void {
 	let connection: AcpConnection | undefined;
 	let unregister: (() => void) | undefined;
 	const close = () => {
@@ -53,16 +59,16 @@ function registerAgent(pi: ExtensionAPI, family: AcpFamily, id: string, launch: 
 		connection?.close();
 		connection = undefined;
 	};
-	pi.on("session_shutdown", close);
-	pi.on("session_tree", close);
-	pi.on("model_select", ({ model }) => {
+	const offShutdown = pi.on("session_shutdown", close);
+	const offTree = pi.on("session_tree", close);
+	const offSelect = pi.on("model_select", ({ model }) => {
 		if (model.provider !== family.provider || model.id !== id) close();
 	});
 
 	pi.registerVirtualModel({
 		provider: family.provider,
 		id,
-		name: `${family.name} · ${id}`,
+		name,
 		input: ["text"],
 		route({ model, reason }, ctx) {
 			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
@@ -102,4 +108,11 @@ function registerAgent(pi: ExtensionAPI, family: AcpFamily, id: string, launch: 
 			};
 		},
 	});
+	return () => {
+		close();
+		offShutdown();
+		offTree();
+		offSelect();
+		pi.unregisterVirtualModel(family.provider, id);
+	};
 }

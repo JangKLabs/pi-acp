@@ -15,7 +15,7 @@ export const acpV1: AcpFamily = {
 		const { agent } = connection;
 		return {
 			close: (error) => connection.close(error),
-			async start(cwd, options) {
+			async start({ cwd, modelId }, options) {
 				const result = await agent.request(
 					"initialize",
 					{
@@ -27,6 +27,26 @@ export const acpV1: AcpFamily = {
 				);
 				if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error("The peer does not support ACPv1");
 				const session = await agent.buildSession(cwd).start(options);
+				if (modelId) {
+					const { sessionId, newSessionResponse } = session;
+					const selector = newSessionResponse.configOptions?.find(
+						(o) => o.type === "select" && (o.category ?? o.id) === "model",
+					);
+					if (!selector) {
+						// Older ACPv1 agents expose models.availableModels instead of configOptions.
+						await agent.request("session/set_model", { sessionId, modelId }, options);
+					} else if (selector.currentValue !== modelId) {
+						const configId = selector.id;
+						const { configOptions } = await agent.request(
+							"session/set_config_option",
+							{ sessionId, configId, value: modelId },
+							options,
+						);
+						if (!configOptions.some((o) => o.id === configId && o.currentValue === modelId)) {
+							throw new Error(`ACPv1 agent did not select ${modelId}`);
+						}
+					}
+				}
 				return {
 					cancel: () => agent.notify("session/cancel", { sessionId: session.sessionId }),
 					dispose: () => session.dispose(),

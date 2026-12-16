@@ -5,6 +5,7 @@ import {
 	client,
 	IdleStateUpdate,
 	PROTOCOL_VERSION,
+	SessionConfigOption,
 	SessionUpdate,
 	StateUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2";
@@ -23,7 +24,7 @@ export const acpV2: AcpFamily = {
 		const { agent } = connection;
 		return {
 			close: (error) => connection.close(error),
-			async start(cwd, options) {
+			async start({ cwd, modelId }, options) {
 				const result = await agent.request(
 					"initialize",
 					{
@@ -35,6 +36,26 @@ export const acpV2: AcpFamily = {
 				);
 				if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error("The peer does not support ACPv2");
 				const session = await agent.buildSession(cwd).start(options);
+				if (modelId) {
+					const selector = session.configOptions?.find((o) => (o.category ?? o.configId) === "model");
+					if (!selector || !SessionConfigOption.isSelect(selector)) {
+						throw new Error("ACPv2 agent did not provide a model selector");
+					}
+					if (selector.currentValue !== modelId) {
+						const { configId } = selector;
+						const { configOptions } = await session.setConfigOption(
+							{ configId, type: "id", value: modelId },
+							options,
+						);
+						if (
+							!configOptions.some(
+								(o) => o.configId === configId && SessionConfigOption.isSelect(o) && o.currentValue === modelId,
+							)
+						) {
+							throw new Error(`ACPv2 agent did not select ${modelId}`);
+						}
+					}
+				}
 				return {
 					cancel: () => agent.notify("session/cancel", { sessionId: session.sessionId }),
 					dispose: () => session.dispose(),

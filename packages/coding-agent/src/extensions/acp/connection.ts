@@ -8,6 +8,7 @@ export interface Launch {
 	command: string;
 	args: string[];
 	cwd: string;
+	modelId?: string;
 }
 
 export interface AcpFamily {
@@ -19,7 +20,7 @@ export interface AcpFamily {
 
 interface AcpClient {
 	close(error?: unknown): void;
-	start(cwd: string, options: SendRequestOptions): Promise<AcpSession>;
+	start(target: Pick<Launch, "cwd" | "modelId">, options: SendRequestOptions): Promise<AcpSession>;
 }
 
 interface AcpSession {
@@ -31,13 +32,13 @@ interface AcpSession {
 export class AcpConnection {
 	private readonly client: AcpClient;
 	private readonly child;
-	private readonly cwd: string;
+	private readonly launch: Launch;
 	private session?: AcpSession;
 
 	constructor(family: AcpFamily, launch: Launch) {
 		const child = spawn(launch.command, launch.args, { stdio: ["pipe", "pipe", "inherit"] });
 		this.child = child;
-		this.cwd = launch.cwd;
+		this.launch = launch;
 		// Node's web stream declarations differ from the DOM's BYOB signatures. With
 		// no encoding set, stdout emits Buffer (Uint8Array) chunks.
 		const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
@@ -50,7 +51,7 @@ export class AcpConnection {
 		signal?.throwIfAborted();
 		if (!this.session) {
 			const deadline = AbortSignal.timeout(30_000);
-			this.session = await this.client.start(this.cwd, {
+			this.session = await this.client.start(this.launch, {
 				cancellationSignal: signal ? AbortSignal.any([signal, deadline]) : deadline,
 				stopWaitingOnCancel: true,
 			});

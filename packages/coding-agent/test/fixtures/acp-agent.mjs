@@ -8,16 +8,25 @@ const update = (sessionUpdate, fields) => send({ method: "session/update", param
 const text = (value) => ({ type: "text", text: value });
 const stop = (stopReason) => update("state_update", { state: "idle", stopReason });
 let turn = 0;
+const catalog = process.argv[3] === "catalog";
+const model = {
+	configId: "backend", name: "Model", category: "model", type: "select", currentValue: "neon",
+	options: [{ name: "Neon", value: "neon" }, { name: "Hydrogen", value: "hydrogen" }],
+};
 for await (const line of createInterface({ input: process.stdin })) {
 	const { id, method, params, result } = JSON.parse(line);
 	if (method === "initialize") {
 		if (params.protocolVersion !== 2) throw new Error("Expected v2");
 		send({ id, result: { protocolVersion: process.argv[3] === "v1" ? 1 : 2, info: { name: "test", version: "1" }, capabilities: {} } });
 	} else if (method === "session/new") {
-		send({ id, result: { sessionId } });
+		send({ id, result: { sessionId, configOptions: catalog ? [model] : undefined } });
+	} else if (method === "session/set_config_option") {
+		if (params.sessionId !== sessionId || params.configId !== "backend" || params.type !== "id") throw new Error("Invalid selection");
+		if (params.value === "hydrogen") model.currentValue = params.value;
+		send({ id, result: { configOptions: [model] } });
 	} else if (method === "session/prompt") {
 		if (params.sessionId !== sessionId || params.prompt.length !== 1) throw new Error("Unexpected session or transcript");
-		const input = params.prompt[0].text;
+		const input = (catalog ? model.currentValue + ": " : "") + params.prompt[0].text;
 		const messageId = "prompt-" + ++turn;
 		const accept = () => send({ id, result: { messageId } });
 		if (turn === 1) accept();

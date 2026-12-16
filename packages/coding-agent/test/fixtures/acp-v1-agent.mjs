@@ -8,6 +8,11 @@ const update = (sessionUpdate, fields) =>
 	send({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...fields } } });
 const text = (value) => ({ type: "text", text: value });
 let turn = 0;
+const catalog = process.argv[3] === "catalog";
+const model = {
+	id: "backend", name: "Model", category: "model", type: "select", currentValue: "neon",
+	options: [{ name: "Neon", value: "neon" }, { name: "Hydrogen", value: "hydrogen" }],
+};
 let pending;
 const finish = (stopReason) => send({ id: pending, result: { stopReason } });
 
@@ -18,11 +23,15 @@ for await (const line of createInterface({ input: process.stdin })) {
 		send({ id, result: { protocolVersion: process.argv[3] === "mismatch" ? 2 : 1, agentCapabilities: {} } });
 	} else if (method === "session/new") {
 		if (!params.cwd || params.mcpServers.length !== 0) throw new Error("Unexpected session");
-		send({ id, result: { sessionId } });
+		send({ id, result: { sessionId, configOptions: catalog ? [model] : undefined } });
+	} else if (method === "session/set_config_option") {
+		if (params.sessionId !== sessionId || params.configId !== "backend" || params.type !== undefined) throw new Error("Invalid selection");
+		if (params.value === "hydrogen") model.currentValue = params.value;
+		send({ id, result: { configOptions: [model] } });
 	} else if (method === "session/prompt") {
 		if (params.sessionId !== sessionId || params.prompt.length !== 1) throw new Error("Unexpected transcript");
 		pending = id;
-		const input = params.prompt[0].text;
+		const input = (catalog ? model.currentValue + ": " : "") + params.prompt[0].text;
 		turn++;
 		update("agent_thought_chunk", { content: text("v1 ") });
 		update("agent_thought_chunk", { content: text("summary") });
