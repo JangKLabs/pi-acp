@@ -4,9 +4,16 @@ A virtual model can [stream a response itself](#extension-owned-streams) or pick
 
 Register virtual models from an [extension](extensions.md). They appear in `/model`, `--model`, scoped models, and settings like any other model. A virtual model can be listed under any provider, including one with physical models, such as `openai-codex/auto`.
 
-## Use an ACPv2 agent as a model
+## Use an ACP agent as a model
 
-The built-in `acp` extension reads `PI_ACP_AGENTS` at startup. Each key adds one `acp/<name>` entry to `/model`. No provider API key or backing model is needed. Without this variable the extension registers nothing.
+The built-in `acp` extension registers two virtual model families. Set either or both environment variables before starting Pi. Each key adds a model to `/model` without requiring a provider API key or backing model in Pi.
+
+| Protocol | Environment variable | Selection | Turn ends when |
+|---|---|---|---|
+| ACPv2 | `PI_ACP_AGENTS` | `acp/<name>` | The agent echoes the inserted message and active foreground work returns to idle |
+| ACPv1 | `PI_ACP_V1_AGENTS` | `acp-v1/<name>` | The agent replies to `session/prompt` with a stop reason |
+
+Both families accept the same launch settings. You can use the same name in both: `acp/worker` and `acp-v1/worker` are separate selections. A protocol mismatch fails the request without trying the other family.
 
 For a paired Wilco peer running `roger-acp serve -- <agent> [args...]`, put `roger-acp` on Pi's PATH. Replace the example ID with the peer's 64 lowercase hex digits. `cwd` is an absolute path **on the agent host**.
 
@@ -15,11 +22,18 @@ export PI_ACP_AGENTS='{"worker":{"peer":"0123456789abcdef0123456789abcdef0123456
 pi --model acp/worker
 ```
 
-Optional `dataDir` and `socket` are absolute paths on Pi's host, passed to `roger-acp connect` as `--data-dir` and `--socket`. For a local stdio agent, use `"command":["my-agent","acp"]` instead of `"peer":…`. Pi launches the argument array directly, without a shell, on the first prompt. Only configure programs you trust.
+Optional `dataDir` and `socket` are absolute paths on Pi's host, passed to `roger-acp connect` as `--data-dir` and `--socket`.
 
-Pi sends new user text, not its system prompt, tool definitions or previous transcript. The agent owns the conversation and executes its tools. Pi displays thought updates as thinking blocks, separately from the answer. The agent decides whether to send thoughts. Pi declines permission requests and does not export local tools. This path requires ACPv2, not v1.
+For a local stdio agent, use `command` instead of `peer`. Pi launches the argument array directly, without a shell, on the first prompt. Only configure programs you trust. For example, to add an ACPv1 agent:
 
-A prompt acknowledgement confirms insertion. Pi matches the user echo and waits for active work to return to idle. Cancelling sends `session/cancel`. Pi does not retry a lost submission. Switching away, changing branches, reloading, cancelling locally or losing the connection resets the live session. Pi saves the transcript as usual, but reopening it starts a fresh agent session. Remote resume, summaries and token accounting are not implemented.
+```sh
+export PI_ACP_V1_AGENTS='{"worker":{"command":["agy","acp"],"cwd":"/work"}}'
+pi --model acp-v1/worker
+```
+
+Pi sends new user text, not its system prompt, tool definitions or previous transcript. The agent owns the conversation and executes its tools. Pi displays thought updates as thinking blocks, separately from the answer. The agent decides whether to send thoughts. Pi declines permission requests and does not export local tools.
+
+Cancelling sends `session/cancel`. Pi does not retry a lost submission. Switching away, changing branches, reloading, cancelling locally or losing the connection resets the live session. Pi saves the transcript as usual, but reopening it starts a fresh agent session. Remote resume, summaries and token accounting are not implemented.
 
 ## Selection and dispatch for physical models
 

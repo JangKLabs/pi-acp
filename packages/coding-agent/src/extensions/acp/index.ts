@@ -1,15 +1,21 @@
 /** Only the user's environment supplies ACP launch commands, not project settings. */
 import { isAbsolute } from "node:path";
-import { SessionUpdate } from "@agentclientprotocol/sdk/experimental/v2";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import * as z from "zod/v4";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
-import { AcpConnection, type Launch } from "./connection.ts";
+import { AcpConnection, type AcpFamily, type Launch } from "./connection.ts";
 import { AcpResponse } from "./response.ts";
+import { acpV1 } from "./v1.ts";
+import { acpV2 } from "./v2.ts";
 
 export default function acp(pi: ExtensionAPI): void {
-	const config = process.env.PI_ACP_AGENTS;
+	registerFamily(pi, acpV2);
+	registerFamily(pi, acpV1);
+}
+
+function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
+	const config = process.env[family.env];
 	if (!config) return;
 
 	const path = z.string().refine(isAbsolute, "Expected an absolute path");
@@ -34,11 +40,11 @@ export default function acp(pi: ExtensionAPI): void {
 		.transform(({ cwd, command: [command, ...args] }): Launch => ({ cwd, command, args }));
 	const agents = z.record(z.string().regex(/^[\w.-]+$/), z.union([roger, stdio]));
 	const parsed = agents.safeParse(JSON.parse(config));
-	if (!parsed.success) throw new Error(`Invalid PI_ACP_AGENTS: ${z.prettifyError(parsed.error)}`);
-	for (const [id, launch] of Object.entries(parsed.data)) registerAgent(pi, id, launch);
+	if (!parsed.success) throw new Error(`Invalid ${family.env}: ${z.prettifyError(parsed.error)}`);
+	for (const [id, launch] of Object.entries(parsed.data)) registerAgent(pi, family, id, launch);
 }
 
-function registerAgent(pi: ExtensionAPI, id: string, launch: Launch): void {
+function registerAgent(pi: ExtensionAPI, family: AcpFamily, id: string, launch: Launch): void {
 	let connection: AcpConnection | undefined;
 	let unregister: (() => void) | undefined;
 	const close = () => {
@@ -50,13 +56,13 @@ function registerAgent(pi: ExtensionAPI, id: string, launch: Launch): void {
 	pi.on("session_shutdown", close);
 	pi.on("session_tree", close);
 	pi.on("model_select", ({ model }) => {
-		if (model.provider !== "acp" || model.id !== id) close();
+		if (model.provider !== family.provider || model.id !== id) close();
 	});
 
 	pi.registerVirtualModel({
-		provider: "acp",
+		provider: family.provider,
 		id,
-		name: `ACP · ${id}`,
+		name: `${family.name} · ${id}`,
 		input: ["text"],
 		route({ model, reason }, ctx) {
 			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
@@ -72,28 +78,19 @@ function registerAgent(pi: ExtensionAPI, id: string, launch: Launch): void {
 				if (!text.trim()) throw new Error("ACP agents require a text prompt");
 				signal?.throwIfAborted();
 				if (!connection) {
-					connection = new AcpConnection(launch);
+					connection = new AcpConnection(family, launch);
 					// SDK hosts can dispose the session without emitting session_shutdown.
 					unregister = registerSessionResourceCleanup((disposed) => {
 						if (disposed === undefined || disposed === sessionId) close();
 					});
 				}
-				const idle = await connection.prompt(
-					text,
-					(event) => {
-						if (SessionUpdate.isToolCallUpdate(event)) ui.setStatus("acp", "ACP · remote tool");
-						response.update(event);
-					},
-					signal,
-				);
-				signal?.throwIfAborted();
-				response.finish(idle);
+				await connection.prompt(text, response, signal);
 			}
 			return {
 				model,
 				thinkingLevel: "off",
 				stream(messages, signal) {
-					const response = new AcpResponse(model);
+					const response = new AcpResponse(model, () => ui.setStatus("acp", "ACP · remote tool"));
 					void run(response, messages, signal)
 						.catch((error) => {
 							close();
