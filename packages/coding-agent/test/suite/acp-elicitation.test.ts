@@ -21,6 +21,7 @@ describe.each([acpV1, acpV2])("$name outer elicitation", (family) => {
 	async function start(updates: Partial<ExtensionUIContext>, mode: ExtensionMode = "tui", fixtureMode?: string) {
 		const dir = mkdtempSync(join(tmpdir(), "pi-acp-elicitation-"));
 		const pidFile = join(dir, "pid");
+		const otherFamily = family === acpV1 ? acpV2 : acpV1;
 		const harness = await createHarness({
 			extensionFactories: [
 				(pi) => {
@@ -28,6 +29,7 @@ describe.each([acpV1, acpV2])("$name outer elicitation", (family) => {
 						command: process.execPath,
 						args: [peer, pidFile, fixtureMode ?? ""],
 					});
+					registerAgent(pi, otherFamily, "other", { command: process.execPath, args: [peer] });
 				},
 			],
 		});
@@ -37,7 +39,7 @@ describe.each([acpV1, acpV2])("$name outer elicitation", (family) => {
 		return {
 			session,
 			async replaceModel() {
-				await session.setModel(harness.getModel());
+				await session.setModel(session.modelRuntime.getModel(otherFamily.provider, "other")!);
 			},
 			disconnect() {
 				process.kill(Number(readFileSync(pidFile, "utf8")));
@@ -164,7 +166,7 @@ describe.each([acpV1, acpV2])("$name outer elicitation", (family) => {
 		}
 	});
 
-	it.each(["peer loss", "model switch"])("dismisses a pending form on %s", async (cause) => {
+	it.each(["peer loss", "different ACP endpoint"])("dismisses a pending form on %s", async (cause) => {
 		const opened = Promise.withResolvers<AbortSignal>();
 		const dismissed = Promise.withResolvers<void>();
 		const client = await start({

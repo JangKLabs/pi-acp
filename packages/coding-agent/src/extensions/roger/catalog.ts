@@ -73,6 +73,7 @@ export async function registerCatalog(
 				{
 					command: "roger",
 					args: ["acp", "open", key],
+					endpointArgs: ["acp", "open", `acp${version}/${target}`],
 					cwd,
 					modelId,
 					start: "select",

@@ -11,6 +11,7 @@ export const ACP_SESSION = "acp.session";
 const checkpoint = z.object({
 	local: z.string(),
 	route: z.string(),
+	endpoint: z.string().optional(),
 	remote: z.string().min(1),
 });
 
@@ -27,6 +28,12 @@ export function routeKey(family: AcpFamily, id: string, launch: Launch): string 
 		for (const item of group) digest.update(`${item.length}:`).update(item);
 	}
 	return digest.digest("hex");
+}
+
+/** Routing and tool grants identify an endpoint; a selectable model does not. */
+export function endpointKey(family: AcpFamily, id: string, launch: Launch): string {
+	if (!launch.modelId) return routeKey(family, id, launch);
+	return routeKey(family, "", { ...launch, args: launch.endpointArgs ?? launch.args, modelId: undefined });
 }
 
 function isBoundary(entry: SessionEntry): boolean {
@@ -47,12 +54,16 @@ export function unsentUserCount(manager: ReadonlySessionManager): number {
 	return count;
 }
 
-/** An earlier branch cannot rewind the agent. Only reuse the latest completed branch tip. */
-export function resumeId(manager: ReadonlySessionManager, route: string): string | undefined {
+/** An earlier branch cannot rewind the agent. Only reuse the remote ID saved for the latest local turn boundary. */
+export function resumeId(manager: ReadonlySessionManager, route: string, endpoint: string): string | undefined {
 	const latest = manager.getEntries().findLast(isBoundary);
 	if (latest?.type !== "custom" || !manager.getBranch().some((entry) => entry.id === latest.id)) return;
 	const saved = checkpoint.safeParse(latest.data);
-	if (saved.success && saved.data.local === manager.getSessionId() && saved.data.route === route) {
+	if (
+		saved.success &&
+		saved.data.local === manager.getSessionId() &&
+		(saved.data.route === route || saved.data.endpoint === endpoint)
+	) {
 		return saved.data.remote;
 	}
 }

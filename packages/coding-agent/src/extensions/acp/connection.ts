@@ -11,6 +11,8 @@ export interface Launch {
 	args: string[];
 	cwd: string;
 	modelId?: string;
+	/** Equivalent argv for identifying the endpoint when the launch argv includes the selected model. */
+	endpointArgs?: string[];
 	/** Explicitly opted-in named HTTP MCP entries (global mcp.json) delegated to this target. */
 	mcp?: string[];
 	/** Explicitly opted-in named MCP providers exposed over ACP type:acp (gated on negotiated acp marker). */
@@ -27,12 +29,13 @@ export interface AcpFamily {
 /** Post-idle public answer surfaced to the transcript (background follow-up or correction). */
 export type LateAnswer = (text: string) => void;
 
-export interface AcpTarget extends Pick<Launch, "cwd" | "modelId" | "mcp" | "mcpOverAcp"> {
+export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp"> {
 	notify?: (message: string) => void;
 	resumeId?: string;
 }
 
 interface AcpClient {
+	readonly signal: AbortSignal;
 	readonly closed: Promise<void>;
 	close(error?: unknown): void;
 	start(target: AcpTarget, options: SendRequestOptions): Promise<AcpSession>;
@@ -40,7 +43,13 @@ interface AcpClient {
 
 interface AcpSession {
 	readonly resumableId?: string;
-	prompt(text: string, response: AcpResponse, onLate?: LateAnswer): Promise<string | null | undefined>;
+	selectModel(id: string, options: SendRequestOptions): Promise<void>;
+	prompt(
+		text: string,
+		response: AcpResponse,
+		onLate?: LateAnswer,
+		signal?: AbortSignal,
+	): Promise<string | null | undefined>;
 	cancel(): Promise<void>;
 	dispose(): void | Promise<void>;
 }
@@ -50,9 +59,11 @@ export class AcpConnection {
 	private readonly child;
 	private readonly elicitation?: AcpElicitation;
 	private session?: AcpSession;
+	private pending?: Promise<unknown>;
+	private selectedModel?: string;
 	private closed = false;
 	readonly ready: Promise<AcpSession>;
-	completedId?: string;
+	checkpoint?: { remote: string; outcome: "completed" | "aborted" };
 
 	constructor(
 		family: AcpFamily,
@@ -75,7 +86,6 @@ export class AcpConnection {
 			.start(
 				{
 					cwd: launch.cwd,
-					modelId: launch.modelId,
 					mcp: launch.mcp,
 					mcpOverAcp: launch.mcpOverAcp,
 					notify,
@@ -88,32 +98,74 @@ export class AcpConnection {
 			)
 			.then((session) => {
 				this.session = session;
-				void this.client.closed.then(() => this.close());
 				return session;
 			});
+		void this.ready.catch(() => this.close());
+		void this.client.closed.then(() => this.close());
 	}
 
-	// Keep a failed preflight for its first prompt, but replace a session lost while idle.
 	get disconnected(): boolean {
-		return this.session !== undefined && this.closed;
+		return this.closed || this.client.signal.aborted;
 	}
 
-	async prompt(text: string, response: AcpResponse, signal?: AbortSignal, onLate?: LateAnswer): Promise<void> {
-		this.completedId = undefined;
+	get resumableId(): string | undefined {
+		return this.session?.resumableId;
+	}
+
+	async selectModel(id?: string, signal?: AbortSignal): Promise<void> {
+		const session = await raceWithAbortSignal(this.ready, signal);
+		if (!id || id === this.selectedModel) return;
+		if (this.pending) throw new Error("The previous ACP turn is still settling");
+		const deadline = AbortSignal.timeout(30_000);
+		await session.selectModel(id, {
+			cancellationSignal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+			stopWaitingOnCancel: true,
+		});
+		this.selectedModel = id;
+	}
+
+	async prompt(
+		text: string,
+		response: AcpResponse,
+		onDispatch: () => void,
+		signal?: AbortSignal,
+		onLate?: LateAnswer,
+	): Promise<void> {
+		this.checkpoint = undefined;
 		const session = await raceWithAbortSignal(this.ready, signal);
 		signal?.throwIfAborted();
+		if (this.pending) throw new Error("The previous ACP turn is still settling");
+		onDispatch();
+		const done = session.prompt(text, response, onLate, signal);
+		this.pending = done;
+		const release = () => {
+			if (this.pending === done) this.pending = undefined;
+		};
+		void done.then(release, release);
 		let cancelDeadline: NodeJS.Timeout | undefined;
+		const deadline = Promise.withResolvers<never>();
 		const cancel = () => {
-			void session.cancel().catch(() => this.close());
-			cancelDeadline = setTimeout(() => this.close(), 1500);
+			void session.cancel().catch(deadline.reject);
+			// Stop waiting locally, not the peer. Save its identity before the aborted turn is persisted;
+			// a later Pi process can resume it without waiting for a terminal reply on this connection.
+			cancelDeadline = setTimeout(() => {
+				if (session.resumableId && !this.disconnected) {
+					this.checkpoint = { remote: session.resumableId, outcome: "aborted" };
+				}
+				deadline.reject(new Error("ACP cancellation is still pending"));
+			}, 1500);
 		};
 		signal?.addEventListener("abort", cancel, { once: true });
+		if (signal?.aborted) cancel();
 		try {
-			const stopReason = await session.prompt(text, response, onLate);
-			signal?.throwIfAborted();
-			if (stopReason === "end_turn") this.completedId = session.resumableId;
-			if (stopReason === "cancelled") void this.close();
-			response.finish(stopReason);
+			const stopReason = await Promise.race([done, deadline.promise]);
+			if (this.closed) throw new Error("ACP session closed before the turn settled");
+			const aborted = signal?.aborted || stopReason === "cancelled";
+			// A settled cancellation is a usable remote state, even though Pi's assistant turn was aborted.
+			if (session.resumableId && (stopReason === "end_turn" || stopReason === "cancelled")) {
+				this.checkpoint = { remote: session.resumableId, outcome: aborted ? "aborted" : "completed" };
+			}
+			response.finish(aborted ? "cancelled" : stopReason);
 		} finally {
 			clearTimeout(cancelDeadline);
 			signal?.removeEventListener("abort", cancel);
