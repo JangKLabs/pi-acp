@@ -25,6 +25,7 @@ const STEPS = [
 	["biome", ROOT, ["scripts/biome-check.mjs", "--write", ...BIOME_SCOPE]],
 	["model type comparisons", ROOT, ["scripts/check-model-type-comparison.mjs"]],
 	["pinned deps", ROOT, ["scripts/check-pinned-deps.mjs"]],
+	["ACP coverage", ROOT, ["scripts/check-acp-coverage.mjs"]],
 	["runtime deps", ROOT, ["scripts/check-runtime-deps.mjs"]],
 	["ts imports", ROOT, ["scripts/check-ts-relative-imports.mjs"]],
 	["entry graphs", ROOT, ["scripts/check-entry-graphs.mjs"]],

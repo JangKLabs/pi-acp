@@ -14,6 +14,8 @@
 
 ## Code Quality
 
+- When changing ACP support, update the affected rows (behavior, file:line, revision and date) in [docs/acp-coverage.md](docs/acp-coverage.md) in the same change.
+
 - Read files in full before wide-ranging changes, before editing files you have not fully inspected, and when asked to investigate or audit. Do not rely on search snippets for broad changes.
 - Before recommending a fix design, check how sibling implementations (other adapters, providers, commands) handle the same concern, and follow that pattern. If you deviate, say why.
 - No `any` unless absolutely necessary.
