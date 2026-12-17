@@ -21,7 +21,7 @@ const row = {
 	transport: "local",
 };
 
-async function fixture(options: { loan: boolean; remote?: boolean; native?: boolean }) {
+async function fixture(options: { loan: boolean; remote?: boolean; native?: boolean; thinking?: boolean }) {
 	const dir = mkdtempSync(join(tmpdir(), "pi-acp-loan-"));
 	vi.stubEnv(ENV_AGENT_DIR, dir);
 	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
@@ -31,6 +31,7 @@ async function fixture(options: { loan: boolean; remote?: boolean; native?: bool
 		join(dir, "roger.json"),
 		JSON.stringify({
 			...(options.loan && { piTools: { "acp2/fixture": ["read", "write"] } }),
+			...(options.thinking && { sessionOptions: { "acp2/fixture": { thinkingLevels: ["low", "medium", "high"] } } }),
 			...(options.native && {
 				piNativePermissions: { "acp2/fixture": ["write_file", "call_mcp_tool", "mcp_other_write_file"] },
 			}),
@@ -68,7 +69,9 @@ esac
 						return { block: true, reason: "Pi policy veto" };
 					if (
 						event.toolName === "write" &&
-						(event.input.path === "remote-cancel.txt" || event.input.path === "reverse-cancel.txt")
+						(event.input.path === "remote-cancel.txt" ||
+							event.input.path === "reverse-cancel.txt" ||
+							event.input.path === "thinking.txt")
 					) {
 						const signal = ctx.signal;
 						if (!signal) throw new Error("Missing Pi tool policy signal");
@@ -158,6 +161,37 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			expect(getAssistantTexts(f.harness).filter(Boolean)).toEqual(["Pi accepted", "Pi veto"]);
 		} finally {
 			await f.close();
+		}
+	});
+
+	it("keeps a parked tool continuation at the dispatched thinking level", async () => {
+		const f = await fixture({ loan: true, thinking: true });
+		const { session } = f.harness;
+		let pending: Promise<void> | undefined;
+		try {
+			await f.select();
+			session.setThinkingLevel("medium");
+			pending = session.prompt("thinking");
+			await f.entered;
+			session.setThinkingLevel("high");
+			f.releasePolicy();
+			await pending;
+			expect(session.messages.at(-1)).toMatchObject({ thinkingLevel: "medium", stopReason: "stop" });
+			await session.prompt("allow");
+			expect(f.readWire().filter((entry) => entry.thought || entry.prompt)).toEqual([
+				{ thought: "medium" },
+				{ prompt: "thinking" },
+				{ thought: "high" },
+				{ prompt: "allow" },
+			]);
+			expect(session.messages.at(-1)).toMatchObject({ thinkingLevel: "high", stopReason: "stop" });
+		} finally {
+			f.releasePolicy();
+			try {
+				await pending;
+			} finally {
+				await f.close();
+			}
 		}
 	});
 

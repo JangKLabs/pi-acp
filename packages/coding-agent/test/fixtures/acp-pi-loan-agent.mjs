@@ -8,6 +8,7 @@ const trace = (entry) => appendFileSync(process.argv[2], `${JSON.stringify(entry
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
 const sessionId = "loan-fixture";
 const model = { configId: "model", category: "model", name: "Model", type: "select", currentValue: "fixture", options: [{ value: "fixture", name: "Fixture" }] };
+const thought = { configId: "thought_level", category: "thought_level", name: "Thought level", type: "select", currentValue: "low", options: ["low", "medium", "high"].map((value) => ({value, name:value})) };
 let server;
 let turn = 0;
 let next = 0;
@@ -134,7 +135,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 	} else if (method === "session/new") {
 		server = params.mcpServers.find((s) => s.type === "acp" && s.name === "pi");
 		trace({ setup: true, loan: !!server, eager: params._meta?.antigravity?.eagerMcpServers });
-		send({id,result:{sessionId,configOptions:[model]}});
+		send({id,result:{sessionId,configOptions:[model,thought]}});
+	} else if (method === "session/set_config_option") {
+		if (params.configId !== "thought_level") throw new Error("Unexpected fixture option");
+		thought.currentValue = params.value;
+		trace({ thought: params.value });
+		send({id,result:{configOptions:[model,thought]}});
 	} else if (method === "session/prompt") {
 		void prompt(id,params).catch((error) => { console.error(error); process.exit(1); });
 	} else if (method === "session/cancel") {

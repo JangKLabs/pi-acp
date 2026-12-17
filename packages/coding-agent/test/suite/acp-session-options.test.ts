@@ -9,6 +9,7 @@ import type { AgentSession } from "../../src/core/agent-session.ts";
 import { createAgentSession } from "../../src/core/sdk.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
+import { readSettings } from "../../src/extensions/roger/discovery.ts";
 import roger from "../../src/extensions/roger/index.ts";
 import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
 
@@ -62,6 +63,7 @@ esac
 		active = undefined;
 	}
 	return {
+		dir,
 		async open(sessionOptions: object, loan = false) {
 			await close();
 			writeFileSync(
@@ -165,6 +167,66 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 			}
 		},
 	);
+
+	it("applies Pi thinking choices per turn on the same session; rejects an unsupported choice without replay", async () => {
+		const f = fixture();
+		const levels = ["low", "medium", "high", "xhigh"];
+		const options = { thinkingLevels: levels, config: { mode: "review" } };
+		try {
+			const session = await f.open(options);
+			expect(session.getAvailableThinkingLevels()).toEqual(levels);
+			session.setThinkingLevel("medium");
+			await session.prompt("medium turn");
+			expect(session.messages.at(-1)).toMatchObject({ thinkingLevel: "medium" });
+			session.setThinkingLevel("high");
+			await session.prompt("high turn");
+			await session.prompt("still high");
+			session.setThinkingLevel("xhigh");
+			await session.prompt("do not dispatch");
+			expect(session.messages.at(-1)).toMatchObject({
+				stopReason: "error",
+				errorMessage: expect.stringMatching(/thought_level.*xhigh.*not offered/),
+			});
+			session.setThinkingLevel("low");
+			await session.prompt("low after rejection");
+			const changed = await f.open({ ...options, thinkingLevels: ["low", "medium"] });
+			changed.setThinkingLevel("low");
+			await changed.prompt("changed list");
+			expect(f.wire()).toEqual([
+				{ setup: "session/new" },
+				setting("model", "fixture"),
+				setting("mode", "review"),
+				setting("thought_level", "medium"),
+				{ prompt: "medium turn" },
+				setting("thought_level", "high"),
+				{ prompt: "high turn" },
+				{ prompt: "still high" },
+				setting("thought_level", "low"),
+				{ prompt: "low after rejection" },
+				{ setup: "session/new" },
+				setting("model", "fixture"),
+				setting("mode", "review"),
+				{ prompt: "changed list" },
+			]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it("rejects combining Pi thinking levels with a fixed guest thought level", async () => {
+		const f = fixture();
+		try {
+			writeFileSync(
+				join(f.dir, "roger.json"),
+				JSON.stringify({
+					sessionOptions: { [route]: { thinkingLevels: ["low", "high"], config: { thought_level: "high" } } },
+				}),
+			);
+			expect(() => readSettings()).toThrow(/thinkingLevels cannot be combined with config.thought_level/);
+		} finally {
+			await f.cleanup();
+		}
+	});
 
 	it.each([false, true])("preserves defaults and ignores controls on remote routes (remote=%s)", async (remote) => {
 		const f = fixture("normal", remote);

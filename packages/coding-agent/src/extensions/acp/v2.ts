@@ -114,7 +114,8 @@ export const acpV2: AcpFamily = {
 					loan?.bind(id);
 					const selectors = new AcpSessionSelectors(agent, sessionId, session.configOptions);
 					const desired = target.sessionOptions?.config;
-					const configured = desired?.mode !== undefined || desired?.thought_level !== undefined;
+					const levels = target.sessionOptions?.thinkingLevels;
+					const configured = !!levels || desired?.mode !== undefined || desired?.thought_level !== undefined;
 					// Subscribe only after setup: replay and configuration snapshots are
 					// not answers to the next prompt. No replayFrom cursor is requested.
 					const active = new SessionReader(
@@ -127,7 +128,16 @@ export const acpV2: AcpFamily = {
 					return {
 						resumableId: id,
 						selectModel: (modelId, options) => selectors.selectModel(modelId, options),
-						configure: configured ? (options) => selectors.configure(desired, options) : undefined,
+						configure: configured
+							? async (options, thinkingLevel) => {
+									if (levels && (thinkingLevel === undefined || !levels.includes(thinkingLevel)))
+										throw new Error("ACPv2 thinking level is not in this route's thinkingLevels");
+									await selectors.configure(
+										levels ? { ...desired, thought_level: thinkingLevel } : (desired ?? {}),
+										options,
+									);
+								}
+							: undefined,
 						cancel: () => agent.notify("session/cancel", { sessionId: active.sessionId }),
 						dispose,
 						prompt: (text, response, onLate, signal) => active.prompt(text, response, onLate, signal),

@@ -1,7 +1,7 @@
 /** Only the user's environment supplies ACP launch commands, not project settings. */
 import { isAbsolute } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { contentText, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
+import { contentText, type ModelThinkingLevel, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import * as z from "zod/v4";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
@@ -60,7 +60,7 @@ interface LiveEndpoint {
 	connection: AcpConnection;
 	loan?: PiToolLoan;
 	close(): Promise<void>;
-	turn?: { route: string; model: string; provider: string };
+	turn?: { route: string; model: string; provider: string; thinkingLevel: ModelThinkingLevel };
 }
 
 // The same session manager is passed to both built-in ACP registration paths (env and Roger).
@@ -160,6 +160,7 @@ export function registerAgent(
 		}
 	});
 
+	const levels = launch.sessionOptions?.thinkingLevels;
 	pi.registerVirtualModel({
 		provider: family.provider,
 		id,
@@ -167,7 +168,8 @@ export function registerAgent(
 		label,
 		explicitOnly: launch.start === "select",
 		input: ["text"],
-		route({ model, reason, signal }, ctx) {
+		thinkingLevels: levels,
+		route({ model, reason, signal, thinkingLevel: requestedLevel }, ctx) {
 			const current = endpoints.get(ctx.sessionManager);
 			const loan = current?.loan;
 			if (
@@ -176,12 +178,13 @@ export function registerAgent(
 				current.turn.provider === family.provider &&
 				loan
 			) {
+				const { thinkingLevel } = current.turn;
 				const cancelled = loan.cancelledStream(signal);
-				if (cancelled) return { model, thinkingLevel: "off", stream: () => cancelled };
-				if (loan.awaitingResult)
-					return { model, thinkingLevel: "off", stream: (messages) => loan.continue(messages) };
+				if (cancelled) return { model, thinkingLevel, stream: () => cancelled };
+				if (loan.awaitingResult) return { model, thinkingLevel, stream: (messages) => loan.continue(messages) };
 			}
 			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
+			const thinkingLevel = levels ? requestedLevel : "off";
 			const { ui } = ctx;
 
 			async function run(response: AcpResponse, messages: readonly AgentMessage[], signal?: AbortSignal) {
@@ -210,12 +213,18 @@ export function registerAgent(
 						response,
 						() => {
 							const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
-							live.turn = { route: routeKey(family, id, target), model: id, provider: family.provider };
+							live.turn = {
+								route: routeKey(family, id, target),
+								model: id,
+								provider: family.provider,
+								thinkingLevel,
+							};
 							// Retire the previous on-disk checkpoint before sending any new input.
 							pi.appendEntry(ACP_SESSION, null);
 						},
 						signal,
 						onLate,
+						levels && thinkingLevel,
 					);
 				} finally {
 					live.loan?.finish();
@@ -223,7 +232,7 @@ export function registerAgent(
 			}
 			return {
 				model,
-				thinkingLevel: "off",
+				thinkingLevel,
 				stream(messages, signal) {
 					let usageStatus: string | undefined;
 					const response = new AcpResponse(

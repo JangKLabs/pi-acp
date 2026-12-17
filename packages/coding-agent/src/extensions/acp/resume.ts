@@ -20,6 +20,7 @@ function sessionOptionKey(options?: AcpSessionOptions): string[] | undefined {
 		options?.config?.mode ?? "",
 		options?.config?.thought_level ?? "",
 		options?.systemPromptAppend ?? "",
+		...(options?.thinkingLevels ?? []),
 	];
 	return values.some(Boolean) ? values : undefined;
 }
