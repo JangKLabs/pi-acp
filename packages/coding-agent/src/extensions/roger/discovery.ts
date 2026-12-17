@@ -7,6 +7,13 @@ import type { ExtensionAPI } from "../../core/extensions/types.ts";
 
 const address = z.string().regex(/^[a-f0-9]{64}$/);
 const group = z.string().regex(/^(?:\*\.)?[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/);
+const localAcp2Route = z.string().regex(/^acp2\/[\w.-]+$/);
+const sessionOptions = z.strictObject({
+	config: z
+		.strictObject({ mode: z.string().min(1).optional(), thought_level: z.string().min(1).optional() })
+		.optional(),
+	systemPromptAppend: z.string().min(1).optional(),
+});
 const settings = z.strictObject({
 	identity: z.union([z.literal("session"), z.literal("shared"), address]).default("session"),
 	nick: z.string().min(1).max(128).default("pi"),
@@ -19,11 +26,11 @@ const settings = z.strictObject({
 	/** Per-route opt-in of named MCP providers exposed over ACP type:acp, keyed by exact acp1/<target> or acp2/<target>. */
 	mcpOverAcp: z.record(z.string(), z.array(z.string())).optional(),
 	/** Exact active Pi tool names lent to a direct local ACP2 target. */
-	piTools: z.record(z.string().regex(/^acp2\/[\w.-]+$/), z.array(z.string().min(1))).optional(),
+	piTools: z.record(localAcp2Route, z.array(z.string().min(1))).optional(),
 	/** Exact guest-native tool names that Pi can review on a direct local ACP2 target. */
-	piNativePermissions: z
-		.record(z.string().regex(/^acp2\/[\w.-]+$/), z.array(z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/)))
-		.optional(),
+	piNativePermissions: z.record(localAcp2Route, z.array(z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/))).optional(),
+	/** Agy session controls, applied only to a direct local ACP2 target. */
+	sessionOptions: z.record(localAcp2Route, sessionOptions).optional(),
 });
 export type RogerSettings = z.infer<typeof settings>;
 export function readSettings(): RogerSettings {
