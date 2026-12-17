@@ -70,6 +70,7 @@ export class AcpElicitation {
 		params: CreateElicitationRequest,
 		currentSession: string | undefined,
 		requestSignal: AbortSignal,
+		sessionSignal?: AbortSignal,
 	): Promise<FormReply> {
 		if (!CreateElicitationRequest.isForm(params))
 			throw RequestError.invalidParams(undefined, "Pi supports ACP form elicitation only");
@@ -78,6 +79,7 @@ export class AcpElicitation {
 		if ("sessionId" in params) {
 			if (params.sessionId !== currentSession)
 				throw RequestError.invalidParams(undefined, "Unknown elicitation session");
+			if (sessionSignal) signals.push(sessionSignal);
 		} else {
 			const setup = this.setup.get(params.requestId);
 			if (!setup) throw RequestError.invalidParams(undefined, "Unknown or completed elicitation request scope");

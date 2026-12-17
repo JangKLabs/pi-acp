@@ -1,4 +1,5 @@
 /** ACPv2: correlate the inserted message with an active-to-idle transition. */
+import { randomUUID } from "node:crypto";
 import {
 	type ClientContext,
 	ContentBlock,
@@ -6,6 +7,7 @@ import {
 	IdleStateUpdate,
 	McpOverAcpProvider,
 	PROTOCOL_VERSION,
+	RequestError,
 	SessionConfigOption,
 	SessionUpdate,
 	StateUpdate,
@@ -16,6 +18,7 @@ import { sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpResponse } from "./response.ts";
 import { openSession } from "./resume.ts";
+import { AcpUsage } from "./usage.ts";
 
 export const acpV2: AcpFamily = {
 	provider: "acp",
@@ -35,10 +38,11 @@ export const acpV2: AcpFamily = {
 		const connection = withMcpOverAcpHandler(app, provider).connect(stream);
 		const { agent } = connection;
 		return {
+			signal: connection.signal,
 			closed: connection.closed,
 			close: (error) => connection.close(error),
 			async start(target, options) {
-				const { cwd, modelId, resumeId } = target;
+				const { cwd, resumeId } = target;
 				const result = await agent.request(
 					"initialize",
 					{
@@ -79,38 +83,40 @@ export const acpV2: AcpFamily = {
 						(sessionId, mcpServers) => agent.request("session/resume", { sessionId, cwd, mcpServers }, options),
 						(mcpServers) => agent.request("session/new", { cwd, mcpServers }, options),
 					);
-					sessionId = session.sessionId;
-					if (modelId) {
-						const selector = session.configOptions?.find((o) => (o.category ?? o.configId) === "model");
-						if (!selector || !SessionConfigOption.isSelect(selector)) {
-							throw new Error("ACPv2 agent did not provide a model selector");
-						}
-						if (selector.currentValue !== modelId) {
-							const { configId } = selector;
-							const { configOptions } = await agent.request(
-								"session/set_config_option",
-								{ sessionId, configId, type: "id", value: modelId },
-								options,
-							);
-							if (
-								!configOptions.some(
-									(o) =>
-										o.configId === configId && SessionConfigOption.isSelect(o) && o.currentValue === modelId,
-								)
-							) {
-								throw new Error(`ACPv2 agent did not select ${modelId}`);
-							}
-						}
-					}
+					const id = session.sessionId;
+					sessionId = id;
+					let configOptions = session.configOptions;
 					// Subscribe only after setup: replay and configuration snapshots are
 					// not answers to the next prompt. No replayFrom cursor is requested.
 					const active = new SessionReader(agent, sessionId);
 					reader = active;
 					return {
-						resumableId: sessionId,
+						resumableId: id,
+						async selectModel(modelId, options) {
+							const selector = configOptions?.find((o) => (o.category ?? o.configId) === "model");
+							if (!selector || !SessionConfigOption.isSelect(selector))
+								throw new Error("ACPv2 agent did not provide a model selector");
+							if (selector.currentValue === modelId) return;
+							const { configOptions: updated } = await agent.request(
+								"session/set_config_option",
+								{ sessionId: id, configId: selector.configId, type: "id", value: modelId },
+								options,
+							);
+							configOptions = updated;
+							if (
+								!updated.some(
+									(o) =>
+										o.configId === selector.configId &&
+										SessionConfigOption.isSelect(o) &&
+										o.currentValue === modelId,
+								)
+							) {
+								throw new Error(`ACPv2 agent did not select ${modelId}`);
+							}
+						},
 						cancel: () => agent.notify("session/cancel", { sessionId: active.sessionId }),
 						dispose,
-						prompt: (text, response, onLate) => active.prompt(text, response, onLate),
+						prompt: (text, response, onLate, signal) => active.prompt(text, response, onLate, signal),
 					};
 				} catch (error) {
 					await dispose().catch(() => {});
@@ -139,6 +145,7 @@ interface Turn {
  */
 class SessionReader {
 	private readonly agent: ClientContext;
+	private readonly usage = new AcpUsage();
 	readonly sessionId: string;
 	private turn?: Turn;
 	private late?: (event: SessionUpdate) => void;
@@ -158,6 +165,11 @@ class SessionReader {
 
 	receive(event: SessionUpdate): void {
 		const turn = this.turn;
+		if (SessionUpdate.isUsageUpdate(event)) {
+			const message = this.usage.update(event);
+			turn?.response.showUsage(message);
+			return;
+		}
 		if (!turn) this.late?.(event);
 		else if (turn.messageId === undefined) turn.buffer.push(event);
 		else this.applyTurn(turn, event);
@@ -187,14 +199,31 @@ class SessionReader {
 		update(turn.response, event);
 	}
 
-	async prompt(text: string, response: AcpResponse, onLate?: LateAnswer): Promise<string | null | undefined> {
+	async prompt(
+		text: string,
+		response: AcpResponse,
+		onLate?: LateAnswer,
+		signal?: AbortSignal,
+	): Promise<string | null | undefined> {
 		if (this.stopped) throw new Error("ACP session closed");
 		this.late = undefined;
 		const { promise: done, resolve, reject } = Promise.withResolvers<string | null | undefined>();
 		const turn: Turn = { response, inserted: false, active: false, buffer: [], resolve, reject };
 		this.turn = turn;
-		void this.agent
-			.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text }] })
+		const params = {
+			sessionId: this.sessionId,
+			idempotencyKey: randomUUID(),
+			prompt: [{ type: "text" as const, text }],
+		};
+		const insert = () => this.agent.request("session/prompt", params);
+		void insert()
+			.catch((error) => {
+				// v2 request errors mean this submission wasn't inserted. Retry one internal failure,
+				// not an ambiguous connection loss (the peer may have forgotten a live-only key).
+				if (!(error instanceof RequestError) || error.code !== -32603 || signal?.aborted || this.stopped)
+					throw error;
+				return insert();
+			})
 			.then(({ messageId }) => {
 				if (this.turn !== turn) return;
 				turn.messageId = messageId;
@@ -205,10 +234,14 @@ class SessionReader {
 				turn.buffer = [];
 			})
 			.catch(reject);
-		const stopReason = await done;
-		// Keep reading post-idle output for this session until the next prompt or close.
-		if (onLate && !this.stopped) this.late = lateSink(onLate);
-		return stopReason;
+		try {
+			const stopReason = await done;
+			// Keep reading post-idle output for this session until the next prompt or close.
+			if (onLate && !this.stopped) this.late = lateSink(onLate);
+			return stopReason;
+		} finally {
+			if (this.turn === turn) this.turn = undefined;
+		}
 	}
 }
 

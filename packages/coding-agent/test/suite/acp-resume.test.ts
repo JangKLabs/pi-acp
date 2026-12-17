@@ -120,7 +120,8 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 	it("does not fall back for a different missing resource during resume", async () => {
 		await turn("one", "missing-tool");
 		expect(await turn("two", "missing-tool")).toMatchObject({ stopReason: "error", retryable: false });
-		expect(wire("session/resume")).toHaveLength(1);
+		// Selection preflight and the first prompt both get a chance to resume, without falling back to new.
+		expect(wire("session/resume")).toHaveLength(2);
 		expect(wire("session/new")).toHaveLength(1);
 		expect(wire("session/prompt")).toHaveLength(1);
 	});

@@ -15,10 +15,17 @@ export class AcpResponse {
 	private readonly message: AssistantMessage;
 	private readonly blocks = new Map<string, { block: Block; index: number }>();
 
+	private settled = false;
 	readonly remoteTool: () => void;
+	readonly showUsage: (message?: string) => void;
 
-	constructor(model: Model<Api>, remoteTool: () => void) {
-		this.remoteTool = remoteTool;
+	constructor(model: Model<Api>, remoteTool: () => void, showUsage: (message?: string) => void) {
+		this.remoteTool = () => {
+			if (!this.settled) remoteTool();
+		};
+		this.showUsage = (message) => {
+			if (!this.settled) showUsage(message);
+		};
 		this.message = {
 			role: "assistant",
 			api: model.api,
@@ -40,6 +47,7 @@ export class AcpResponse {
 	}
 
 	write(id: string, kind: Block["type"], text: string, mode: "append" | "replace"): void {
+		if (this.settled) return;
 		const partial = this.message;
 		// Key entities by (type, id): a thought and an answer may share one messageId.
 		const key = `${kind}:${id}`;
@@ -77,6 +85,7 @@ export class AcpResponse {
 			this.fail("Cancelled", true);
 			return;
 		}
+		this.settled = true;
 		// idle ends foreground work even when the stop reason is omitted, null, or unknown.
 		this.finishBlocks();
 		const reason = stopReason?.startsWith("max_") ? "length" : "stop";
@@ -86,6 +95,7 @@ export class AcpResponse {
 	}
 
 	fail(error: unknown, aborted: boolean): void {
+		this.settled = true;
 		this.finishBlocks();
 		const reason = aborted ? "aborted" : "error";
 		this.message.stopReason = reason;

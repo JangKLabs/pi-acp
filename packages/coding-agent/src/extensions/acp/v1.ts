@@ -15,6 +15,7 @@ import { sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpResponse } from "./response.ts";
 import { openSession } from "./resume.ts";
+import { AcpUsage } from "./usage.ts";
 
 export const acpV1: AcpFamily = {
 	provider: "acp-v1",
@@ -22,6 +23,7 @@ export const acpV1: AcpFamily = {
 	env: "PI_ACP_V1_AGENTS",
 	connect(stream, elicitation) {
 		let sessionId: string | undefined;
+		let promptForms: AbortController | undefined;
 		const provider = new McpOverAcpProvider();
 		let receive: ((notification: SessionNotification) => void) | undefined;
 		const connection = withMcpOverAcpHandler(
@@ -29,17 +31,18 @@ export const acpV1: AcpFamily = {
 				.onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
 				.onRequest("elicitation/create", ({ params, signal }) => {
 					if (!elicitation) throw RequestError.invalidParams(undefined, "Pi does not advertise elicitation");
-					return elicitation.create(params, sessionId, signal);
+					return elicitation.create(params, sessionId, signal, promptForms?.signal);
 				})
 				.onNotification("session/update", ({ params }) => receive?.(params)),
 			provider,
 		).connect(stream);
 		const { agent } = connection;
 		return {
+			signal: connection.signal,
 			closed: connection.closed,
 			close: (error) => connection.close(error),
 			async start(target, options) {
-				const { cwd, modelId, resumeId } = target;
+				const { cwd, resumeId } = target;
 				const initialize: InitializeRequest = {
 					protocolVersion: PROTOCOL_VERSION,
 					clientInfo: { name: "pi", version: VERSION },
@@ -72,32 +75,39 @@ export const acpV1: AcpFamily = {
 						(sessionId, mcpServers) => agent.request("session/resume", { sessionId, cwd, mcpServers }, options),
 						(mcpServers) => agent.request("session/new", { cwd, mcpServers }, options),
 					);
-					sessionId = session.sessionId;
-					if (modelId) {
-						const selector = session.configOptions?.find(
-							(o) => o.type === "select" && (o.category ?? o.id) === "model",
-						);
-						if (!selector) {
-							// Older ACPv1 agents expose models.availableModels instead of configOptions.
-							await agent.request("session/set_model", { sessionId, modelId }, options);
-						} else if (selector.currentValue !== modelId) {
-							const configId = selector.id;
-							const { configOptions } = await agent.request(
-								"session/set_config_option",
-								{ sessionId, configId, value: modelId },
-								options,
-							);
-							if (!configOptions.some((o) => o.id === configId && o.currentValue === modelId)) {
-								throw new Error(`ACPv1 agent did not select ${modelId}`);
-							}
-						}
-					}
-					const id = sessionId;
+					const id = session.sessionId;
+					sessionId = id;
+					let configOptions = session.configOptions;
 					return {
 						resumableId: lifecycle?.resume ? id : undefined,
-						cancel: () => agent.notify("session/cancel", { sessionId: id }),
+						async selectModel(modelId, options) {
+							const selector = configOptions?.find(
+								(o) => o.type === "select" && (o.category ?? o.id) === "model",
+							);
+							if (!selector) {
+								// Older ACPv1 agents expose models.availableModels instead of configOptions.
+								await agent.request("session/set_model", { sessionId: id, modelId }, options);
+							} else if (selector.currentValue !== modelId) {
+								const { configOptions: updated } = await agent.request(
+									"session/set_config_option",
+									{ sessionId: id, configId: selector.id, value: modelId },
+									options,
+								);
+								configOptions = updated;
+								if (!updated.some((o) => o.id === selector.id && o.currentValue === modelId)) {
+									throw new Error(`ACPv1 agent did not select ${modelId}`);
+								}
+							}
+						},
+						cancel: () => {
+							const sent = agent.notify("session/cancel", { sessionId: id });
+							// ACP1 has no requirement for the peer to cancel each pending form itself.
+							promptForms?.abort();
+							return sent;
+						},
 						dispose,
 						async prompt(text, response) {
+							promptForms = elicitation ? new AbortController() : undefined;
 							const write = project(response);
 							receive = (event) => {
 								if (event.sessionId === id) write(event.update);
@@ -109,6 +119,7 @@ export const acpV1: AcpFamily = {
 								});
 								return result.stopReason;
 							} finally {
+								promptForms = undefined;
 								receive = undefined;
 							}
 						},
@@ -123,11 +134,15 @@ export const acpV1: AcpFamily = {
 };
 
 function project(response: AcpResponse) {
+	const usage = new AcpUsage();
 	let block = 0;
 	let previousKind: "text" | "thinking" | undefined;
 	let previousId: string | null | undefined;
 	return (update: SessionUpdate) => {
 		switch (update.sessionUpdate) {
+			case "usage_update":
+				response.showUsage(usage.update(update));
+				break;
 			case "tool_call":
 			case "tool_call_update":
 				response.remoteTool();

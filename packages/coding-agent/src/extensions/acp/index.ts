@@ -4,10 +4,11 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import * as z from "zod/v4";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
+import type { ReadonlySessionManager } from "../../core/session-manager.ts";
 import { AcpConnection, type AcpFamily, type Launch } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
 import { AcpResponse } from "./response.ts";
-import { ACP_SESSION, resumeId, routeKey, unsentUserCount } from "./resume.ts";
+import { ACP_SESSION, endpointKey, resumeId, routeKey, unsentUserCount } from "./resume.ts";
 import { acpV1 } from "./v1.ts";
 import { acpV2 } from "./v2.ts";
 
@@ -52,6 +53,17 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 	for (const [id, launch] of Object.entries(parsed.data)) registerAgent(pi, family, id, launch);
 }
 
+interface LiveEndpoint {
+	key: string;
+	connection: AcpConnection;
+	close(): Promise<void>;
+	turn?: { route: string; model: string; provider: string };
+}
+
+// The same session manager is passed to both built-in ACP registration paths (env and Roger).
+const endpoints = new WeakMap<ReadonlySessionManager, LiveEndpoint>();
+const navigated = new WeakSet<ReadonlySessionManager>();
+
 export function registerAgent(
 	pi: ExtensionAPI,
 	family: AcpFamily,
@@ -60,67 +72,66 @@ export function registerAgent(
 	name = `${family.name} · ${id}`,
 	label?: string,
 ): () => void {
-	let connection: AcpConnection | undefined;
-	let navigated = false;
-	let unregister: (() => void) | undefined;
-	const close = () => {
-		unregister?.();
-		unregister = undefined;
-		const current = connection;
-		connection = undefined;
-		return current?.close();
-	};
-	function open(ctx: ExtensionContext) {
-		if (connection?.disconnected) close();
-		if (!connection) {
-			const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
-			const local = ctx.sessionManager.getSessionId();
-			const route = routeKey(family, id, target);
-			const previous = navigated ? undefined : resumeId(ctx.sessionManager, route);
-			navigated = false;
-			const elicitation = ctx.mode === "tui" && ctx.hasUI ? new AcpElicitation(ctx.ui, name) : undefined;
-			connection = new AcpConnection(
-				family,
-				target,
-				(message) => ctx.ui.notify(message, "warning"),
-				previous,
-				elicitation,
-			);
-			// Each turn_end handler rebuilds the branch preview. Subscribe only for the live model.
-			const offEnd = pi.on("turn_end", ({ entries, message, outcome }) => {
-				const remote = connection?.completedId;
-				if (!remote || outcome !== "completed" || message.role !== "assistant") return;
-				if (message.provider !== family.provider || message.model !== id) return;
-				const data = { local, route, remote };
-				return { entries: [...entries, { type: "custom", customType: ACP_SESSION, data }] };
-			});
-			// SDK hosts can dispose the session without emitting session_shutdown.
-			const offCleanup = registerSessionResourceCleanup((disposed) => {
-				if (disposed === undefined || disposed === local) close();
-			});
-			unregister = () => {
-				offEnd();
-				offCleanup();
-			};
+	async function open(ctx: ExtensionContext): Promise<LiveEndpoint> {
+		const manager = ctx.sessionManager;
+		const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+		const key = endpointKey(family, id, target);
+		const prior = endpoints.get(manager);
+		if (prior?.key === key && !prior.connection.disconnected) return prior;
+		const resume = navigated.delete(manager)
+			? undefined
+			: ((prior?.key === key ? prior.connection.resumableId : undefined) ??
+				resumeId(manager, routeKey(family, id, target), key));
+		if (prior) await prior.close();
+		const local = manager.getSessionId();
+		const ui = ctx.ui;
+		const elicitation = ctx.mode === "tui" && ctx.hasUI ? new AcpElicitation(ui, name) : undefined;
+		const connection = new AcpConnection(
+			family,
+			target,
+			(message) => ui.notify(message, "warning"),
+			resume,
+			elicitation,
+		);
+		const live: LiveEndpoint = { key, connection, close };
+		endpoints.set(manager, live);
+		const offEnd = pi.on("turn_end", ({ entries, message, outcome }) => {
+			const checkpoint = connection.checkpoint;
+			const turn = live.turn;
+			if (!checkpoint || !turn || outcome !== checkpoint.outcome || message.role !== "assistant") return;
+			if (message.provider !== turn.provider || message.model !== turn.model) return;
+			const data = { local, route: turn.route, endpoint: key, remote: checkpoint.remote };
+			return { entries: [...entries, { type: "custom", customType: ACP_SESSION, data }] };
+		});
+		const offShutdown = pi.on("session_shutdown", close);
+		const offTree = pi.on("session_tree", () => {
+			// An explicit branch change leaves this mutable remote conversation behind.
+			navigated.add(manager);
+			return close();
+		});
+		const offCleanup = registerSessionResourceCleanup((disposed) => {
+			if (disposed === undefined || disposed === local) void close();
+		});
+		function close() {
+			if (endpoints.get(manager) === live) endpoints.delete(manager);
+			offEnd();
+			offShutdown();
+			offTree();
+			offCleanup();
+			return connection.close();
 		}
-		return connection;
+		return live;
 	}
-	const offShutdown = pi.on("session_shutdown", close);
-	const offTree = pi.on("session_tree", () => {
-		navigated = true;
-		return close();
-	});
 	const offSelect = pi.on("model_select", async ({ model, source }, ctx) => {
-		if (model.provider !== family.provider || model.id !== id) return close();
-		if (launch.start !== "select" || source === "restore") return;
-		const selected = open(ctx);
+		if (model.provider !== family.provider || model.id !== id || source === "restore") return;
+		if (launch.start !== "select" && !endpoints.has(ctx.sessionManager)) return;
+		const live = await open(ctx);
 		try {
-			await selected.ready;
+			await live.connection.selectModel(launch.modelId);
 		} catch (error) {
-			if (connection !== selected) return;
-			// Keep the failed handshake for the first prompt rather than reopening behind the user's back.
-			await selected.close();
-			ctx.ui.notify(`${name}: ${error instanceof Error ? error.message : String(error)}`, "error");
+			if (endpoints.get(ctx.sessionManager) === live) {
+				ctx.ui.notify(`${name}: ${error instanceof Error ? error.message : String(error)}`, "error");
+			}
 		}
 	});
 
@@ -152,32 +163,49 @@ export function registerAgent(
 						{ type: "custom_message", customType: "acp.background-answer", content: text, display: true },
 					]);
 				};
-				const current = open(ctx);
-				// Mark the input sent and retire the previous id before dispatch.
-				// Only a completed turn can publish a new checkpoint.
-				pi.appendEntry(ACP_SESSION, null);
-				await current.prompt(text, response, signal, onLate);
+				const live = await open(ctx);
+				await live.connection.selectModel(launch.modelId, signal);
+				await live.connection.prompt(
+					text,
+					response,
+					() => {
+						const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+						live.turn = { route: routeKey(family, id, target), model: id, provider: family.provider };
+						// Retire the previous on-disk checkpoint before sending any new input.
+						pi.appendEntry(ACP_SESSION, null);
+					},
+					signal,
+					onLate,
+				);
 			}
 			return {
 				model,
 				thinkingLevel: "off",
 				stream(messages, signal) {
-					const response = new AcpResponse(model, () => ui.setStatus("acp", "ACP · remote tool"));
+					let usageStatus: string | undefined;
+					const response = new AcpResponse(
+						model,
+						() => ui.setStatus("acp", "ACP · remote tool"),
+						(message) => {
+							if (message === usageStatus) return;
+							usageStatus = message;
+							ui.setWorkingMessage(message);
+						},
+					);
 					void run(response, messages, signal)
 						.catch((error) => {
-							close();
 							response.fail(error, signal?.aborted ?? false);
 						})
-						.finally(() => ui.setStatus("acp", undefined));
+						.finally(() => {
+							if (usageStatus !== undefined) ui.setWorkingMessage();
+							ui.setStatus("acp", undefined);
+						});
 					return response.stream;
 				},
 			};
 		},
 	});
 	return () => {
-		close();
-		offShutdown();
-		offTree();
 		offSelect();
 		pi.unregisterVirtualModel(family.provider, id);
 	};
