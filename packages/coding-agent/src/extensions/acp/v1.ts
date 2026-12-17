@@ -57,7 +57,7 @@ export const acpV1: AcpFamily = {
 					acpBackend = await buildAcpMcpBackend(mcpOverAcp, cwd);
 					acpRegistration = provider.registerServer(connection.agent, {
 						name: "pi-acp",
-						handler: acpMcpHandler(acpBackend.server),
+						handler: acpMcpHandler(acpBackend),
 					});
 					// type:acp is an unstable variant the stable McpServer type does not model; the wire accepts it.
 					builder = builder.withMcpServer(
