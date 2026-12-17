@@ -5,6 +5,7 @@ import { contentText, registerSessionResourceCleanup } from "@earendil-works/pi-
 import * as z from "zod/v4";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { AcpConnection, type AcpFamily, type Launch } from "./connection.ts";
+import { AcpElicitation } from "./elicitation.ts";
 import { AcpResponse } from "./response.ts";
 import { ACP_SESSION, resumeId, routeKey, unsentUserCount } from "./resume.ts";
 import { acpV1 } from "./v1.ts";
@@ -77,7 +78,14 @@ export function registerAgent(
 			const route = routeKey(family, id, target);
 			const previous = navigated ? undefined : resumeId(ctx.sessionManager, route);
 			navigated = false;
-			connection = new AcpConnection(family, target, (message) => ctx.ui.notify(message, "warning"), previous);
+			const elicitation = ctx.mode === "tui" && ctx.hasUI ? new AcpElicitation(ctx.ui, name) : undefined;
+			connection = new AcpConnection(
+				family,
+				target,
+				(message) => ctx.ui.notify(message, "warning"),
+				previous,
+				elicitation,
+			);
 			// Each turn_end handler rebuilds the branch preview. Subscribe only for the live model.
 			const offEnd = pi.on("turn_end", ({ entries, message, outcome }) => {
 				const remote = connection?.completedId;

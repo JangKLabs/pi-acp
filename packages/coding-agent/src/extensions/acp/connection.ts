@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { ndJsonStream, type SendRequestOptions, type Stream } from "@agentclientprotocol/sdk";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
+import type { AcpElicitation } from "./elicitation.ts";
 import type { AcpResponse } from "./response.ts";
 
 export interface Launch {
@@ -20,7 +21,7 @@ export interface AcpFamily {
 	provider: string;
 	name: string;
 	env: string;
-	connect(stream: Stream): AcpClient;
+	connect(stream: Stream, elicitation?: AcpElicitation): AcpClient;
 }
 
 /** Post-idle public answer surfaced to the transcript (background follow-up or correction). */
@@ -47,18 +48,27 @@ interface AcpSession {
 export class AcpConnection {
 	private readonly client: AcpClient;
 	private readonly child;
+	private readonly elicitation?: AcpElicitation;
 	private session?: AcpSession;
 	private closed = false;
 	readonly ready: Promise<AcpSession>;
 	completedId?: string;
 
-	constructor(family: AcpFamily, launch: Launch, notify: (message: string) => void, resumeId?: string) {
+	constructor(
+		family: AcpFamily,
+		launch: Launch,
+		notify: (message: string) => void,
+		resumeId?: string,
+		elicitation?: AcpElicitation,
+	) {
+		this.elicitation = elicitation;
 		const child = spawn(launch.command, launch.args, { stdio: ["pipe", "pipe", "inherit"] });
 		this.child = child;
 		// Node's web stream declarations differ from the DOM's BYOB signatures. With
 		// no encoding set, stdout emits Buffer (Uint8Array) chunks.
 		const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
-		this.client = family.connect(ndJsonStream(Writable.toWeb(child.stdin), input));
+		const stream = ndJsonStream(Writable.toWeb(child.stdin), input);
+		this.client = family.connect(elicitation?.track(stream) ?? stream, elicitation);
 		child.on("error", (error) => this.client.close(error));
 		child.stdin.on("error", (error) => this.client.close(error));
 		this.ready = this.client
@@ -113,6 +123,7 @@ export class AcpConnection {
 	async close(): Promise<void> {
 		if (this.closed) return;
 		this.closed = true;
+		this.elicitation?.close();
 		try {
 			await this.session?.dispose();
 		} catch {

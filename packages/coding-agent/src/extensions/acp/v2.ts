@@ -21,17 +21,18 @@ export const acpV2: AcpFamily = {
 	provider: "acp",
 	name: "ACP v2",
 	env: "PI_ACP_AGENTS",
-	connect(stream) {
+	connect(stream, elicitation) {
+		let sessionId: string | undefined;
 		const provider = new McpOverAcpProvider();
 		let reader: SessionReader | undefined;
-		const connection = withMcpOverAcpHandler(
-			client({ name: "pi" })
-				.onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
-				.onNotification("session/update", ({ params }) => {
-					if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
-				}),
-			provider,
-		).connect(stream);
+		const app = client({ name: "pi" })
+			.onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
+			.onNotification("session/update", ({ params }) => {
+				if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
+			});
+		if (elicitation)
+			app.onRequest("elicitation/create", ({ params, signal }) => elicitation.create(params, sessionId, signal));
+		const connection = withMcpOverAcpHandler(app, provider).connect(stream);
 		const { agent } = connection;
 		return {
 			closed: connection.closed,
@@ -43,7 +44,7 @@ export const acpV2: AcpFamily = {
 					{
 						protocolVersion: PROTOCOL_VERSION,
 						info: { name: "pi", version: VERSION },
-						capabilities: {},
+						capabilities: elicitation?.capabilities ?? {},
 					},
 					options,
 				);
@@ -60,7 +61,6 @@ export const acpV2: AcpFamily = {
 					http: !!caps?.http,
 					acp: !!caps?.acp,
 				});
-				let sessionId: string | undefined;
 				const dispose = async () => {
 					reader?.stop();
 					await tools.dispose();
