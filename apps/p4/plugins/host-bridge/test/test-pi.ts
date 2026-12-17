@@ -39,9 +39,12 @@ export type EditedPi = TestPi & {
 	edit(path: string, edit: (source: string) => string, context: Context): Promise<void>;
 };
 
-/** Starts a Pi on the checkout's built-in plugins and a browser signed in as its owner. */
-export async function testPi(context: Context): Promise<TestPi> {
-	return signedIn(await testServer({}, context), context);
+/**
+ * Starts a Pi on the checkout's built-in plugins and a browser signed in as its owner; `leaveOut` names built-in
+ * folders the Pi runs without.
+ */
+export async function testPi(context: Context, leaveOut?: readonly string[]): Promise<TestPi> {
+	return signedIn(await testServer(leaveOut === undefined ? {} : { leaveOut }, context), context);
 }
 
 /** The checkout's host-bridge plugin, which `editedPi` copies. */
@@ -54,7 +57,7 @@ export async function editedPi(context: Context): Promise<EditedPi> {
 	try {
 		const copy = join(builtIn, "host-bridge");
 		await cp(HOST_BRIDGE, copy, { recursive: true, filter: (path) => basename(path) !== "test" });
-		const pi = await signedIn(await testServer({ plugins: [copy], leaveOut: ["host-bridge"] }, context), context);
+		const pi = await signedIn(await testServer({ shipped: [copy], leaveOut: ["host-bridge"] }, context), context);
 		return {
 			...pi,
 			builtIn,

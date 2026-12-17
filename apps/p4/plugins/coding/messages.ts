@@ -5,7 +5,6 @@ import { codingPlugin } from "./plugin.ts";
 /** The coding plugin's texts, by key. */
 export const messages = codingPlugin.messages({
 	en: {
-		plugin: "Coding",
 		app: "Coding",
 		project: "Project",
 		projectView: "Project",
@@ -14,13 +13,34 @@ export const messages = codingPlugin.messages({
 		whatToDo: "What do you want to do?",
 		startApp: "Start app",
 		startAppLine: "What everyone sees first, at home.",
-		/** The start screen's sentence: "Start a session in <place> that works in <folder on machine>". */
-		startIn: "Start a session in",
-		startWorkingIn: "that works in",
+		/**
+		 * The start screen's sentence: "Work without a project" (a scratch folder: "… on 🖥 build-box" off This device) or
+		 * "Work in <folder on machine>" with no project, "Work on <place> in <folder on machine>" at a project or another
+		 * place.
+		 */
+		work: "Work",
+		withoutProject: "without a project",
+		atMachine: "at",
+		workIn: "Work in",
+		workOn: "Work on",
+		workOnIn: "in",
+		/** Beside a project working in its default folder: the location page, another folder there. */
+		changeFolder: "Change folder",
+		/** The location page's group of a project's own folder, the way back to it. */
+		projectFolder: (name: string) => `${name}'s folder`,
+		/** The sentence's ×: back to no project and the location its Defaults give. */
+		resetWhere: "Start over with no project",
 		whereTitle: "Where the session is made",
-		findPlace: "Find a place",
+		/** The command menu's chip over Where's page. */
+		changeProject: "Change project",
+		/** A failure's own words, as a menu group's title. */
+		errorText: (text: string) => `${text}`,
+		/** Global in Where's list: where a session with no project is made. */
+		noProject: "No project",
 		/** The end of Where's list: a project made at the root, chosen at once. */
 		newProject: "New project…",
+		/** The last row of Where's list with no project: the location page, a folder without a project. */
+		chooseAFolder: "Choose a folder…",
 		sessionName: "Session",
 		cantStartHere: "A session can't be started here.",
 		chooseModelFirst: "Choose a model first.",
@@ -43,26 +63,63 @@ export const messages = codingPlugin.messages({
 		expandRail: "Expand sidebar",
 		resizeRail: "Resize the sidebar",
 		settings: "Settings",
+		inbox: "Inbox",
+		inboxCount: (count: string, single: boolean) =>
+			single ? `Inbox, ${count} request waiting` : `Inbox, ${count} requests waiting`,
+		inboxBadgeOverflow: "99+",
+		inboxWaiting: "Waiting for me",
+		inboxEmpty: "No requests are waiting for you.",
+		inboxUnavailable: "The Inbox is unavailable.",
+		inboxLoadFailed: "Couldn't load the Inbox.",
+		inboxCountFailed: "Couldn't load the Inbox count.",
+		inboxRetry: "Retry",
+		inboxMore: "Load more",
+		inboxBack: "Back to Inbox",
+		requestUnavailable: "This request is unavailable.",
+		requestLoadFailed: "Couldn't load the request.",
+		requestWaiting: "Waiting for an answer",
+		requestAnswered: "You already answered",
+		requestExpired: "Expired",
+		requestSettled: "Settled",
+		requestReadOnly: "Unavailable to answer",
+		requestOtherType: "You can't answer this type of request from the Inbox yet.",
+		requestAnswer: "Your answer",
+		requestSendAnswer: "Send answer",
+		requestSendingAnswer: "Sending answer…",
+		requestAnswerFailed: "Couldn't send your answer. Check the request and try again.",
+		requestInvalidAnswer: "Enter an answer of 1 to 4,000 characters or select one of the offered answers.",
 		// The rail's top row.
 		new: "New",
-		searchMessages: "Search messages",
-		clearSearch: "Clear search",
-		searchCoverage: "Older messages may be missing.",
+		searchSessions: "Search sessions",
+		closeSearch: "Close search",
+		sessionSearchResults: "Sessions",
+		messageSearchResults: "Messages",
+		moreSessionMatches: "More sessions",
+		sessionSearchUnavailable: "Session title search is unavailable.",
 		searching: "Searching…",
-		searchEmpty: "No matching messages.",
+		searchEmpty: "No results found",
+		messageSearchEmpty: "No matching messages.",
 		searchMatches: (count: number) => (count === 1 ? "1 result" : `${count} results shown`),
 		searchUnavailable: "Message search is unavailable.",
 		searchRetry: "Retry",
 		// The rail foot's things switch: what a press does.
 		showThings: "Show things",
 		hideThings: "Hide things",
+		// The rail's Pinned section: its label, More for its next page.
+		pinned: "Pinned",
+		more: "More",
 		nothingArchived: "Nothing archived.",
-		moreArchived: "More",
+		// An open place with nothing to show, where its rows would start.
+		nothingHere: "Nothing here yet.",
+		// An open place whose sessions all show in the Pinned section, in its rows' place.
+		inPinned: (count: number) => (count === 1 ? "1 session in Pinned" : `${count} sessions in Pinned`),
 		restore: "Restore",
 		archivedIn: (place: string) => `in ${place}`,
 		deleteArchived: (name: string) => `Delete ${name}`,
-		hiddenCount: (count: number) => `${count} disabled`,
-		fromAboveCount: (count: number) => `${count} inherited`,
+		// The rail's things (things on): a level's group's name below the root, for assistive technology (the root's
+		// label is its word, "Global"), the fold of the disabled ones (the inherited ones': `fromAbove`).
+		things: "Things",
+		disabled: "Disabled",
 		loadingThings: "Loading…",
 		thingsFailed: "The things here couldn't be loaded.",
 		fixed: "Fixed: it comes with this place",
@@ -74,16 +131,22 @@ export const messages = codingPlugin.messages({
 		// The rail's top "+ New" and its ⋯ (rail-new.tsx).
 		newMore: "More to make",
 		newKind: (kind: string) => `New ${kind}`,
-		newAny: "New thing…",
+		newAny: "New Thing…",
 		// The row menu.
+		pin: "Pin",
+		unpin: "Unpin",
 		open: "Open",
 		newIn: (name: string) => `New in ${name}…`,
 		rename: "Rename",
 		copyLink: "Copy link",
 		newThing: "New…",
 		openSettings: "Open settings",
+		// The row menu's key (`rail-keys.ts`), as the keys editor lists it.
+		openRowMenu: "Open row menu",
 		// The command menu's commands (`commands.tsx`, `pane-commands.tsx`).
 		newSession: "New session",
+		pinSession: "Pin session",
+		unpinSession: "Unpin session",
 		renameProject: "Rename project…",
 		archiveProject: "Archive project",
 		deleteProject: "Delete project…",
@@ -124,9 +187,31 @@ export const messages = codingPlugin.messages({
 		unseen: "New",
 		// The "+" adding a view to a session's area (`add-view.tsx`).
 		addView: "Add a view",
+		loadoutCanUse: "Can use",
+		loadoutHere: "Here",
+		loadoutFrom: (place: string) => `From ${place}`,
+		loadoutEnabledCount: (enabled: number, total: number) => `${enabled} of ${total} enabled`,
+		loadoutInherited: "Inherited",
+		loadoutNoTools: "No coding tools apply here.",
+		loadoutUseInherited: "Use inherited settings",
+		loadoutUseInheritedTitle: "Use inherited Coding tools?",
+		loadoutUseInheritedNote: "This removes the Coding tools override for this session.",
+		loadoutMcp: "MCP servers",
+		loadoutMcpNote: "Tools from other services the agent can call.",
+		loadoutMcpFromHere: "From here",
+		loadoutMcpFromFile: "From a file",
+		loadoutMcpNone: "No MCP servers apply here.",
+		loadoutMcpNew: "New MCP server here",
+		loadoutMcpNewTitle: "New MCP server",
+		loadoutMcpEditSource: (place: string) => `Edit in ${place}`,
+		loadoutMcpDisable: (name: string) => `Disable ${name} here`,
+		loadoutMcpEnable: (name: string) => `Enable ${name} here`,
+		loadoutMcpTools: (count: number) => (count === 1 ? "1 tool" : `${count} tools`),
 		// Things · N in a session's header (`session-things.tsx`).
 		sessionThings: (count: number) => `Things · ${count}`,
 		sessionThingsTitle: "This session's things",
+		// The tip of the recall button beside a tab group's "+" (`recall-things.tsx`): the things it holds.
+		thingsNotShown: (count: number) => (count === 1 ? "1 thing not shown" : `${count} things not shown`),
 		// Who else is here, in a session's header (`session-here.tsx`).
 		hereNamed: (names: string, count: number) => (count === 1 ? `${names} is here` : `${names} are here`),
 		hereMore: (count: number) => `${count} more`,

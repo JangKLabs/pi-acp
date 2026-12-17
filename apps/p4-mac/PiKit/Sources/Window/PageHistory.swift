@@ -1,5 +1,5 @@
-// The person's ways through the window's page history: Back and Forward in the window's bar, the History menu (Home,
-// Back, Forward), its keys and the mouse's side buttons.
+// The person's ways through the window's page history: Back and Forward and Home in the window's bar, the History menu
+// (Home, Back, Forward), its keys and the mouse's side buttons.
 //
 // Back is the person's Back inside the window's Pi, as a browser's Back button gives it, over WebKit's back-forward
 // list, which the page's history owner already follows as the person's own (an open sheet closes first). Back goes to
@@ -12,15 +12,17 @@
 // to another Pi starts that Pi's page, and its history, anew.
 //
 // - The bar (`BackForwardControl`): as Finder's and Safari's, the first item at the bar's leading edge, after the
-//   window buttons and before the Pi switcher (PiWindow.swift), one group of two buttons with the system's chevrons,
-//   always shown and disabled where there is nowhere to go, so the bar keeps its layout. The page learns the group's
-//   rectangle as the region `back-forward` (ToolbarControl.swift).
+//   window buttons and before Home and the Pi switcher (PiWindow.swift), one group of two buttons with the system's
+//   chevrons, always shown and disabled where there is nowhere to go, so the bar keeps its layout. The page learns the
+//   group's rectangle as the region `back-forward` (ToolbarControl.swift).
+// - Home in the bar (`HomeControl`): after Back and Forward, before the Pi switcher, a button with the Pi logo
+//   (Elanor's monochrome mark as a custom symbol, `pi.logo` in the package's asset catalog, so the bar tints and sizes
+//   it as the system's chevrons), the History menu's Home, always shown and disabled as that is. The page learns its
+//   rectangle as the region `home`.
 // - The History menu (`HistoryCommands`), as Safari's: Home (⇧⌘H) takes the page to the Pi's home, as a window
 //   switched to the Pi shows it (`PiWindowModel.goHome`); Back (⌘[) and Forward (⌘]) as the bar's buttons, disabled as
 //   they are. All three act on the window in front, which tells the menu bar its page (`windowPage`, PiWindow.swift).
-// - The keys and the mouse's side buttons over the window (`PageShortcuts`, PageShortcuts.swift): ⇧⌘H, ⌘[ and ⌘]
-//   taken before the web view, so the History menu's keys are the app's whatever the page does with keys; the fourth
-//   button Back, the fifth Forward.
+// - The mouse's side buttons over the window (SideButtons.swift): the fourth Back, the fifth Forward.
 
 import SwiftUI
 
@@ -63,6 +65,21 @@ struct BackForwardControl: View {
 	}
 }
 
+/// Home for the window's page: the Pi's home (none yet: disabled).
+struct HomeControl: View {
+	let windowPage: WindowPage
+
+	var body: some View {
+		Button {
+			windowPage.model?.goHome()
+		} label: {
+			Label(LocalizedStringResource("Home", bundle: #bundle), image: .piLogo)
+		}
+		.disabled(windowPage.model?.canGoHome != true)
+		.toolbarControl(.home)
+	}
+}
+
 // MARK: - The History menu
 
 /// The History menu.
@@ -80,13 +97,13 @@ public struct HistoryCommands: Commands {
 		CommandMenu(LocalizedStringResource("History", bundle: #bundle)) {
 			// The actions find the page as they run: a menu item kept past a switch holds no page before.
 			Button(LocalizedStringResource("Home", bundle: #bundle)) { windowPage?.model?.goHome() }
-				.keyboardShortcut(.home)
+				.keyboardShortcut("h", modifiers: [.command, .shift])
 				.disabled(moves?.home != true)
 			Button(LocalizedStringResource("Back", bundle: #bundle)) { windowPage?.model?.go(.back) }
-				.keyboardShortcut(.back)
+				.keyboardShortcut("[")
 				.disabled(moves?.back != true)
 			Button(LocalizedStringResource("Forward", bundle: #bundle)) { windowPage?.model?.go(.forward) }
-				.keyboardShortcut(.forward)
+				.keyboardShortcut("]")
 				.disabled(moves?.forward != true)
 		}
 	}

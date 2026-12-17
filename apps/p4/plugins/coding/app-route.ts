@@ -1,8 +1,8 @@
 // The coding app's piece of the address (target §21, the pieces of the built-in views).
 // A `~side/<part>` part is read back as it is: the frame checks it against the registry. Anything else starting with
-// `~settings`, `~side`, `~thing`, `~c` or `~entry` belongs to the app and must use one of its forms.
+// `~settings`, `~inbox`, `~side`, `~thing`, `~c` or `~entry` belongs to the app and must use one of its forms.
 
-import { checkValue, type SessionId, type ThingId, WorkspaceId } from "@earendil-works/p4/v1";
+import { checkValue, type RequestId, type SessionId, type ThingId, WorkspaceId } from "@earendil-works/p4/v1";
 import { ConversationKey } from "@earendil-works/p4/v1/harness";
 import type { RouteShape } from "@earendil-works/p4/v1/web";
 import type { Route } from "@earendil-works/p4/v1/web/kit";
@@ -10,15 +10,15 @@ import type { EntryId } from "@earendil-works/pi-durable";
 import { CodingApp } from "./plugin.ts";
 
 /**
- * What the app's main area shows for its focus: its own screen, the focus's Settings face, the start screen, the Plugins
- * page, or in a session's area bound to a conversation (`null`: the main one) its focused view: a side entry, a thing,
- * a transcript (`conversation`; the main one's is `main`), or an exact committed message in a named conversation.
+ * What the app's main area shows for its focus: its own screen, the focus's Settings face, the start screen, or in a
+ * session's area bound to a conversation (`null`: the main one) its focused view: a side entry, a thing, a transcript
+ * (`conversation`; the main one's is `main`), or an exact committed message in a named conversation.
  */
 export type CodingRoute =
 	| { readonly kind: "main" }
 	| { readonly kind: "settings" }
+	| { readonly kind: "inbox"; readonly request?: RequestId }
 	| { readonly kind: "start"; readonly place: WorkspaceId }
-	| { readonly kind: "plugins" }
 	| { readonly kind: "side"; readonly part: string; readonly conversation: ConversationKey | null }
 	| { readonly kind: "thing"; readonly thing: ThingId; readonly conversation: ConversationKey | null }
 	| { readonly kind: "message"; readonly conversation: ConversationKey; readonly entry: EntryId }
@@ -30,8 +30,12 @@ export const MAIN: CodingRoute = { kind: "main" };
 /** The focused place's or thing's Settings face. */
 export const SETTINGS: CodingRoute = { kind: "settings" };
 
+/** The Inbox's list, without a selected request. */
+export const INBOX: CodingRoute = { kind: "inbox" };
+
 /** The settings sheet's segment (`~` keeps it apart from any id a hosted view's piece starts with). */
 const SETTINGS_SEGMENT = "~settings";
+const INBOX_SEGMENT = "~inbox";
 
 /** A side entry's segment in a session's area, followed by its part. */
 const SIDE_SEGMENT = "~side";
@@ -48,18 +52,17 @@ const ENTRY_SEGMENT = "~entry";
 /** The start screen's segment, followed by the place its Where is preset to. */
 const START_SEGMENT = "~new";
 
-/** The Plugins page's segment. */
-const PLUGINS_SEGMENT = "~plugins";
-
-/** The Plugins page. */
-export const PLUGINS: CodingRoute = { kind: "plugins" };
-
 /** The coding app's route shape (see the file's head). */
 export const codingRoute: RouteShape<CodingRoute> = {
 	parse: (segments) => {
 		const [first, part, ...inner] = segments;
 		if (first === SETTINGS_SEGMENT) return segments.length === 1 ? { value: SETTINGS, inner: [] } : undefined;
-		if (first === PLUGINS_SEGMENT) return segments.length === 1 ? { value: PLUGINS, inner: [] } : undefined;
+		if (first === INBOX_SEGMENT) {
+			if (segments.length === 1) return { value: INBOX, inner: [] };
+			if (segments.length !== 2 || !part) return undefined;
+			// The address names an opaque id. The Request hold decides whether it can be read.
+			return { value: { kind: "inbox", request: part as RequestId }, inner: [] };
+		}
 		if (first === START_SEGMENT) {
 			// A workspace id, checked: the address is a trust boundary.
 			if (segments.length !== 2 || part === undefined || checkValue(WorkspaceId, part) !== undefined)
@@ -89,10 +92,10 @@ export const codingRoute: RouteShape<CodingRoute> = {
 				return [];
 			case "settings":
 				return [SETTINGS_SEGMENT];
+			case "inbox":
+				return value.request === undefined ? [INBOX_SEGMENT] : [INBOX_SEGMENT, value.request];
 			case "start":
 				return [START_SEGMENT, value.place];
-			case "plugins":
-				return [PLUGINS_SEGMENT];
 			case "side":
 				return [...conversationPrefix(value.conversation), SIDE_SEGMENT, value.part];
 			case "thing":

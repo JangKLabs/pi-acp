@@ -239,12 +239,13 @@ final class PiUITests: XCTestCase {
 	func testAStoppedNamedPisCoverSaysSoWithTheCommandThatStartsItAndCopy() throws {
 		// The app starts only the default Pi; a stopped named Pi's cover shows `p4 --pi`.
 		app.terminate()
-		// A Pi of the home that started once and is stopped: its data directory and its config, as p4 left them.
+		// A Pi of the home that started once and is stopped: its data directory with the `server/` folder a start makes
+		// (p4 lists a stopped Pi only once it started, apps/p4/src/bin.ts `asked`) and its config, as p4 left them.
 		let files = FileManager.default
-		let data = root.appending(path: "Library/Application Support/Pi/Pis/idle", directoryHint: .isDirectory)
+		let data = root.appending(path: "Library/Application Support/Pi/pis/idle", directoryHint: .isDirectory)
 		let config = root.appending(path: ".config/pi/server/idle", directoryHint: .isDirectory)
 		defer { for folder in [data, config] { try? files.removeItem(at: folder) } }
-		for folder in [data, config] {
+		for folder in [data, data.appending(path: "server", directoryHint: .isDirectory), config] {
 			try files.createDirectory(
 				at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 		}
@@ -370,13 +371,6 @@ final class PiUITests: XCTestCase {
 			point.hover()
 			step += 1
 		}
-	}
-
-	/// Waits up to 10 s until `done` holds, named `what` in the failure.
-	private func wait(until what: String, _ done: @escaping () -> Bool) {
-		let expectation = expectation(for: NSPredicate { _, _ in done() }, evaluatedWith: nil)
-		expectation.expectationDescription = what
-		wait(for: [expectation], timeout: 10)
 	}
 
 	private func addScreenshot(_ name: String) {

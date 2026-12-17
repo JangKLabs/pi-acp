@@ -7,12 +7,14 @@
 // of the accessibility tree then, and out of the keyboard (PageKeyboard.swift). The window drags from the parts of the
 // titlebar area the page marks for dragging and answers free (TitlebarDrag.swift).
 //
-// The page reaches its Pi by the best route the directory of Pis knows (PiDirectory.swift), else where p4 keeps a Pi of
-// that name; the default Pi's start (LocalPi.swift) on its cover. As it goes (the window switching away), it tells the
-// window the route it shows, for the window to load again when it comes back to this Pi. When its Pi stops answering,
-// its model asks the directory anew (`refreshPis`), once per wait: the cover says what the directory then knows of it.
-// It tells the window its model while it is the window's page, for Back and Forward in the bar and the History menu
-// (PageHistory.swift); the trackpad's swipe through its history is WebKit's, while the page is shown.
+// The page reaches its Pi by the best route the directory of Pis knows (PiDirectory.swift), else as its identity says
+// (`Pi.ID.presumedRoute`: where p4 keeps a Pi of that name, a Radius Pi through Radius); the default Pi's start
+// (LocalPi.swift) on its cover. As it goes (the window switching away), it tells the window the route it shows, for the
+// window to load again when it comes back to this Pi. When its Pi stops answering, its model asks the directory anew
+// (`refreshPis`), once per wait: the cover says what the directory then knows of it. It tells the window its model
+// while it is the window's page, for Back and Forward in the bar and the History menu (PageHistory.swift); the
+// trackpad's swipe through its history is WebKit's, while the page is shown. Its downloads go to the app's
+// (Downloads.swift).
 
 import AppKit
 import SwiftUI
@@ -36,8 +38,11 @@ struct PiPage: View {
 	/// The app's directory of Pis (the app gives it), if any.
 	@Environment(PiDirectory.self) private var directory: PiDirectory?
 	@Environment(\.refreshPis) private var refreshPis
+	/// The app's downloads (the app gives them), if any.
+	@Environment(Downloads.self) private var downloads: Downloads?
 
-	/// The window's page, given the page's model while it is the window's (Back and Forward in the bar, the History menu).
+	/// The window's page, given the page's model while it is the window's (Back and Forward in the bar, the History
+	/// menu).
 	private let windowPage: WindowPage
 
 	/// The page of the Pi `pi` names, at `route`, the route the window last showed of it, which it tells as it goes,
@@ -78,7 +83,7 @@ struct PiPage: View {
 				self.model
 				?? PiWindowModel(
 					route: directory?.pi(pi)?.routes.first ?? pi.presumedRoute(),
-					shown: route, localPi: started, refreshPis: refreshPis)
+					shown: route, localPi: started, refreshPis: refreshPis, downloads: downloads)
 			self.model = model
 			windowPage.model = model
 			// The window's model, its page with it, lives as long as the run: a page switched away from goes once its

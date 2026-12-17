@@ -13,11 +13,16 @@ import {
 	Locate,
 	ManagedRow,
 	ManagedThingsList,
+	Request,
+	RequestInbox,
+	SessionRequests,
+	SessionRequestWrites,
 	type ThingListRow,
 	ThingListRow as ThingListRowSchema,
 	ThingsList,
 	Workspace,
 } from "@earendil-works/p4/v1";
+import { Things } from "@earendil-works/p4/v1/server";
 import { ids } from "@earendil-works/p4/v1/testing";
 import { ThingsStore } from "../../src/things/contract.server.ts";
 import { partyKey } from "../../src/things/contract.ts";
@@ -33,6 +38,7 @@ import {
 	ShareRowOrder,
 	ThingRowOrder,
 } from "../../src/things/lists.ts";
+import { RequestInboxV1 } from "../../src/things/request-contract.ts";
 import { serveWorkspace } from "../../src/things/workspace-object.ts";
 import { TestArea } from "./kinds.ts";
 
@@ -41,7 +47,7 @@ const personKey = (id: string) => partyKey({ kind: "person", person: ids.person(
 
 const row = (id: string, name: string, hidden = false, level = 0): ThingListRow => ({
 	thing: ids.thing(id),
-	kind: ids.kind("pi.notes.notes"),
+	kind: ids.kind("pi.markdown-documents.document"),
 	implements: ids.kind(""),
 	name,
 	view: null,
@@ -51,6 +57,8 @@ const row = (id: string, name: string, hidden = false, level = 0): ThingListRow 
 	available: true,
 	letIn: true,
 	fixed: false,
+	kept: null,
+	blocked: null,
 	shares: false,
 	ticks: ["read"],
 });
@@ -192,7 +200,16 @@ describe("the rows", () => {
 // which `setRole` checks; `moveReport` and `invitePreview` leave for `MovePreview`, `InvitePreview` and `InviteAgents`
 // (the store's `invitePreview` with them, and its share rows' `extrasHere`: version 17); a child row's `leaf`; no
 // stored member changed. `AgentsPicker` 2: a paged list over the World's view, searched as its input. `PickerList` 2: a
-// row without `rank`.
+// row without `rank`. The store's version 18: `syncPluginPeople` and `syncPluginGroups`. Kept things (target §4, "Kept
+// things"): a row's `kept` (`ThingsList` and `ManagedThingsList` 3, `Locate` 5, their sources 3 and 5), the store's
+// version 19 (`make`'s and `remove`'s `kept`, `kept`, `keptOf`, `restoring`; the things table's version 2 stores the
+// columns). Version 20 adds the runs and policy methods. Version 21 adds `revokeDirectAccess` for synced people:
+// it removes grants from the existing roles table; no stored definition changed. Version 22 adds the Inbox's reads
+// and change signals without changing the existing Things tables. Version 23: the seeded
+// kinds' pushers' members (lock requests, seeds, records, bind and settle). Version 24: `reportPush` and
+// `policyValues`. Version 25 adds request mutations and admission reads. `Workspace` 6 adds the people-only Request tick.
+// Store version 26 and `RequestInbox` 2 add the actionable page. `RequestInbox` 1 keeps its original contract.
+// Store version 27 backs the worker's request history and writes.
 describe("the lists' contracts", () => {
 	it("change their declaration only with their version", () => {
 		const pinned = [
@@ -202,17 +219,29 @@ describe("the lists' contracts", () => {
 			Locate,
 			Workspace,
 			ThingsStore,
+			Things,
+			Request,
+			RequestInboxV1,
+			RequestInbox,
+			SessionRequests,
+			SessionRequestWrites,
 			ArchivedList,
 			PickerList,
 			AgentsPicker,
 		].map(({ name, version, fingerprint }) => [name, version, fingerprint]);
 		assert.deepEqual(pinned, [
-			["pi.things.things-list", 2, "1d1cbd22f9c92cfd"],
-			["pi.things.managed-things-list", 2, "1d1cbd22f9c92cfd"],
+			["pi.things.things-list", 4, "7c9f7ae5c10d2be6"],
+			["pi.things.managed-things-list", 4, "7c9f7ae5c10d2be6"],
 			["pi.things.share-list", 2, "6415a0605eaad009"],
-			["pi.things.locate", 4, "af202b5d0a005dae"],
-			["pi.things.workspace", 5, "ddefd3eb7bc7908c"],
-			["pi.things.store", 18, "e35654084435860d"],
+			["pi.things.locate", 6, "10a232f0cf86535b"],
+			["pi.things.workspace", 6, "7ae539bd24f52d10"],
+			["pi.things.store", 27, "c0253a267c762a23"],
+			["pi.things.things", 10, "8babf0e131086fde"],
+			["pi.things.request", 1, "2f4c086d9d5cdf8c"],
+			["pi.things.request-inbox", 1, "ed7deabb9ad9f234"],
+			["pi.things.request-inbox", 2, "ec017cdc9bfeffa5"],
+			["pi.things.session-requests", 1, "6b6d3dcc74f4ab49"],
+			["pi.things.session-request-writes", 1, "a3409f357409a184"],
 			["pi.things.archived-list", 2, "24f9a72bd0638b38"],
 			["pi.things.picker-list", 4, "66f1f23e33d2bdeb"],
 			["pi.things.agents-picker", 3, "74e22928398e7f57"],
@@ -244,10 +273,10 @@ describe("the lists' sources' contracts", () => {
 		assert.deepEqual(
 			served.filter(([name]) => sources.includes(name)),
 			[
-				["pi.things.located", 4, "678a445d59767b9e"],
+				["pi.things.located", 6, "2b2c470297124acd"],
 				["pi.things.archived-rows", 2, "fdd1d5ae600e649d"],
-				["pi.things.thing-rows", 2, "758886128d6cca81"],
-				["pi.things.managed-rows", 2, "758886128d6cca81"],
+				["pi.things.thing-rows", 4, "c621e961a76cfe1e"],
+				["pi.things.managed-rows", 4, "c621e961a76cfe1e"],
 				["pi.things.picker-rows", 4, "db3a56c805cc0199"],
 				["pi.things.agent-rows", 2, "bf9ecb1fb9700d52"],
 			],
