@@ -21,7 +21,7 @@ for await (const line of createInterface({input:process.stdin})) {
 		reply(id, {protocolVersion:2, info:{name:"fixture",version:"1"}, capabilities:{session:{resume:{},mcp:{acp:{}}}}});
 	} else if (method === "session/new" || method === "session/resume") {
 		trace({setup:method, meta:params._meta?.antigravity});
-		reply(id, {sessionId, configOptions:configOptions()});
+		reply(id, { ...(method === "session/new" && { sessionId }), configOptions: configOptions() });
 	} else if (method === "session/set_config_option") {
 		const {configId, type, value} = params;
 		trace({set:configId, type, value});

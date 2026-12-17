@@ -2,11 +2,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
+import type { AgentSession } from "../../src/core/agent-session.ts";
+import { createAgentSession } from "../../src/core/sdk.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
+import { SettingsManager } from "../../src/core/settings-manager.ts";
 import roger from "../../src/extensions/roger/index.ts";
-import { createHarness, type Harness } from "./harness.ts";
+import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
 
 const peer = fileURLToPath(new URL("../fixtures/acp-session-options-agent.mjs", import.meta.url));
 const route = "acp2/fixture";
@@ -47,13 +51,14 @@ esac
 `,
 		{ mode: 0o755 },
 	);
-	let active: Harness | undefined;
+	const faux = registerFauxProvider({});
+	let active: AgentSession | undefined;
 	let file: string | undefined;
 	async function close() {
 		if (!active) return;
-		await active.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		await active.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 		file = active.sessionManager.getSessionFile();
-		active.cleanup();
+		active.dispose();
 		active = undefined;
 	}
 	return {
@@ -67,8 +72,17 @@ esac
 				}),
 			);
 			const sessionManager = file ? SessionManager.open(file) : SessionManager.create(dir, join(dir, "sessions"));
-			active = await createHarness({ sessionManager, extensionFactories: [roger] });
-			const { session } = active;
+			// Resume identity includes cwd, so use the same sandbox across SDK sessions.
+			const extensionsResult = await createTestExtensionsResult([roger], dir);
+			const { session } = await createAgentSession({
+				cwd: dir,
+				agentDir: dir,
+				model: faux.getModel(),
+				settingsManager: SettingsManager.inMemory(),
+				sessionManager,
+				resourceLoader: createTestResourceLoader({ extensionsResult }),
+			});
+			active = session;
 			await session.bindExtensions({ mode: "print" });
 			const model = session.modelRuntime.getModel("ACP2", "fixture/fixture");
 			expect(model).toBeDefined();
@@ -82,6 +96,7 @@ esac
 				.map((line) => JSON.parse(line)),
 		async cleanup() {
 			await close();
+			faux.unregister();
 			rmSync(dir, { recursive: true, force: true });
 		},
 	};

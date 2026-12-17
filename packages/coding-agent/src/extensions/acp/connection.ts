@@ -156,8 +156,15 @@ export class AcpConnection {
 		signal?.throwIfAborted();
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
 		if (session.configure) {
-			await session.configure(setupOptions(signal));
-			signal?.throwIfAborted();
+			const configuring = session.configure(setupOptions(signal));
+			this.pending = configuring;
+			try {
+				await configuring;
+				signal?.throwIfAborted();
+				if (this.disconnected) throw new Error("ACP session closed while configuring the turn");
+			} finally {
+				if (this.pending === configuring) this.pending = undefined;
+			}
 		}
 		onDispatch();
 		const done = session.prompt(text, response, onLate, signal);

@@ -10,7 +10,7 @@ import {
 	RequestError,
 	type RequestPermissionRequest,
 	type RequestPermissionResponse,
-	SessionConfigOption,
+	type SessionConfigOption,
 	SessionUpdate,
 	StateUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
@@ -22,6 +22,7 @@ import type { AcpNativePermissions } from "./native-permissions.ts";
 import { PI_TOOL_SERVER } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
 import { openSession } from "./resume.ts";
+import { AcpSessionSelectors } from "./session-options.ts";
 import { AcpUsage } from "./usage.ts";
 
 export const acpV2: AcpFamily = {
@@ -77,7 +78,18 @@ export const acpV2: AcpFamily = {
 					loan,
 				);
 				// Agy can expose exact tool names instead of the generic call_mcp_tool wrapper.
-				const metadata = loan ? { _meta: { antigravity: { eagerMcpServers: [PI_TOOL_SERVER] } } } : {};
+				const append = target.sessionOptions?.systemPromptAppend;
+				const metadata =
+					loan || append
+						? {
+								_meta: {
+									antigravity: {
+										...(loan && { eagerMcpServers: [PI_TOOL_SERVER] }),
+										...(append && { systemPrompt: { append } }),
+									},
+								},
+							}
+						: {};
 				const dispose = async () => {
 					reader?.stop();
 					await tools.dispose();
@@ -100,35 +112,22 @@ export const acpV2: AcpFamily = {
 					const id = session.sessionId;
 					sessionId = id;
 					loan?.bind(id);
-					let configOptions = session.configOptions;
+					const selectors = new AcpSessionSelectors(agent, sessionId, session.configOptions);
+					const desired = target.sessionOptions?.config;
+					const configured = desired?.mode !== undefined || desired?.thought_level !== undefined;
 					// Subscribe only after setup: replay and configuration snapshots are
 					// not answers to the next prompt. No replayFrom cursor is requested.
-					const active = new SessionReader(agent, sessionId, nativePermissions);
+					const active = new SessionReader(
+						agent,
+						sessionId,
+						nativePermissions,
+						configured ? (updated) => selectors.update(updated) : undefined,
+					);
 					reader = active;
 					return {
 						resumableId: id,
-						async selectModel(modelId, options) {
-							const selector = configOptions?.find((o) => (o.category ?? o.configId) === "model");
-							if (!selector || !SessionConfigOption.isSelect(selector))
-								throw new Error("ACPv2 agent did not provide a model selector");
-							if (selector.currentValue === modelId) return;
-							const { configOptions: updated } = await agent.request(
-								"session/set_config_option",
-								{ sessionId: id, configId: selector.configId, type: "id", value: modelId },
-								options,
-							);
-							configOptions = updated;
-							if (
-								!updated.some(
-									(o) =>
-										o.configId === selector.configId &&
-										SessionConfigOption.isSelect(o) &&
-										o.currentValue === modelId,
-								)
-							) {
-								throw new Error(`ACPv2 agent did not select ${modelId}`);
-							}
-						},
+						selectModel: (modelId, options) => selectors.selectModel(modelId, options),
+						configure: configured ? (options) => selectors.configure(desired, options) : undefined,
 						cancel: () => agent.notify("session/cancel", { sessionId: active.sessionId }),
 						dispose,
 						prompt: (text, response, onLate, signal) => active.prompt(text, response, onLate, signal),
@@ -164,15 +163,22 @@ class SessionReader {
 	private readonly agent: ClientContext;
 	private readonly usage = new AcpUsage();
 	private readonly nativePermissions?: AcpNativePermissions;
+	private readonly onConfig?: (options: SessionConfigOption[]) => void;
 	readonly sessionId: string;
 	private turn?: Turn;
 	private late?: (event: SessionUpdate) => void;
 	private stopped = false;
 
-	constructor(agent: ClientContext, sessionId: string, nativePermissions?: AcpNativePermissions) {
+	constructor(
+		agent: ClientContext,
+		sessionId: string,
+		nativePermissions?: AcpNativePermissions,
+		onConfig?: (options: SessionConfigOption[]) => void,
+	) {
 		this.agent = agent;
 		this.sessionId = sessionId;
 		this.nativePermissions = nativePermissions;
+		this.onConfig = onConfig;
 	}
 
 	reviewPermission(
@@ -202,6 +208,10 @@ class SessionReader {
 	}
 
 	receive(event: SessionUpdate): void {
+		if (SessionUpdate.isConfigOptionUpdate(event)) {
+			this.onConfig?.(event.configOptions);
+			return;
+		}
 		const turn = this.turn;
 		if (SessionUpdate.isUsageUpdate(event)) {
 			const message = this.usage.update(event);
