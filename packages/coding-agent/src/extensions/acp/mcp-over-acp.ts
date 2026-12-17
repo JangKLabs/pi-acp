@@ -9,9 +9,10 @@
 // RPC, no x.ai shapes, no fake lifecycle. Activation is handshake-conditional + capability-driven:
 // only when the connection advertises the acp marker AND a named per-target opt-in exists; missing
 // either skips registration (not a connection failure). builtin:mcp is untouched.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { type McpOverAcpProvider, methods } from "@agentclientprotocol/sdk/unstable";
 import { type Connection, connect, unwrapOutcome } from "@jangmanj/mcp/client";
-import type { ProgressEvent } from "@jangmanj/mcp/core";
+import { type ExtensionCapabilities, META_CLIENT_CAPABILITIES, type ProgressEvent } from "@jangmanj/mcp/core";
 import { McpServer } from "@jangmanj/mcp/server";
 import { getAgentDir } from "../../config.ts";
 import { resolveHeadersOrThrow } from "../../core/resolve-config-value.ts";
@@ -59,27 +60,39 @@ function upstreamProgress(bridge: RequestBridge | undefined): { onProgress?: (p:
 	};
 }
 
-/** Whether the caller's inner _meta declares the elicitation client capability. */
-function declaresElicitation(meta: unknown): boolean {
-	if (typeof meta !== "object" || meta === null) return false;
-	const caps = (meta as Record<string, unknown>)["io.modelcontextprotocol/clientCapabilities"];
-	if (typeof caps !== "object" || caps === null) return false;
-	const elic = (caps as Record<string, unknown>).elicitation;
-	return typeof elic === "object" && elic !== null;
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+// MCP 2026-07-28: elicitation: {} means form only, as does an omitted request mode.
+function declaresForm(meta: unknown): boolean {
+	const caps = isRecord(meta) ? meta[META_CLIENT_CAPABILITIES] : undefined;
+	const elicitation = isRecord(caps) ? caps.elicitation : undefined;
+	return isRecord(elicitation) && (isRecord(elicitation.form) || Object.keys(elicitation).length === 0);
+}
+
+function isFormRequest(request: unknown): boolean {
+	if (!isRecord(request) || request.method !== "elicitation/create" || !isRecord(request.params)) return false;
+	return request.params.mode === undefined || request.params.mode === "form";
+}
+
+// @jangmanj/mcp rebuilds reserved _meta from connection extensions at send time. Scope the
+// declaration to this call, including queued sends, without changing concurrent calls on the connection.
+const formSupport = new AsyncLocalStorage<boolean>();
 
 /** An mrtr-interim outcome as the MCP result to return to the agent, unchanged. */
 function interimResult(
 	outcome: { requestState?: string; inputRequests?: Record<string, unknown> },
-	elicitationDeclared: boolean,
+	formDeclared: boolean,
 ): Record<string, unknown> {
-	// inputRequests ask the caller to elicit; forward them only when it declared elicitation.
-	// Otherwise the upstream asked for input Pi cannot lawfully forward: report a tool error.
-	if (outcome.inputRequests !== undefined && !elicitationDeclared) {
+	if (
+		outcome.inputRequests !== undefined &&
+		(!formDeclared || !Object.values(outcome.inputRequests).every(isFormRequest))
+	) {
 		return {
 			resultType: "complete",
 			isError: true,
-			content: [{ type: "text", text: "upstream requires elicitation input the caller did not declare" }],
+			content: [{ type: "text", text: "upstream requested input outside the negotiated form capability" }],
 		};
 	}
 	return {
@@ -186,6 +199,10 @@ export async function buildAcpMcpBackend(names: readonly string[], cwd: string):
 							skills: false,
 						});
 			connections.push(conn);
+			conn.client.use({
+				id: "elicitation",
+				capabilities: (): ExtensionCapabilities => (formSupport.getStore() ? { elicitation: { form: {} } } : {}),
+			});
 			for (const t of await conn.tools.list()) {
 				let toolName = t.name;
 				if (used.has(toolName)) toolName = `${name}__${t.name}`;
@@ -202,11 +219,11 @@ export async function buildAcpMcpBackend(names: readonly string[], cwd: string):
 					handler: async (args, ctx) => {
 						const bridge = bridges.get(ctx.requestId);
 						// Full mode: ops preserves the mrtr-interim outcome the simple API throws on.
-						const outcome = await conn.ops.tools.call(upstream, args, {
-							signal: ctx.signal,
-							...upstreamProgress(bridge),
-						});
-						if (outcome.kind === "mrtr-interim") return interimResult(outcome, declaresElicitation(ctx.meta));
+						const form = declaresForm(ctx.meta);
+						const outcome = await formSupport.run(form, () =>
+							conn.ops.tools.call(upstream, args, { signal: ctx.signal, ...upstreamProgress(bridge) }),
+						);
+						if (outcome.kind === "mrtr-interim") return interimResult(outcome, form);
 						if (outcome.kind === "tool-isError") return outcome.result;
 						return unwrapOutcome(outcome).raw;
 					},
@@ -226,10 +243,13 @@ export async function buildAcpMcpBackend(names: readonly string[], cwd: string):
 			const route = routes.get(name);
 			if (!route) throw rpcError(-32602, `unknown tool: ${name}`);
 			const bridge = bridges.get(ctx.requestId);
-			const outcome = await route.conn.client.request<Record<string, unknown>>(
-				"tools/call",
-				{ ...params, name: route.name },
-				{ signal: ctx.signal, ...upstreamProgress(bridge) },
+			const form = declaresForm(params._meta);
+			const outcome = await formSupport.run(form, () =>
+				route.conn.client.request<Record<string, unknown>>(
+					"tools/call",
+					{ ...params, name: route.name },
+					{ signal: ctx.signal, ...upstreamProgress(bridge) },
+				),
 			);
 			switch (outcome.kind) {
 				case "ok":
@@ -237,7 +257,7 @@ export async function buildAcpMcpBackend(names: readonly string[], cwd: string):
 				case "tool-isError":
 					return outcome.result;
 				case "mrtr-interim":
-					return interimResult(outcome, declaresElicitation(params._meta));
+					return interimResult(outcome, form);
 				case "jsonrpc-error":
 					throw rpcError(outcome.code, outcome.message, outcome.data);
 				case "cancelled":

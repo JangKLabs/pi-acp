@@ -6,11 +6,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { acpMcpHandler, buildAcpMcpBackend } from "../../src/extensions/acp/mcp-over-acp.ts";
 
 const provider = fileURLToPath(new URL("../fixtures/acp-mrtr-provider.mjs", import.meta.url));
+const capabilities = "io.modelcontextprotocol/clientCapabilities";
 const meta = {
 	"io.modelcontextprotocol/protocolVersion": "2026-07-28",
-	"io.modelcontextprotocol/clientCapabilities": {},
-	"io.modelcontextprotocol/progressToken": "tok-1",
+	[capabilities]: {},
 };
+const progressMeta = { ...meta, "io.modelcontextprotocol/progressToken": "tok-1" };
+const form = { elicitation: { form: {} } };
+const tool = { name: "read_marker", arguments: {} };
+const formCall = { ...tool, _meta: { ...meta, [capabilities]: form } };
 
 describe("ACP MCP-over-ACP MRTR passthrough", () => {
 	let dir: string | undefined;
@@ -51,24 +55,110 @@ describe("ACP MCP-over-ACP MRTR passthrough", () => {
 		});
 	}
 
+	function providerLog() {
+		return readFileSync(join(dir!, "provider.jsonl"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>);
+	}
+
+	it("negotiates form input per call and forwards one typed answer on a fresh request", async () => {
+		const secret = await setup("form");
+		const [first, other] = await Promise.all([
+			call("ask", formCall, []),
+			call("other", { ...tool, _meta: { ...meta, [capabilities]: { elicitation: { url: {} } } } }, []),
+		]);
+		expect(first.result).toMatchObject({
+			resultType: "input_required",
+			requestState: expect.any(String),
+			inputRequests: {
+				choice: {
+					method: "elicitation/create",
+					params: {
+						mode: "form",
+						message: "Choose seats",
+						requestedSchema: {
+							type: "object",
+							properties: { seat: { type: "string", enum: ["window", "aisle"] }, count: { type: "integer" } },
+							required: ["seat", "count"],
+						},
+					},
+				},
+			},
+		});
+		expect(other.result).toMatchObject({ isError: true, content: [{ text: "form unavailable" }] });
+		expect(providerLog().some((entry) => entry.read)).toBe(false);
+
+		const inputResponses = { choice: { action: "accept", content: { seat: "aisle", count: 2 } } };
+		const params = { ...formCall, requestState: first.result?.requestState, inputResponses };
+		const second = await call("answer", params, []);
+		expect(second.result).toMatchObject({ resultType: "complete", content: [{ text: secret }] });
+		const calls = providerLog().filter((entry) => entry.caps);
+		expect(calls).toHaveLength(3);
+		expect(calls.slice(0, 2).map((entry) => entry.caps)).toEqual(expect.arrayContaining([form, {}]));
+		expect(new Set(calls.map((entry) => entry.id)).size).toBe(3);
+		expect(calls[2].caps).toEqual(form);
+		expect(calls[2].inputResponses).toEqual(inputResponses);
+		expect((await call("replay", params, [])).error?.code).toBe(-32602);
+		expect(providerLog().filter((entry) => entry.read)).toHaveLength(1);
+	});
+
+	it.each(["decline", "cancel"])("forwards %s without executing the read", async (action) => {
+		await setup("form");
+		// An empty elicitation object declares form support, but only for this hop.
+		const first = await call("ask", { ...tool, _meta: { ...meta, [capabilities]: { elicitation: {} } } }, []);
+		const params = {
+			...tool,
+			_meta: meta,
+			requestState: first.result?.requestState,
+			inputResponses: { choice: { action } },
+		};
+		const second = await call("answer", params, []);
+		expect(second.result).toMatchObject({ resultType: "complete", content: [{ text: action }] });
+		expect(
+			providerLog()
+				.filter((entry) => entry.caps)
+				.map((entry) => entry.caps),
+		).toEqual([form, {}]);
+		expect(providerLog().some((entry) => entry.read)).toBe(false);
+	});
+
+	it("preserves the provider's error for a malformed answer without retrying", async () => {
+		await setup("form");
+		const first = await call("ask", formCall, []);
+		const inputResponses = { choice: { action: "accept", content: { seat: "aisle", count: "2" } } };
+		const second = await call(
+			"answer",
+			{ ...formCall, requestState: first.result?.requestState, inputResponses },
+			[],
+		);
+		expect(second.error?.code).toBe(-32602);
+		expect(providerLog().filter((entry) => entry.method === "tools/call")).toHaveLength(2);
+		expect(providerLog().some((entry) => entry.read)).toBe(false);
+	});
+
+	it("does not forward a URL request to a form-only caller", async () => {
+		await setup("url");
+		const first = await call("ask", formCall, []);
+		expect(first.result).toMatchObject({ resultType: "complete", isError: true });
+		expect(first.result).not.toHaveProperty("inputRequests");
+	});
+
 	it("carries input_required through and completes the second round with the exact read", async () => {
 		const secret = await setup("state");
 		const notes: { m: string; p: unknown }[] = [];
-		const first = await call("r1", { name: "read_marker", arguments: {}, _meta: meta }, notes);
+		const first = await call("r1", { ...tool, _meta: progressMeta }, notes);
 		expect(first.error).toBeUndefined();
 		expect((first.result as Record<string, unknown>).resultType).toBe("input_required");
 		const state = (first.result as Record<string, unknown>).requestState;
 		expect(typeof state).toBe("string");
-		const second = await call("r2", { name: "read_marker", arguments: {}, requestState: state, _meta: meta }, notes);
+		const second = await call("r2", { ...tool, requestState: state, _meta: progressMeta }, notes);
 		expect(second.error).toBeUndefined();
 		const result = second.result as Record<string, unknown>;
 		expect(result.isError).toBeFalsy();
 		const text = (result.content as { text: string }[]).map((c) => c.text).join("");
 		expect(text).toBe(secret);
-		const log = readFileSync(join(dir!, "provider.jsonl"), "utf8")
-			.trim()
-			.split("\n")
-			.map((l) => JSON.parse(l));
+		const log = providerLog();
 		expect(log.some((e) => e.stateMatch === true && e.fresh === true)).toBe(true);
 		expect(log.some((e) => e.read === true)).toBe(true);
 	});
@@ -76,7 +166,7 @@ describe("ACP MCP-over-ACP MRTR passthrough", () => {
 	it("bridges upstream progress to the agent under the agent's own token", async () => {
 		await setup("plain");
 		const notes: { m: string; p: unknown }[] = [];
-		const res = await call("p1", { name: "read_marker", arguments: {}, _meta: meta }, notes);
+		const res = await call("p1", { ...tool, _meta: progressMeta }, notes);
 		expect(res.error).toBeUndefined();
 		const progress = notes.filter((n) => n.m === "notifications/progress");
 		expect(progress.length).toBeGreaterThanOrEqual(2);

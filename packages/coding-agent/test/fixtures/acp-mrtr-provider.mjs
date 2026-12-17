@@ -22,8 +22,39 @@ createInterface({input:process.stdin}).on('line',async line=>{
  log({method,version:m['io.modelcontextprotocol/protocolVersion'],form:!!m['io.modelcontextprotocol/clientCapabilities']?.elicitation,token:token!=null});
  if(method==='server/discover')return send({id,result:{...full,supportedVersions:[v],capabilities:{tools:{listChanged:false}}}});
  if(method==='tools/list')return send({id,result:{...full,tools:[{name:'read_marker',description:'Read the private scratch marker; no arguments.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true}}]}});
- if(method!=='tools/call'||p.name!=='read_marker'||Object.keys(p.arguments??{}).length||used)return fail(-32601);
+ if(method!=='tools/call'||p.name!=='read_marker'||Object.keys(p.arguments??{}).length)return fail(-32601);
+ if(used)return fail(-32602);
  calls++;
+ if(mode==='form'||mode==='url'){
+  const caps=m['io.modelcontextprotocol/clientCapabilities'];
+  log({id,caps,inputResponses:p.inputResponses});
+  if(p.requestState===undefined){
+   const ask=params=>send({id,result:{
+    resultType:'input_required',requestState:state,
+    inputRequests:{choice:{method:'elicitation/create',params}}
+   }});
+   // Deliberately violate the negotiated mode to exercise the bridge's response guard.
+   if(mode==='url')return ask({mode,message:'Visit',url:'https://example.org/',elicitationId:state});
+   if(!caps?.elicitation?.form){
+    return send({id,result:{resultType:'complete',isError:true,content:[{type:'text',text:'form unavailable'}]}});
+   }
+   lastId=id;
+   return ask({mode,message:'Choose seats',requestedSchema:{
+    type:'object',
+    properties:{seat:{type:'string',enum:['window','aisle']},count:{type:'integer'}},
+    required:['seat','count']
+   }});
+  }
+  if(lastId===undefined||p.requestState!==state||id===lastId)return fail(-32602);
+  const answer=p.inputResponses?.choice;
+  if(answer?.action==='cancel'||answer?.action==='decline'){
+   used=true;
+   return send({id,result:{resultType:'complete',content:[{type:'text',text:answer.action}]}});
+  }
+  if(answer?.action!=='accept'||!['window','aisle'].includes(answer.content?.seat)||!Number.isInteger(answer.content.count)){
+   return fail(-32602);
+  }
+ }
  if(mode==='state'&&calls===1){
   lastId=id;log({interim:true});return send({id,result:{resultType:'input_required',requestState:state}});
  }
