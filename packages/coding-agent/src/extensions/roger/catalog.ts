@@ -27,7 +27,7 @@ const listing = z.object({ version: z.literal(1), models: z.array(row) });
 
 export async function registerCatalog(
 	pi: ExtensionAPI,
-	config: Pick<RogerSettings, "cwd" | "mcp" | "mcpOverAcp" | "piTools" | "piNativePermissions">,
+	config: Pick<RogerSettings, "cwd" | "mcp" | "mcpOverAcp" | "piTools" | "piNativePermissions" | "sessionOptions">,
 ): Promise<void> {
 	const registered = new Map<string, { name: string; label: string; local: boolean; remove: () => void }>();
 
@@ -82,6 +82,7 @@ export async function registerCatalog(
 					mcpOverAcp: config.mcpOverAcp?.[route],
 					piTools: localV2 ? config.piTools?.[route] : undefined,
 					piNativePermissions: localV2 ? config.piNativePermissions?.[route] : undefined,
+					sessionOptions: localV2 ? config.sessionOptions?.[route] : undefined,
 				},
 				name,
 				label,

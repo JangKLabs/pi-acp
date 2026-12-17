@@ -8,6 +8,11 @@ import type { AcpNativePermissions } from "./native-permissions.ts";
 import type { PiToolLoan } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
 
+export interface AcpSessionOptions {
+	config?: { mode?: string; thought_level?: string };
+	systemPromptAppend?: string;
+}
+
 export interface Launch {
 	command: string;
 	args: string[];
@@ -23,6 +28,8 @@ export interface Launch {
 	piTools?: string[];
 	/** Exact native guest tool names whose requests Pi can review on direct local ACP2. */
 	piNativePermissions?: string[];
+	/** Explicit Agy session controls for a direct local ACP2 target. */
+	sessionOptions?: AcpSessionOptions;
 }
 
 export interface AcpFamily {
@@ -40,7 +47,7 @@ export interface AcpFamily {
 /** Post-idle public answer surfaced to the transcript (background follow-up or correction). */
 export type LateAnswer = (text: string) => void;
 
-export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp"> {
+export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp" | "sessionOptions"> {
 	notify?: (message: string) => void;
 	resumeId?: string;
 }
@@ -55,6 +62,7 @@ interface AcpClient {
 interface AcpSession {
 	readonly resumableId?: string;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
+	configure?(options: SendRequestOptions): Promise<void>;
 	prompt(
 		text: string,
 		response: AcpResponse,
@@ -103,6 +111,7 @@ export class AcpConnection {
 					cwd: launch.cwd,
 					mcp: launch.mcp,
 					mcpOverAcp: launch.mcpOverAcp,
+					sessionOptions: launch.sessionOptions,
 					notify,
 					resumeId,
 				},
@@ -131,11 +140,7 @@ export class AcpConnection {
 		const session = await raceWithAbortSignal(this.ready, signal);
 		if (!id || id === this.selectedModel) return;
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
-		const deadline = AbortSignal.timeout(30_000);
-		await session.selectModel(id, {
-			cancellationSignal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-			stopWaitingOnCancel: true,
-		});
+		await session.selectModel(id, setupOptions(signal));
 		this.selectedModel = id;
 	}
 
@@ -150,6 +155,10 @@ export class AcpConnection {
 		const session = await raceWithAbortSignal(this.ready, signal);
 		signal?.throwIfAborted();
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
+		if (session.configure) {
+			await session.configure(setupOptions(signal));
+			signal?.throwIfAborted();
+		}
 		onDispatch();
 		const done = session.prompt(text, response, onLate, signal);
 		this.pending = done;
@@ -206,4 +215,12 @@ export class AcpConnection {
 		timeout.unref();
 		this.child.once("exit", () => clearTimeout(timeout));
 	}
+}
+
+function setupOptions(signal?: AbortSignal): SendRequestOptions {
+	const deadline = AbortSignal.timeout(30_000);
+	return {
+		cancellationSignal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+		stopWaitingOnCancel: true,
+	};
 }
