@@ -29,6 +29,7 @@ export async function registerCatalog(
 	remoteCwd?: string,
 	mcpRoutes?: Record<string, string[]>,
 	mcpOverAcpRoutes?: Record<string, string[]>,
+	piToolRoutes?: Record<string, string[]>,
 ): Promise<void> {
 	const registered = new Map<string, { name: string; label: string; cwd?: string; remove: () => void }>();
 
@@ -79,6 +80,7 @@ export async function registerCatalog(
 					start: "select",
 					mcp: mcpRoutes?.[`acp${version}/${target}`],
 					mcpOverAcp: mcpOverAcpRoutes?.[`acp${version}/${target}`],
+					piTools: version === 2 && model.transport === "local" ? piToolRoutes?.[`acp2/${target}`] : undefined,
 				},
 				name,
 				label,

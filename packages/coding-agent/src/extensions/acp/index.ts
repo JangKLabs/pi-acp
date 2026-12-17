@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
 import { AcpConnection, type AcpFamily, type Launch } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
+import { PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
 import { ACP_SESSION, endpointKey, resumeId, routeKey, unsentUserCount } from "./resume.ts";
 import { acpV1 } from "./v1.ts";
@@ -56,6 +57,7 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 interface LiveEndpoint {
 	key: string;
 	connection: AcpConnection;
+	loan?: PiToolLoan;
 	close(): Promise<void>;
 	turn?: { route: string; model: string; provider: string };
 }
@@ -86,14 +88,16 @@ export function registerAgent(
 		const local = manager.getSessionId();
 		const ui = ctx.ui;
 		const elicitation = ctx.mode === "tui" && ctx.hasUI ? new AcpElicitation(ui, name) : undefined;
+		const loan = launch.piTools?.length ? new PiToolLoan(pi, launch.piTools) : undefined;
 		const connection = new AcpConnection(
 			family,
 			target,
 			(message) => ui.notify(message, "warning"),
 			resume,
 			elicitation,
+			loan,
 		);
-		const live: LiveEndpoint = { key, connection, close };
+		const live: LiveEndpoint = { key, connection, loan, close };
 		endpoints.set(manager, live);
 		const offEnd = pi.on("turn_end", ({ entries, message, outcome }) => {
 			const checkpoint = connection.checkpoint;
@@ -104,6 +108,17 @@ export function registerAgent(
 			return { entries: [...entries, { type: "custom", customType: ACP_SESSION, data }] };
 		});
 		const offShutdown = pi.on("session_shutdown", close);
+		const offAgentEnd =
+			loan &&
+			pi.on("agent_end", () => {
+				// A terminating tool hook can end the loop without a tool result continuation.
+				if (loan.awaitingResult) return close();
+			});
+		const offModel =
+			loan &&
+			pi.on("model_select", ({ model }) => {
+				if (model.provider !== family.provider || model.id !== id) return close();
+			});
 		const offTree = pi.on("session_tree", () => {
 			// An explicit branch change leaves this mutable remote conversation behind.
 			navigated.add(manager);
@@ -114,8 +129,11 @@ export function registerAgent(
 		});
 		function close() {
 			if (endpoints.get(manager) === live) endpoints.delete(manager);
+			loan?.finish();
 			offEnd();
 			offShutdown();
+			offAgentEnd?.();
+			offModel?.();
 			offTree();
 			offCleanup();
 			return connection.close();
@@ -143,6 +161,16 @@ export function registerAgent(
 		explicitOnly: launch.start === "select",
 		input: ["text"],
 		route({ model, reason }, ctx) {
+			const current = endpoints.get(ctx.sessionManager);
+			const loan = current?.loan;
+			if (
+				reason === "continuation" &&
+				current?.turn?.model === id &&
+				current.turn.provider === family.provider &&
+				loan?.awaitingResult
+			) {
+				return { model, thinkingLevel: "off", stream: (messages) => loan.continue(messages) };
+			}
 			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
 			const { ui } = ctx;
 
@@ -165,18 +193,23 @@ export function registerAgent(
 				};
 				const live = await open(ctx);
 				await live.connection.selectModel(launch.modelId, signal);
-				await live.connection.prompt(
-					text,
-					response,
-					() => {
-						const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
-						live.turn = { route: routeKey(family, id, target), model: id, provider: family.provider };
-						// Retire the previous on-disk checkpoint before sending any new input.
-						pi.appendEntry(ACP_SESSION, null);
-					},
-					signal,
-					onLate,
-				);
+				live.loan?.begin(response, signal, () => ctx.abort());
+				try {
+					await live.connection.prompt(
+						text,
+						response,
+						() => {
+							const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+							live.turn = { route: routeKey(family, id, target), model: id, provider: family.provider };
+							// Retire the previous on-disk checkpoint before sending any new input.
+							pi.appendEntry(ACP_SESSION, null);
+						},
+						signal,
+						onLate,
+					);
+				} finally {
+					live.loan?.finish();
+				}
 			}
 			return {
 				model,

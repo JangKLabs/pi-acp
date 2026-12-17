@@ -16,6 +16,7 @@ import { VERSION } from "../../config.ts";
 import type { AcpFamily, LateAnswer } from "./connection.ts";
 import { sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
+import { PI_TOOL_SERVER } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
 import { openSession } from "./resume.ts";
 import { AcpUsage } from "./usage.ts";
@@ -24,12 +25,15 @@ export const acpV2: AcpFamily = {
 	provider: "acp",
 	name: "ACP v2",
 	env: "PI_ACP_AGENTS",
-	connect(stream, elicitation) {
+	connect(stream, elicitation, loan) {
 		let sessionId: string | undefined;
 		const provider = new McpOverAcpProvider();
 		let reader: SessionReader | undefined;
 		const app = client({ name: "pi" })
-			.onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
+			.onRequest(
+				"session/request_permission",
+				({ params }) => loan?.permission(params) ?? { outcome: { outcome: "cancelled" } },
+			)
 			.onNotification("session/update", ({ params }) => {
 				if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
 			});
@@ -60,11 +64,16 @@ export const acpV2: AcpFamily = {
 					throw new Error("ACPv2 session/new unsupported: agent did not advertise capabilities.session");
 				}
 				const caps = result.capabilities.session.mcp;
-				const tools = sessionTools(target, provider, agent, {
-					name: "ACP v2",
-					http: !!caps?.http,
-					acp: !!caps?.acp,
-				});
+				if (loan && !caps?.acp) throw new Error("Pi tool lending requires ACP2 MCP-over-ACP");
+				const tools = sessionTools(
+					target,
+					provider,
+					agent,
+					{ name: "ACP v2", http: !!caps?.http, acp: !!caps?.acp },
+					loan,
+				);
+				// Agy can expose exact tool names instead of the generic call_mcp_tool wrapper.
+				const metadata = loan ? { _meta: { antigravity: { eagerMcpServers: [PI_TOOL_SERVER] } } } : {};
 				const dispose = async () => {
 					reader?.stop();
 					await tools.dispose();
@@ -80,11 +89,13 @@ export const acpV2: AcpFamily = {
 					const session = await openSession(
 						resumeId,
 						tools.register,
-						(sessionId, mcpServers) => agent.request("session/resume", { sessionId, cwd, mcpServers }, options),
-						(mcpServers) => agent.request("session/new", { cwd, mcpServers }, options),
+						(sessionId, mcpServers) =>
+							agent.request("session/resume", { sessionId, cwd, mcpServers, ...metadata }, options),
+						(mcpServers) => agent.request("session/new", { cwd, mcpServers, ...metadata }, options),
 					);
 					const id = session.sessionId;
 					sessionId = id;
+					loan?.bind(id);
 					let configOptions = session.configOptions;
 					// Subscribe only after setup: replay and configuration snapshots are
 					// not answers to the next prompt. No replayFrom cursor is requested.

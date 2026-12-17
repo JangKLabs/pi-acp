@@ -6,13 +6,15 @@ import {
 	type Model,
 	type TextContent,
 	type ThinkingContent,
+	type ToolCall,
 } from "@earendil-works/pi-ai";
 
 type Block = TextContent | ThinkingContent;
 
 export class AcpResponse {
-	readonly stream = createAssistantMessageEventStream();
-	private readonly message: AssistantMessage;
+	private output = createAssistantMessageEventStream();
+	private message: AssistantMessage;
+	private readonly model: Model<Api>;
 	private readonly blocks = new Map<string, { block: Block; index: number }>();
 
 	private settled = false;
@@ -26,11 +28,20 @@ export class AcpResponse {
 		this.showUsage = (message) => {
 			if (!this.settled) showUsage(message);
 		};
-		this.message = {
+		this.model = model;
+		this.message = this.startMessage();
+	}
+
+	get stream() {
+		return this.output;
+	}
+
+	private startMessage(): AssistantMessage {
+		const message: AssistantMessage = {
 			role: "assistant",
-			api: model.api,
-			provider: model.provider,
-			model: model.id,
+			api: this.model.api,
+			provider: this.model.provider,
+			model: this.model.id,
 			timestamp: Date.now(),
 			content: [],
 			stopReason: "pending",
@@ -43,7 +54,24 @@ export class AcpResponse {
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			},
 		};
-		this.stream.push({ type: "start", partial: this.message });
+		this.output.push({ type: "start", partial: message });
+		return message;
+	}
+
+	/** Yield to Pi's normal tool pipeline and buffer ACP output for the continuation. */
+	yieldTool(toolCall: ToolCall): void {
+		if (this.settled) throw new Error("ACP turn has already settled");
+		this.finishBlocks();
+		this.blocks.clear();
+		const partial = this.message;
+		const contentIndex = partial.content.push(toolCall) - 1;
+		this.output.push({ type: "toolcall_start", contentIndex, partial });
+		this.output.push({ type: "toolcall_end", contentIndex, toolCall, partial });
+		partial.stopReason = "toolUse";
+		this.output.push({ type: "done", reason: "toolUse", message: partial });
+		this.output.end();
+		this.output = createAssistantMessageEventStream();
+		this.message = this.startMessage();
 	}
 
 	write(id: string, kind: Block["type"], text: string, mode: "append" | "replace"): void {
@@ -81,6 +109,7 @@ export class AcpResponse {
 	}
 
 	finish(stopReason: string | null | undefined): void {
+		if (this.settled) return;
 		if (stopReason === "cancelled") {
 			this.fail("Cancelled", true);
 			return;
@@ -95,6 +124,7 @@ export class AcpResponse {
 	}
 
 	fail(error: unknown, aborted: boolean): void {
+		if (this.settled) return;
 		this.settled = true;
 		this.finishBlocks();
 		const reason = aborted ? "aborted" : "error";

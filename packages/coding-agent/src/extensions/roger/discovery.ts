@@ -18,6 +18,8 @@ const settings = z.strictObject({
 	mcp: z.record(z.string(), z.array(z.string())).optional(),
 	/** Per-route opt-in of named MCP providers exposed over ACP type:acp, keyed by exact acp1/<target> or acp2/<target>. */
 	mcpOverAcp: z.record(z.string(), z.array(z.string())).optional(),
+	/** Exact active Pi tool names lent to a direct local ACP2 target. */
+	piTools: z.record(z.string().regex(/^acp2\/[\w.-]+$/), z.array(z.string().min(1))).optional(),
 });
 export type RogerSettings = z.infer<typeof settings>;
 export function readSettings(): RogerSettings {

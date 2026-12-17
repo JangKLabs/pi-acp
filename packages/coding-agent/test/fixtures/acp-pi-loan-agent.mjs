@@ -1,0 +1,87 @@
+// A local ACP2 peer that discovers and exercises a Pi tool loan.
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const trace = (entry) => appendFileSync(process.argv[2], `${JSON.stringify(entry)}\n`);
+const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
+const sessionId = "loan-fixture";
+const model = { configId: "model", category: "model", name: "Model", type: "select", currentValue: "fixture", options: [{ value: "fixture", name: "Fixture" }] };
+let server;
+let turn = 0;
+let next = 0;
+let cancelled = false;
+const pending = new Map();
+const update = (sessionUpdate, fields) => send({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...fields } } });
+const request = (method, params) => {
+	const id = `peer-${++next}`;
+	const {promise, resolve} = Promise.withResolvers();
+	pending.set(id, resolve);
+	send({ id, method, params });
+	return promise;
+};
+const mcp = (method, params) => request("mcp/message", {
+	serverId: server.serverId,
+	requestId: `mcp-${next+1}`,
+	method,
+	// Deliberately no sessionId/toolCallId: the local bridge may omit both.
+	params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } },
+});
+const permission = (name, input, whichSession = sessionId) => request("session/request_permission", {
+	sessionId: whichSession, title: "Fixture tool", options: [{optionId: "allow", name: "Allow", kind: "allow_once"}],
+	subject: {type: "tool_call", toolCall: {toolCallId: `tool-${next+1}`, name, rawInput: input}},
+});
+function textReply(text, messageId) {
+	update("agent_message_chunk", { messageId, content: {type:"text", text} });
+	update("state_update", {state:"idle", stopReason:"end_turn"});
+}
+async function prompt(id, params) {
+	const text = params.prompt[0].text;
+	cancelled = false;
+	const messageId = `input-${++turn}`;
+	trace({ prompt: text });
+	send({id, result:{messageId}});
+	update("user_message", {messageId, content:params.prompt});
+	update("state_update", {state:"running"});
+	const args = {path:`${text}.txt`, content:"from Pi"};
+	const unrelated = await permission("write", args);
+	trace({ unrelated: unrelated.result?.outcome });
+	if (!server) return textReply("no loan", `answer-${turn}`);
+	const discovery = (await mcp("server/discover", {})).result?.result;
+	const inventory = (await mcp("tools/list", {})).result?.result?.tools;
+	trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inventory?.[0]?.inputSchema?.properties?.path?.type === "string", toolsCapability: !!discovery?.capabilities?.tools });
+	const wrongSession = await permission("mcp_pi_write", args, "wrong-session");
+	trace({ wrongSession: wrongSession.result?.outcome });
+	const lazy = await permission("call_mcp_tool", {ServerName:"pi",ToolName:"write",Arguments:args});
+	trace({ lazy: lazy.result?.outcome });
+	const approval = await permission("mcp_pi_write", { ...args, toolSummary: "Pi write" });
+	trace({ approval: approval.result?.outcome });
+	const unlisted = await mcp("tools/call", {name: "read", arguments: {path:"hidden.txt"}});
+	trace({ unlistedRejected: !!unlisted.error || !!unlisted.result?.error || !!unlisted.result?.result?.isError });
+	const invalid = await mcp("tools/call", {name:"write", arguments:{}});
+	trace({ invalidRejected: !!invalid.result?.result?.isError });
+	const result = await mcp("tools/call", {name:"write", arguments:args});
+	if (cancelled || text === "cancel") return;
+	trace({ returned: result.result?.result });
+	textReply(result.result?.result?.isError ? "Pi veto" : "Pi accepted", `answer-${turn}`);
+}
+for await (const line of createInterface({ input: process.stdin })) {
+	const {id, method, params, ...reply} = JSON.parse(line);
+	if (method === "initialize") {
+		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}}}}}});
+	} else if (method === "session/new") {
+		server = params.mcpServers.find((s) => s.type === "acp" && s.name === "pi");
+		trace({ setup: true, loan: !!server, eager: params._meta?.antigravity?.eagerMcpServers });
+		send({id,result:{sessionId,configOptions:[model]}});
+	} else if (method === "session/prompt") {
+		void prompt(id,params).catch((error) => { console.error(error); process.exit(1); });
+	} else if (method === "session/cancel") {
+		cancelled = true;
+		trace({ cancel: true });
+		update("state_update", {state:"idle", stopReason:"cancelled"});
+	} else if (method === "session/close") {
+		send({id,result:{}});
+	} else if (pending.has(id)) {
+		pending.get(id)(reply);
+		pending.delete(id);
+	}
+}
