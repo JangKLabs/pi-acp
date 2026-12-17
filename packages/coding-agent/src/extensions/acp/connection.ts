@@ -61,6 +61,7 @@ export class AcpConnection {
 	private readonly client: AcpClient;
 	private readonly child;
 	private readonly elicitation?: AcpElicitation;
+	private readonly loan?: PiToolLoan;
 	private session?: AcpSession;
 	private pending?: Promise<unknown>;
 	private selectedModel?: string;
@@ -77,6 +78,7 @@ export class AcpConnection {
 		loan?: PiToolLoan,
 	) {
 		this.elicitation = elicitation;
+		this.loan = loan;
 		const child = spawn(launch.command, launch.args, { stdio: ["pipe", "pipe", "inherit"] });
 		this.child = child;
 		// Node's web stream declarations differ from the DOM's BYOB signatures. With
@@ -161,19 +163,22 @@ export class AcpConnection {
 		};
 		signal?.addEventListener("abort", cancel, { once: true });
 		if (signal?.aborted) cancel();
+		let stopReason: string | null | undefined;
 		try {
-			const stopReason = await Promise.race([done, deadline.promise]);
-			if (this.closed) throw new Error("ACP session closed before the turn settled");
-			const aborted = signal?.aborted || stopReason === "cancelled";
-			// A settled cancellation is a usable remote state, even though Pi's assistant turn was aborted.
-			if (session.resumableId && (stopReason === "end_turn" || stopReason === "cancelled")) {
-				this.checkpoint = { remote: session.resumableId, outcome: aborted ? "aborted" : "completed" };
-			}
-			response.finish(aborted ? "cancelled" : stopReason);
+			stopReason = await Promise.race([done, deadline.promise]);
 		} finally {
 			clearTimeout(cancelDeadline);
 			signal?.removeEventListener("abort", cancel);
 		}
+		if (this.closed) throw new Error("ACP session closed before the turn settled");
+		// The peer has already stopped. Abort the local tool without echoing session/cancel.
+		if (stopReason === "cancelled") this.loan?.cancelPending(response);
+		const aborted = signal?.aborted || stopReason === "cancelled";
+		// A settled cancellation is a usable remote state, even though Pi's assistant turn was aborted.
+		if (session.resumableId && (stopReason === "end_turn" || stopReason === "cancelled")) {
+			this.checkpoint = { remote: session.resumableId, outcome: aborted ? "aborted" : "completed" };
+		}
+		response.finish(aborted ? "cancelled" : stopReason);
 	}
 
 	async close(): Promise<void> {

@@ -48,6 +48,8 @@ esac
 	);
 	const hook = vi.fn();
 	const entered = Promise.withResolvers<void>();
+	const releasePolicy = Promise.withResolvers<void>();
+	const policyAborted = vi.fn();
 	const harness = await createHarness({
 		tools: [createTool("read", dir), createTool("write", dir)],
 		initialActiveToolNames: ["write"],
@@ -58,6 +60,20 @@ esac
 					hook(event.toolName);
 					if (event.toolName === "write" && event.input.path === "veto.txt")
 						return { block: true, reason: "Pi policy veto" };
+					if (
+						event.toolName === "write" &&
+						(event.input.path === "remote-cancel.txt" || event.input.path === "reverse-cancel.txt")
+					) {
+						const signal = ctx.signal;
+						if (!signal) throw new Error("Missing Pi tool policy signal");
+						signal.addEventListener("abort", policyAborted, { once: true });
+						entered.resolve();
+						try {
+							await releasePolicy.promise;
+						} finally {
+							signal.removeEventListener("abort", policyAborted);
+						}
+					}
 					if (event.toolName === "write" && event.input.path === "cancel.txt") {
 						const signal = ctx.signal;
 						if (!signal) throw new Error("Missing Pi tool policy signal");
@@ -80,6 +96,8 @@ esac
 		harness,
 		hook,
 		entered: entered.promise,
+		releasePolicy: releasePolicy.resolve,
+		policyAborted,
 		readWire: () =>
 			readFileSync(join(dir, "wire"), "utf8")
 				.trim()
@@ -148,6 +166,42 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			expect(existsSync(join(f.dir, "cancel.txt"))).toBe(false);
 		} finally {
 			await f.close();
+		}
+	});
+
+	it.each([
+		{ input: "remote-cancel", sessionCancels: 0 },
+		{ input: "reverse-cancel", sessionCancels: 1 },
+	])("settles a parked write once on $input and reuses the session", async ({ input, sessionCancels }) => {
+		const f = await fixture({ loan: true });
+		let prompt: Promise<void> | undefined;
+		try {
+			await f.select();
+			prompt = f.harness.session.prompt(input);
+			await f.entered;
+			writeFileSync(join(f.dir, "cancel-parked-call"), "");
+			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ remoteCancelReply: -32800 }));
+			f.releasePolicy();
+			await prompt;
+			expect(existsSync(join(f.dir, `${input}.txt`))).toBe(false);
+			expect(f.policyAborted).toHaveBeenCalledTimes(1);
+			expect(f.harness.session.messages.at(-1)).toMatchObject({ stopReason: "aborted", errorMessage: "Cancelled" });
+
+			await f.harness.session.prompt("allow");
+			const wire = f.readWire();
+			expect(wire.filter((entry) => entry.cancel)).toHaveLength(sessionCancels);
+			expect(wire.filter((entry) => "remoteCancelReply" in entry)).toEqual([{ remoteCancelReply: -32800 }]);
+			expect(wire.filter((entry) => entry.setup)).toHaveLength(1);
+			expect(wire.filter((entry) => entry.prompt)).toEqual([{ prompt: input }, { prompt: "allow" }]);
+			expect(f.hook.mock.calls).toEqual([["write"], ["write"]]);
+			expect(readFileSync(join(f.dir, "allow.txt"), "utf8")).toBe("from Pi");
+		} finally {
+			f.releasePolicy();
+			try {
+				await prompt;
+			} finally {
+				await f.close();
+			}
 		}
 	});
 

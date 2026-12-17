@@ -160,16 +160,19 @@ export function registerAgent(
 		label,
 		explicitOnly: launch.start === "select",
 		input: ["text"],
-		route({ model, reason }, ctx) {
+		route({ model, reason, signal }, ctx) {
 			const current = endpoints.get(ctx.sessionManager);
 			const loan = current?.loan;
 			if (
 				reason === "continuation" &&
 				current?.turn?.model === id &&
 				current.turn.provider === family.provider &&
-				loan?.awaitingResult
+				loan
 			) {
-				return { model, thinkingLevel: "off", stream: (messages) => loan.continue(messages) };
+				const cancelled = loan.cancelledStream(signal);
+				if (cancelled) return { model, thinkingLevel: "off", stream: () => cancelled };
+				if (loan.awaitingResult)
+					return { model, thinkingLevel: "off", stream: (messages) => loan.continue(messages) };
 			}
 			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
 			const { ui } = ctx;

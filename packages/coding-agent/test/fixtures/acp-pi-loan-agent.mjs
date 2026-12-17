@@ -1,6 +1,8 @@
 // A local ACP2 peer that discovers and exercises a Pi tool loan.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const trace = (entry) => appendFileSync(process.argv[2], `${JSON.stringify(entry)}\n`);
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
@@ -11,6 +13,7 @@ let turn = 0;
 let next = 0;
 let cancelled = false;
 const pending = new Map();
+const watched = new Set();
 const update = (sessionUpdate, fields) => send({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...fields } } });
 const request = (method, params) => {
 	const id = `peer-${++next}`;
@@ -59,7 +62,20 @@ async function prompt(id, params) {
 	trace({ unlistedRejected: !!unlisted.error || !!unlisted.result?.error || !!unlisted.result?.result?.isError });
 	const invalid = await mcp("tools/call", {name:"write", arguments:{}});
 	trace({ invalidRejected: !!invalid.result?.result?.isError });
-	const result = await mcp("tools/call", {name:"write", arguments:args});
+	const call = mcp("tools/call", {name:"write", arguments:args});
+	if (text === "remote-cancel" || text === "reverse-cancel") {
+		const requestId = `peer-${next}`;
+		watched.add(requestId);
+		const marker = join(dirname(process.argv[2]), "cancel-parked-call");
+		while (!existsSync(marker)) await sleep(10);
+		for (let i = 0; i < 2; i++) {
+			if (text === "remote-cancel") update("state_update", {state:"idle", stopReason:"cancelled"});
+			else send({method:"$/cancel_request", params:{requestId}});
+		}
+		await call;
+		return;
+	}
+	const result = await call;
 	if (cancelled || text === "cancel") return;
 	trace({ returned: result.result?.result });
 	textReply(result.result?.result?.isError ? "Pi veto" : "Pi accepted", `answer-${turn}`);
@@ -80,8 +96,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 		update("state_update", {state:"idle", stopReason:"cancelled"});
 	} else if (method === "session/close") {
 		send({id,result:{}});
-	} else if (pending.has(id)) {
-		pending.get(id)(reply);
-		pending.delete(id);
+	} else if (!method) {
+		if (watched.has(id)) trace({ remoteCancelReply: reply.error?.code ?? reply.result?.error?.code });
+		if (pending.has(id)) {
+			pending.get(id)(reply);
+			pending.delete(id);
+		}
 	}
 }

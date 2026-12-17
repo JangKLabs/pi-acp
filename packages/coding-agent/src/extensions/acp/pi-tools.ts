@@ -12,7 +12,6 @@ import {
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import * as z from "zod/v4";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
-import { raceWithAbortSignal } from "../../utils/abort.ts";
 import type { AcpResponse } from "./response.ts";
 
 export const PI_TOOL_SERVER = "pi";
@@ -21,8 +20,7 @@ const callParams = z.object({ name: z.string(), arguments: z.record(z.string(), 
 
 interface Parked {
 	id: string;
-	resolve: (result: McpOutcome) => void;
-	reject: (error: unknown) => void;
+	settle: (result?: McpOutcome) => void;
 }
 
 interface Turn {
@@ -39,6 +37,7 @@ export class PiToolLoan {
 	private readonly pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools">;
 	private sessionId?: string;
 	private turn?: Turn;
+	private yielded?: Pick<Turn, "signal" | "response">;
 
 	constructor(pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools">, names: string[]) {
 		this.pi = pi;
@@ -52,11 +51,12 @@ export class PiToolLoan {
 	begin(response: AcpResponse, signal: AbortSignal | undefined, abort: () => void): void {
 		if (this.turn) throw new Error("Previous ACP Pi tool loan turn is still settling");
 		signal?.throwIfAborted();
+		this.yielded = undefined;
 		const turn: Turn = {
 			response,
 			signal,
 			abort,
-			onAbort: () => turn.pending?.reject(RequestError.requestCancelled()),
+			onAbort: () => turn.pending?.settle(),
 		};
 		this.turn = turn;
 		signal?.addEventListener("abort", turn.onAbort, { once: true });
@@ -68,6 +68,17 @@ export class PiToolLoan {
 		this.turn = undefined;
 		turn.signal?.removeEventListener("abort", turn.onAbort);
 		turn.onAbort();
+	}
+
+	cancelPending(response: AcpResponse): void {
+		const turn = this.turn;
+		if (turn?.response === response && turn.pending && !turn.signal?.aborted) turn.abort();
+	}
+
+	cancelledStream(signal?: AbortSignal): AcpResponse["stream"] | undefined {
+		// The MCP request can settle before Pi reaches its tool continuation. Read the original
+		// terminal response there, even though the loan no longer accepts calls for that turn.
+		if (signal?.aborted && this.yielded?.signal === signal) return this.yielded.response.stream;
 	}
 
 	get awaitingResult(): boolean {
@@ -97,7 +108,7 @@ export class PiToolLoan {
 		const result = messages.findLast((message) => message.role === "toolResult" && message.toolCallId === pending.id);
 		if (result?.role !== "toolResult") throw new Error("Missing result for the lent Pi tool call");
 		const stream = turn.response.stream;
-		pending.resolve({ result: { resultType: "complete", content: result.content, isError: result.isError } });
+		pending.settle({ result: { resultType: "complete", content: result.content, isError: result.isError } });
 		return stream;
 	}
 
@@ -129,11 +140,25 @@ export class PiToolLoan {
 				signal.throwIfAborted();
 				const id = randomUUID();
 				const { promise, resolve, reject } = Promise.withResolvers<McpOutcome>();
-				turn.pending = { id, resolve, reject };
-				const cancel = () => {
-					reject(RequestError.requestCancelled());
-					turn.abort();
+				const clear = () => {
+					if (turn.pending !== parked) return;
+					turn.pending = undefined;
+					signal.removeEventListener("abort", cancel);
 				};
+				const parked: Parked = {
+					id,
+					settle: (result) => {
+						if (turn.pending !== parked) return;
+						clear();
+						if (result) resolve(result);
+						else reject(RequestError.requestCancelled());
+					},
+				};
+				const cancel = () => {
+					parked.settle();
+					if (!turn.signal?.aborted) turn.abort();
+				};
+				turn.pending = parked;
 				signal.addEventListener("abort", cancel, { once: true });
 				try {
 					turn.response.yieldTool({
@@ -142,10 +167,10 @@ export class PiToolLoan {
 						name: input.data.name,
 						arguments: input.data.arguments ?? {},
 					});
-					return await raceWithAbortSignal(promise, signal);
+					this.yielded = { signal: turn.signal, response: turn.response };
+					return await promise;
 				} finally {
-					signal.removeEventListener("abort", cancel);
-					turn.pending = undefined;
+					clear();
 				}
 			}
 			default:
