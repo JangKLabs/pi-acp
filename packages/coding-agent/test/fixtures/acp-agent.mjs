@@ -17,7 +17,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 	const { id, method, params, result } = JSON.parse(line);
 	if (method === "initialize") {
 		if (params.protocolVersion !== 2) throw new Error("Expected v2");
-		send({ id, result: { protocolVersion: process.argv[3] === "v1" ? 1 : 2, info: { name: "test", version: "1" }, capabilities: {} } });
+		send({ id, result: { protocolVersion: process.argv[3] === "v1" ? 1 : 2, info: { name: "test", version: "1" }, capabilities: { session: {} } } });
 	} else if (method === "session/new") {
 		send({ id, result: { sessionId, configOptions: catalog ? [model] : undefined } });
 	} else if (method === "session/set_config_option") {
@@ -62,6 +62,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		if (process.argv[2]) appendFileSync(process.argv[2], params.sessionId);
 		stop("cancelled");
 	} else if (method === "session/close") {
+		if (process.env.PI_TEST_ACP_CLOSE) appendFileSync(process.env.PI_TEST_ACP_CLOSE, params.sessionId);
 		send({ id, result: {} });
 	}
 }

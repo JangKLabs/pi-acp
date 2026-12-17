@@ -1,0 +1,97 @@
+/** Direct Roger targets are independent of Wilco discovery and its expiring offers. */
+import * as z from "zod/v4";
+import type { ExtensionAPI } from "../../core/extensions/types.ts";
+import { registerAgent } from "../acp/index.ts";
+import { acpV1 } from "../acp/v1.ts";
+import { acpV2 } from "../acp/v2.ts";
+
+const text = z
+	.string()
+	.min(1)
+	.max(256)
+	.regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const row = z
+	.object({
+		key: z.string(),
+		target: z.string().regex(/^[\w.-]+$/),
+		harness: text,
+		harness_label: text,
+		acp_version: z.union([z.literal(1), z.literal(2)]),
+		model_id: text,
+		display_name: text,
+		transport: z.enum(["local", "remote"]),
+	})
+	.refine((r) => r.key === `acp${r.acp_version}/${r.target}/${r.model_id}`);
+const listing = z.object({ version: z.literal(1), models: z.array(row) });
+
+export async function registerCatalog(
+	pi: ExtensionAPI,
+	remoteCwd?: string,
+	mcpRoutes?: Record<string, string[]>,
+	mcpOverAcpRoutes?: Record<string, string[]>,
+): Promise<void> {
+	const registered = new Map<string, { name: string; label: string; cwd?: string; remove: () => void }>();
+
+	async function list(signal?: AbortSignal) {
+		const args = ["list", "--json"];
+		if (!signal) args.push("--no-probe");
+		const result = await pi.exec("roger-acp", args, {
+			signal,
+			timeout: signal ? 15_000 : 1500,
+			maxBuffer: 1024 * 1024,
+		});
+		if (signal?.aborted) return;
+		// Roger is optional. Older installations may only implement connect/serve.
+		if (result.code !== 0) return;
+		let models: z.infer<typeof row>[];
+		try {
+			models = listing.parse(JSON.parse(result.stdout)).models;
+		} catch {
+			// A bad local catalog should not prevent explicit /discover from loading.
+			if (signal) throw new Error("Invalid roger-acp list --json response");
+			return;
+		}
+		const live = new Set(models.map((model) => model.key));
+		for (const [key, entry] of registered) {
+			if (!live.has(key)) {
+				entry.remove();
+				registered.delete(key);
+			}
+		}
+		for (const model of models) {
+			const { key, target, model_id: modelId, display_name: name, acp_version: version } = model;
+			const cwd = model.transport === "remote" ? remoteCwd : undefined;
+			const label = model.target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
+			const current = registered.get(key);
+			if (current && current.name === name && current.label === label && current.cwd === cwd) continue;
+			current?.remove();
+			const family = version === 1 ? acpV1 : acpV2;
+			const remove = registerAgent(
+				pi,
+				{ ...family, provider: `ACP${version}` },
+				`${target}/${modelId}`,
+				{
+					command: "roger-acp",
+					args: ["open", key],
+					cwd,
+					modelId,
+					start: "select",
+					mcp: mcpRoutes?.[`acp${version}/${target}`],
+					mcpOverAcp: mcpOverAcpRoutes?.[`acp${version}/${target}`],
+				},
+				name,
+				label,
+			);
+			registered.set(key, { name, label, cwd, remove });
+		}
+	}
+
+	// Pinned and cached rows must be available before Pi resolves --model and saved defaults.
+	await list();
+	let unsubscribe: (() => void) | undefined;
+	pi.on("session_start", (_event, ctx) => {
+		unsubscribe?.();
+		unsubscribe = ctx.modelRegistry.onModelPickerOpen(list);
+	});
+	pi.on("session_shutdown", () => unsubscribe?.());
+}

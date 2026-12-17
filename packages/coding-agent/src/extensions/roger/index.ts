@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types
 import { registerAgent } from "../acp/index.ts";
 import { acpV1 } from "../acp/v1.ts";
 import { acpV2 } from "../acp/v2.ts";
+import { registerCatalog } from "./catalog.ts";
 import { Discovery, readSettings, type Server } from "./discovery.ts";
 
 // Keep the short ID with its first listener for the session. Losing a server
@@ -18,15 +19,19 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 		for (const model of server.models) {
 			const key = `${provider}/${model.id}`;
 			if (!owners.has(key)) owners.set(key, server.target);
-			const id = owners.get(key) === server.target ? model.id : `${model.id}@${server.target.slice(0, 12)}`;
+			// Reserve target/model paths for direct launches even when /discover runs first.
+			let id = model.id;
+			if (id.includes("/")) id = `@${server.target.slice(0, 12)}/${id}`;
+			else if (owners.get(key) !== server.target) id += `@${server.target.slice(0, 12)}`;
 			live.set(`${provider}/${id}`, { server, provider, id, name: model.name, modelId: model.id });
 		}
 	}
 	return live;
 }
 
-export default function roger(pi: ExtensionAPI) {
+export default async function roger(pi: ExtensionAPI) {
 	const config = readSettings();
+	await registerCatalog(pi, config.cwd, config.mcp, config.mcpOverAcp);
 	let discovery: Discovery | undefined;
 	let session: string | undefined;
 	let pending: Promise<void> | undefined;

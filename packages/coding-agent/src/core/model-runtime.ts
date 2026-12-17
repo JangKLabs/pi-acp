@@ -98,6 +98,7 @@ import {
 interface RegisteredVirtualModel {
 	model: Model<Api>;
 	route: VirtualModelDefinition["route"];
+	explicitOnly?: boolean;
 }
 
 interface ModelRuntimeSnapshot {
@@ -181,6 +182,7 @@ export class ModelRuntime implements Models {
 	private readonly extensionProviders = new Map<string, ProviderConfigInput>();
 	/** Virtual models by provider id, then model id. */
 	private readonly virtualModels = new Map<string, Map<string, RegisteredVirtualModel>>();
+	private readonly pickerRefreshers = new Set<(signal: AbortSignal) => Promise<void>>();
 	private readonly compositionErrors = new Map<string, string>();
 	private readonly modelsPath: string | undefined;
 	private readonly modelNetworkEnabled: boolean;
@@ -511,7 +513,12 @@ export class ModelRuntime implements Models {
 		return this.snapshot.available;
 	}
 
-	getAvailableSnapshot(): readonly Model<Api>[] {
+	getAvailableSnapshot(purpose: "all" | "fallback" = "all"): readonly Model<Api>[] {
+		if (purpose === "fallback") {
+			return this.snapshot.available.filter(
+				(model) => !this.virtualModels.get(model.provider)?.get(model.id)?.explicitOnly,
+			);
+		}
 		return this.snapshot.available;
 	}
 
@@ -1025,6 +1032,18 @@ export class ModelRuntime implements Models {
 		void this.refresh({ allowNetwork: false });
 	}
 
+	/** Add a catalog that should only be queried when the user opens the picker. */
+	onModelPickerOpen(refresh: (signal: AbortSignal) => Promise<void>): () => void {
+		this.pickerRefreshers.add(refresh);
+		return () => this.pickerRefreshers.delete(refresh);
+	}
+
+	async refreshPickerModels(signal: AbortSignal): Promise<void> {
+		const active = this.withLifetime(signal);
+		active.throwIfAborted();
+		await Promise.all(Array.from(this.pickerRefreshers, (refresh) => refresh(active)));
+	}
+
 	/**
 	 * Register a virtual model under `definition.provider`, which may also list physical models or
 	 * several virtual models. Re-registering the same provider and id replaces the virtual model.
@@ -1038,7 +1057,11 @@ export class ModelRuntime implements Models {
 			throw new Error(`Virtual model ${providerId}/${id} conflicts with a physical model.`);
 		}
 		const models = this.virtualModels.get(providerId) ?? new Map<string, RegisteredVirtualModel>();
-		models.set(id, { model: createVirtualModel(definition), route: (request) => definition.route(request) });
+		models.set(id, {
+			model: createVirtualModel(definition),
+			route: (request) => definition.route(request),
+			explicitOnly: definition.explicitOnly,
+		});
 		this.virtualModels.set(providerId, models);
 		if (!this.recomposeProvider(providerId) && !this.snapshot.configuredProviders.has(providerId)) {
 			// A provider of only virtual models needs no credentials. Mark it configured now: session

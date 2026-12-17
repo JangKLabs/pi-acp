@@ -11,6 +11,7 @@ import {
 	type TUI,
 } from "@earendil-works/pi-tui";
 import type { ModelRuntime } from "../../../core/model-runtime.ts";
+import { isVirtualModel } from "../../../core/virtual-models.ts";
 import { refreshModelCatalogs } from "../model-catalog-refresh.ts";
 import { getDistinctModelName, getModelSearchPenalty, getModelSelectorSearchText } from "../model-search.ts";
 import { theme } from "../theme/theme.ts";
@@ -193,7 +194,11 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			this.refreshAbortController.abort();
 		}, timeoutMs);
 		try {
-			const result = await refreshModelCatalogs(this.modelRuntime, this.refreshAbortController.signal);
+			const { signal } = this.refreshAbortController;
+			const [result] = await Promise.all([
+				refreshModelCatalogs(this.modelRuntime, signal),
+				this.modelRuntime.refreshPickerModels(signal),
+			]);
 			if (this.closed) return;
 			this.refreshStatusMessage = "";
 			if (result.aborted && timedOut) {
@@ -338,8 +343,9 @@ export class ModelSelectorComponent extends Container implements Focusable {
 
 			const cursor = isSelected ? theme.fg("accent", "→ ") : "  ";
 			const currentMarker = isCurrent ? theme.fg("accent", "✓ ") : "  ";
-			const modelText = isSelected ? theme.fg("accent", item.id) : item.id;
-			const name = getDistinctModelName({ id: item.id, name: item.model.name });
+			const title = isVirtualModel(item.model) && item.model.label ? item.model.name : item.id;
+			const modelText = isSelected ? theme.fg("accent", title) : title;
+			const name = getDistinctModelName({ id: title, name: item.model.name });
 			const nameText = name ? theme.fg("muted", ` (${name})`) : "";
 			const labelText = item.model.label ? theme.fg("muted", ` · ${item.model.label}`) : "";
 			const providerBadge = theme.fg("muted", `[${item.provider}]`);
@@ -366,7 +372,11 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		} else {
 			const selected = this.filteredModels[this.selectedIndex];
 			this.listContainer.addChild(new Spacer(1));
-			this.listContainer.addChild(new Text(theme.fg("muted", `  Model Name: ${selected.model.name}`), 0, 0));
+			const detail =
+				isVirtualModel(selected.model) && selected.model.label
+					? `Model ID: ${selected.provider}/${selected.id}`
+					: `Model Name: ${selected.model.name}`;
+			this.listContainer.addChild(new Text(theme.fg("muted", `  ${detail}`), 0, 0));
 		}
 		if (this.refreshStatusMessage) {
 			this.listContainer.addChild(new Spacer(1));

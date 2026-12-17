@@ -586,7 +586,7 @@ export async function findInitialModel(options: {
 	}
 
 	// 3. Try first available model with valid API key
-	const availableModels = [...modelRuntime.getAvailableSnapshot()];
+	const availableModels = modelRuntime.getAvailableSnapshot("fallback");
 
 	if (availableModels.length > 0) {
 		// Try to find a default model from known providers

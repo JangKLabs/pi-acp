@@ -52,6 +52,22 @@ describe("Roger discovery offers", () => {
 		expect(catalog([other], owners).has(key)).toBe(false);
 	});
 
+	it("keeps advertised paths out of the direct target namespace", () => {
+		const server: Server = {
+			id: "listener",
+			name: "remote",
+			peer: host,
+			target: issuer,
+			local: false,
+			version: 1,
+			expires: ad.expires_ms,
+			models: [{ id: "agy/hydrogen", name: "Hydrogen" }],
+		};
+		const live = catalog([server], new Map());
+		expect(live.has("ACP1/agy/hydrogen")).toBe(false);
+		expect([...live.values()]).toMatchObject([{ server, modelId: "agy/hydrogen" }]);
+	});
+
 	it("rejects stale, settled, or mismatched advertisements", () => {
 		expect(readOffer(article, result({ ...ad, expires_ms: 1 }), host, 1)).toBeUndefined();
 		expect(readOffer(article, result(ad, "closed"), host, 1)).toBeUndefined();

@@ -88,6 +88,10 @@ export interface VirtualModelDefinition<TState = unknown> {
 	/** Model id. Must not be the id of a physical model of `provider`. */
 	id: string;
 	name: string;
+	/** Optional source label shown alongside the virtual model's name in the picker. */
+	label?: string;
+	/** Require a selection or saved default instead of using this as an implicit startup fallback. */
+	explicitOnly?: boolean;
 	/** Thinking levels offered for selection. Defaults to `["off"]`. */
 	thinkingLevels?: readonly ModelThinkingLevel[];
 	/**
@@ -175,6 +179,7 @@ export function createVirtualModel(definition: Omit<VirtualModelDefinition, "rou
 	return {
 		id: definition.id,
 		name: definition.name,
+		label: definition.label,
 		api: VIRTUAL_MODEL_API,
 		provider: definition.provider,
 		baseUrl: "",

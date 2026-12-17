@@ -11,9 +11,13 @@ const settings = z.strictObject({
 	identity: z.union([z.literal("session"), z.literal("shared"), address]).default("session"),
 	nick: z.string().min(1).max(128).default("pi"),
 	groups: z.strictObject({ acp1: group, acp2: group }).default({ acp1: "*.lfg.acp1", acp2: "*.lfg.acp2" }),
-	autoDiscover: z.boolean().default(true),
+	autoDiscover: z.boolean().default(false),
 	refreshSeconds: z.number().int().min(0).default(30),
 	cwd: z.string().refine(isAbsolute).optional(),
+	/** Per-route opt-in of named global HTTP MCP entries, keyed by exact acp1/<target> or acp2/<target>. */
+	mcp: z.record(z.string(), z.array(z.string())).optional(),
+	/** Per-route opt-in of named MCP providers exposed over ACP type:acp, keyed by exact acp1/<target> or acp2/<target>. */
+	mcpOverAcp: z.record(z.string(), z.array(z.string())).optional(),
 });
 export type RogerSettings = z.infer<typeof settings>;
 export function readSettings(): RogerSettings {

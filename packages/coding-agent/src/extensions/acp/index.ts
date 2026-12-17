@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import * as z from "zod/v4";
-import type { ExtensionAPI } from "../../core/extensions/types.ts";
+import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { AcpConnection, type AcpFamily, type Launch } from "./connection.ts";
 import { AcpResponse } from "./response.ts";
 import { acpV1 } from "./v1.ts";
@@ -25,19 +25,25 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 			peer: z.union([z.literal("local"), z.string().regex(/^[a-f0-9]{64}$/)]),
 			dataDir: path.optional(),
 			socket: path.optional(),
+			mcp: z.array(z.string()).optional(),
+			mcpOverAcp: z.array(z.string()).optional(),
 		})
-		.transform(({ cwd, peer, dataDir, socket }): Launch => {
+		.transform(({ cwd, peer, dataDir, socket, mcp, mcpOverAcp }): Launch => {
 			const args = peer === "local" ? ["connect", "--local"] : ["connect", "--peer", peer];
 			if (dataDir) args.push("--data-dir", dataDir);
 			if (socket) args.push("--socket", socket);
-			return { command: "roger-acp", args, cwd };
+			return { command: "roger-acp", args, cwd, mcp, mcpOverAcp };
 		});
 	const stdio = z
 		.strictObject({
 			cwd: path,
 			command: z.tuple([z.string().min(1)], z.string()),
+			mcp: z.array(z.string()).optional(),
+			mcpOverAcp: z.array(z.string()).optional(),
 		})
-		.transform(({ cwd, command: [command, ...args] }): Launch => ({ cwd, command, args }));
+		.transform(
+			({ cwd, command: [command, ...args], mcp, mcpOverAcp }): Launch => ({ cwd, command, args, mcp, mcpOverAcp }),
+		);
 	const agents = z.record(z.string().regex(/^[\w.-]+$/), z.union([roger, stdio]));
 	const parsed = agents.safeParse(JSON.parse(config));
 	if (!parsed.success) throw new Error(`Invalid ${family.env}: ${z.prettifyError(parsed.error)}`);
@@ -48,32 +54,58 @@ export function registerAgent(
 	pi: ExtensionAPI,
 	family: AcpFamily,
 	id: string,
-	launch: Launch,
+	launch: Omit<Launch, "cwd"> & { cwd?: string; start?: "select" | "prompt" },
 	name = `${family.name} · ${id}`,
+	label?: string,
 ): () => void {
 	let connection: AcpConnection | undefined;
 	let unregister: (() => void) | undefined;
 	const close = () => {
 		unregister?.();
 		unregister = undefined;
-		connection?.close();
+		const current = connection;
 		connection = undefined;
+		return current?.close();
 	};
+	function open(ctx: ExtensionContext) {
+		if (!connection) {
+			connection = new AcpConnection(family, { ...launch, cwd: launch.cwd ?? ctx.cwd }, (message) =>
+				ctx.ui.notify(message, "warning"),
+			);
+			const sessionId = ctx.sessionManager.getSessionId();
+			// SDK hosts can dispose the session without emitting session_shutdown.
+			unregister = registerSessionResourceCleanup((disposed) => {
+				if (disposed === undefined || disposed === sessionId) close();
+			});
+		}
+		return connection;
+	}
 	const offShutdown = pi.on("session_shutdown", close);
 	const offTree = pi.on("session_tree", close);
-	const offSelect = pi.on("model_select", ({ model }) => {
-		if (model.provider !== family.provider || model.id !== id) close();
+	const offSelect = pi.on("model_select", async ({ model, source }, ctx) => {
+		if (model.provider !== family.provider || model.id !== id) return close();
+		if (launch.start !== "select" || source === "restore") return;
+		const selected = open(ctx);
+		try {
+			await selected.ready;
+		} catch (error) {
+			if (connection !== selected) return;
+			// Keep the failed handshake for the first prompt rather than reopening behind the user's back.
+			await selected.close();
+			ctx.ui.notify(`${name}: ${error instanceof Error ? error.message : String(error)}`, "error");
+		}
 	});
 
 	pi.registerVirtualModel({
 		provider: family.provider,
 		id,
 		name,
+		label,
+		explicitOnly: launch.start === "select",
 		input: ["text"],
 		route({ model, reason }, ctx) {
 			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
 			const { ui } = ctx;
-			const sessionId = ctx.sessionManager.getSessionId();
 
 			async function run(response: AcpResponse, messages: readonly AgentMessage[], signal?: AbortSignal) {
 				const pending = messages.slice(messages.findLastIndex((m) => m.role === "assistant") + 1);
@@ -83,14 +115,13 @@ export function registerAgent(
 					.join("\n");
 				if (!text.trim()) throw new Error("ACP agents require a text prompt");
 				signal?.throwIfAborted();
-				if (!connection) {
-					connection = new AcpConnection(family, launch);
-					// SDK hosts can dispose the session without emitting session_shutdown.
-					unregister = registerSessionResourceCleanup((disposed) => {
-						if (disposed === undefined || disposed === sessionId) close();
-					});
-				}
-				await connection.prompt(text, response, signal);
+				// Surface post-idle background follow-up answers / corrections into the transcript.
+				const onLate = (text: string) => {
+					ctx.commitIdleBoundary?.([
+						{ type: "custom_message", customType: "acp.background-answer", content: text, display: true },
+					]);
+				};
+				await open(ctx).prompt(text, response, signal, onLate);
 			}
 			return {
 				model,

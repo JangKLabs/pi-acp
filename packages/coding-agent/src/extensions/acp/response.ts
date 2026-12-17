@@ -41,12 +41,14 @@ export class AcpResponse {
 
 	write(id: string, kind: Block["type"], text: string, mode: "append" | "replace"): void {
 		const partial = this.message;
-		let entry = this.blocks.get(id);
+		// Key entities by (type, id): a thought and an answer may share one messageId.
+		const key = `${kind}:${id}`;
+		let entry = this.blocks.get(key);
 		if (!entry) {
 			if (!text) return;
 			const block: Block = kind === "thinking" ? { type: kind, thinking: "" } : { type: kind, text: "" };
 			entry = { block, index: partial.content.length };
-			this.blocks.set(id, entry);
+			this.blocks.set(key, entry);
 			partial.content.push(block);
 			this.stream.push({ type: `${kind}_start`, contentIndex: entry.index, partial });
 		}
@@ -75,9 +77,7 @@ export class AcpResponse {
 			this.fail("Cancelled", true);
 			return;
 		}
-		if (stopReason && !["end_turn", "max_tokens", "max_turn_requests"].includes(stopReason)) {
-			throw new Error(`ACP agent stopped: ${stopReason}`);
-		}
+		// idle ends foreground work even when the stop reason is omitted, null, or unknown.
 		this.finishBlocks();
 		const reason = stopReason?.startsWith("max_") ? "length" : "stop";
 		this.message.stopReason = reason;

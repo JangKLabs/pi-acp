@@ -222,6 +222,11 @@ export class ModelRegistry {
 		this.runtime.unregisterProvider(providerName);
 	}
 
+	/** Refresh on-demand virtual models without launching agents during background provider refreshes. */
+	onModelPickerOpen(refresh: (signal: AbortSignal) => Promise<void>): () => void {
+		return this.runtime.onModelPickerOpen(refresh);
+	}
+
 	registerVirtualModel(definition: VirtualModelDefinition): void {
 		this.runtime.registerVirtualModel(definition);
 	}
