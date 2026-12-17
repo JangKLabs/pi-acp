@@ -1,8 +1,10 @@
 /** ACPv1: stream notifications until the prompt reply completes the turn. */
 import {
 	client,
+	type InitializeRequest,
 	McpOverAcpProvider,
 	PROTOCOL_VERSION,
+	RequestError,
 	type ResumeSessionResponse,
 	type SessionNotification,
 	type SessionUpdate,
@@ -18,12 +20,17 @@ export const acpV1: AcpFamily = {
 	provider: "acp-v1",
 	name: "ACP v1",
 	env: "PI_ACP_V1_AGENTS",
-	connect(stream) {
+	connect(stream, elicitation) {
+		let sessionId: string | undefined;
 		const provider = new McpOverAcpProvider();
 		let receive: ((notification: SessionNotification) => void) | undefined;
 		const connection = withMcpOverAcpHandler(
 			client({ name: "pi" })
 				.onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
+				.onRequest("elicitation/create", ({ params, signal }) => {
+					if (!elicitation) throw RequestError.invalidParams(undefined, "Pi does not advertise elicitation");
+					return elicitation.create(params, sessionId, signal);
+				})
 				.onNotification("session/update", ({ params }) => receive?.(params)),
 			provider,
 		).connect(stream);
@@ -33,15 +40,12 @@ export const acpV1: AcpFamily = {
 			close: (error) => connection.close(error),
 			async start(target, options) {
 				const { cwd, modelId, resumeId } = target;
-				const result = await agent.request(
-					"initialize",
-					{
-						protocolVersion: PROTOCOL_VERSION,
-						clientInfo: { name: "pi", version: VERSION },
-						clientCapabilities: {},
-					},
-					options,
-				);
+				const initialize: InitializeRequest = {
+					protocolVersion: PROTOCOL_VERSION,
+					clientInfo: { name: "pi", version: VERSION },
+					clientCapabilities: elicitation?.capabilities ?? {},
+				};
+				const result = await agent.request<"initialize">("initialize", initialize, options);
 				if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error("The peer does not support ACPv1");
 				const caps = result.agentCapabilities;
 				const lifecycle = caps?.sessionCapabilities;
@@ -50,7 +54,6 @@ export const acpV1: AcpFamily = {
 					http: caps?.mcpCapabilities?.http === true,
 					acp: caps?.mcpCapabilities?.acp === true,
 				});
-				let sessionId: string | undefined;
 				const dispose = async () => {
 					receive = undefined;
 					await tools.dispose();
