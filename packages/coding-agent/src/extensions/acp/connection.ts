@@ -26,15 +26,19 @@ export interface AcpFamily {
 /** Post-idle public answer surfaced to the transcript (background follow-up or correction). */
 export type LateAnswer = (text: string) => void;
 
+export interface AcpTarget extends Pick<Launch, "cwd" | "modelId" | "mcp" | "mcpOverAcp"> {
+	notify?: (message: string) => void;
+	resumeId?: string;
+}
+
 interface AcpClient {
+	readonly closed: Promise<void>;
 	close(error?: unknown): void;
-	start(
-		target: Pick<Launch, "cwd" | "modelId" | "mcp" | "mcpOverAcp"> & { notify?: (message: string) => void },
-		options: SendRequestOptions,
-	): Promise<AcpSession>;
+	start(target: AcpTarget, options: SendRequestOptions): Promise<AcpSession>;
 }
 
 interface AcpSession {
+	readonly resumableId?: string;
 	prompt(text: string, response: AcpResponse, onLate?: LateAnswer): Promise<string | null | undefined>;
 	cancel(): Promise<void>;
 	dispose(): void | Promise<void>;
@@ -45,11 +49,10 @@ export class AcpConnection {
 	private readonly child;
 	private session?: AcpSession;
 	private closed = false;
-	private readonly notify?: (message: string) => void;
 	readonly ready: Promise<AcpSession>;
+	completedId?: string;
 
-	constructor(family: AcpFamily, launch: Launch, notify?: (message: string) => void) {
-		this.notify = notify;
+	constructor(family: AcpFamily, launch: Launch, notify: (message: string) => void, resumeId?: string) {
 		const child = spawn(launch.command, launch.args, { stdio: ["pipe", "pipe", "inherit"] });
 		this.child = child;
 		// Node's web stream declarations differ from the DOM's BYOB signatures. With
@@ -65,7 +68,8 @@ export class AcpConnection {
 					modelId: launch.modelId,
 					mcp: launch.mcp,
 					mcpOverAcp: launch.mcpOverAcp,
-					notify: this.notify,
+					notify,
+					resumeId,
 				},
 				{
 					cancellationSignal: AbortSignal.timeout(30_000),
@@ -74,11 +78,18 @@ export class AcpConnection {
 			)
 			.then((session) => {
 				this.session = session;
+				void this.client.closed.then(() => this.close());
 				return session;
 			});
 	}
 
+	// Keep a failed preflight for its first prompt, but replace a session lost while idle.
+	get disconnected(): boolean {
+		return this.session !== undefined && this.closed;
+	}
+
 	async prompt(text: string, response: AcpResponse, signal?: AbortSignal, onLate?: LateAnswer): Promise<void> {
+		this.completedId = undefined;
 		const session = await raceWithAbortSignal(this.ready, signal);
 		signal?.throwIfAborted();
 		let cancelDeadline: NodeJS.Timeout | undefined;
@@ -90,6 +101,8 @@ export class AcpConnection {
 		try {
 			const stopReason = await session.prompt(text, response, onLate);
 			signal?.throwIfAborted();
+			if (stopReason === "end_turn") this.completedId = session.resumableId;
+			if (stopReason === "cancelled") void this.close();
 			response.finish(stopReason);
 		} finally {
 			clearTimeout(cancelDeadline);

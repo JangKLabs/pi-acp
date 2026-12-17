@@ -1,11 +1,10 @@
 /** ACPv2: correlate the inserted message with an active-to-idle transition. */
 import {
-	type ActiveSession,
+	type ClientContext,
 	ContentBlock,
 	client,
 	IdleStateUpdate,
 	McpOverAcpProvider,
-	type McpServerRegistration,
 	PROTOCOL_VERSION,
 	SessionConfigOption,
 	SessionUpdate,
@@ -13,9 +12,10 @@ import {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { VERSION } from "../../config.ts";
 import type { AcpFamily, LateAnswer } from "./connection.ts";
-import { resolveAcpHttpMcp } from "./mcp.ts";
-import { type AcpMcpBackend, acpMcpHandler, buildAcpMcpBackend, withMcpOverAcpHandler } from "./mcp-over-acp.ts";
+import { sessionTools } from "./mcp.ts";
+import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpResponse } from "./response.ts";
+import { openSession } from "./resume.ts";
 
 export const acpV2: AcpFamily = {
 	provider: "acp",
@@ -23,14 +23,21 @@ export const acpV2: AcpFamily = {
 	env: "PI_ACP_AGENTS",
 	connect(stream) {
 		const provider = new McpOverAcpProvider();
+		let reader: SessionReader | undefined;
 		const connection = withMcpOverAcpHandler(
-			client({ name: "pi" }).onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } })),
+			client({ name: "pi" })
+				.onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
+				.onNotification("session/update", ({ params }) => {
+					if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
+				}),
 			provider,
 		).connect(stream);
 		const { agent } = connection;
 		return {
+			closed: connection.closed,
 			close: (error) => connection.close(error),
-			async start({ cwd, modelId, mcp, mcpOverAcp, notify }, options) {
+			async start(target, options) {
+				const { cwd, modelId, resumeId } = target;
 				const result = await agent.request(
 					"initialize",
 					{
@@ -47,36 +54,32 @@ export const acpV2: AcpFamily = {
 				if (!result.capabilities?.session) {
 					throw new Error("ACPv2 session/new unsupported: agent did not advertise capabilities.session");
 				}
-				// Delegate only explicitly opted-in named HTTP MCP entries, gated on session.mcp.http.
-				const httpMcp = mcp?.length ? resolveAcpHttpMcp(mcp, cwd) : { servers: [], skipped: [] };
-				const httpCapable = !!result.capabilities?.session?.mcp?.http;
-				if (httpMcp.servers.length && !httpCapable) {
-					notify?.(
-						`ACP v2 agent does not advertise HTTP MCP; tools unavailable: ${httpMcp.servers.map((s) => s.name).join(", ")}`,
-					);
-				}
-				for (const skip of httpMcp.skipped) notify?.(`ACP MCP "${skip.name}" skipped: ${skip.reason}`);
-				let builder = agent.buildSession(cwd);
-				if (httpCapable) for (const server of httpMcp.servers) builder = builder.withMcpServer(server);
-				// type:acp provider: handshake-conditional + named opt-in. Missing either skips registration
-				// (not a connection failure). Genuine @mcp/server backend bridging the named providers.
-				const acpCapable = !!(result.capabilities?.session?.mcp as { acp?: unknown } | undefined)?.acp;
-				let acpBackend: AcpMcpBackend | undefined;
-				let acpRegistration: McpServerRegistration | undefined;
-				if (acpCapable && mcpOverAcp?.length) {
-					acpBackend = await buildAcpMcpBackend(mcpOverAcp, cwd);
-					acpRegistration = provider.registerServer(connection.agent, {
-						name: "pi-acp",
-						handler: acpMcpHandler(acpBackend),
-					});
-					// type:acp is an unstable variant the stable McpServer type does not model; the wire accepts it.
-					builder = builder.withMcpServer(
-						acpRegistration.declaration as unknown as Parameters<typeof builder.withMcpServer>[0],
-					);
-				}
-				let session: ActiveSession;
+				const caps = result.capabilities.session.mcp;
+				const tools = sessionTools(target, provider, agent, {
+					name: "ACP v2",
+					http: !!caps?.http,
+					acp: !!caps?.acp,
+				});
+				let sessionId: string | undefined;
+				const dispose = async () => {
+					reader?.stop();
+					await tools.dispose();
+					if (sessionId) {
+						await agent.request(
+							"session/close",
+							{ sessionId },
+							{ cancellationSignal: AbortSignal.timeout(1500), stopWaitingOnCancel: true },
+						);
+					}
+				};
 				try {
-					session = await builder.start(options);
+					const session = await openSession(
+						resumeId,
+						tools.register,
+						(sessionId, mcpServers) => agent.request("session/resume", { sessionId, cwd, mcpServers }, options),
+						(mcpServers) => agent.request("session/new", { cwd, mcpServers }, options),
+					);
+					sessionId = session.sessionId;
 					if (modelId) {
 						const selector = session.configOptions?.find((o) => (o.category ?? o.configId) === "model");
 						if (!selector || !SessionConfigOption.isSelect(selector)) {
@@ -84,8 +87,9 @@ export const acpV2: AcpFamily = {
 						}
 						if (selector.currentValue !== modelId) {
 							const { configId } = selector;
-							const { configOptions } = await session.setConfigOption(
-								{ configId, type: "id", value: modelId },
+							const { configOptions } = await agent.request(
+								"session/set_config_option",
+								{ sessionId, configId, type: "id", value: modelId },
 								options,
 							);
 							if (
@@ -98,27 +102,20 @@ export const acpV2: AcpFamily = {
 							}
 						}
 					}
+					// Subscribe only after setup: replay and configuration snapshots are
+					// not answers to the next prompt. No replayFrom cursor is requested.
+					const active = new SessionReader(agent, sessionId);
+					reader = active;
+					return {
+						resumableId: sessionId,
+						cancel: () => agent.notify("session/cancel", { sessionId: active.sessionId }),
+						dispose,
+						prompt: (text, response, onLate) => active.prompt(text, response, onLate),
+					};
 				} catch (error) {
-					await acpRegistration?.dispose().catch(() => {});
-					await acpBackend?.dispose().catch(() => {});
+					await dispose().catch(() => {});
 					throw error;
 				}
-				const reader = new SessionReader(session);
-				return {
-					cancel: () => agent.notify("session/cancel", { sessionId: session.sessionId }),
-					dispose: async () => {
-						reader.stop();
-						session.dispose();
-						await acpRegistration?.dispose().catch(() => {});
-						await acpBackend?.dispose().catch(() => {});
-						await agent.request(
-							"session/close",
-							{ sessionId: session.sessionId },
-							{ cancellationSignal: AbortSignal.timeout(1500), stopWaitingOnCancel: true },
-						);
-					},
-					prompt: (text, response, onLate) => reader.prompt(text, response, onLate),
-				};
 			},
 		};
 	},
@@ -141,14 +138,15 @@ interface Turn {
  * later updates are not dropped when the turn's stream finishes.
  */
 class SessionReader {
-	private readonly session: ActiveSession;
+	private readonly agent: ClientContext;
+	readonly sessionId: string;
 	private turn?: Turn;
 	private late?: (event: SessionUpdate) => void;
 	private stopped = false;
 
-	constructor(session: ActiveSession) {
-		this.session = session;
-		void this.run();
+	constructor(agent: ClientContext, sessionId: string) {
+		this.agent = agent;
+		this.sessionId = sessionId;
 	}
 
 	stop(): void {
@@ -158,27 +156,11 @@ class SessionReader {
 		this.late = undefined;
 	}
 
-	private async run(): Promise<void> {
-		try {
-			for (;;) {
-				const { update: event } = await this.session.nextUpdate();
-				if (this.stopped) return;
-				const turn = this.turn;
-				if (turn) {
-					// The reply may arrive after early updates; buffer until the messageId is known.
-					if (turn.messageId === undefined) {
-						turn.buffer.push(event);
-						continue;
-					}
-					this.applyTurn(turn, event);
-				} else {
-					this.late?.(event);
-				}
-			}
-		} catch (error) {
-			this.turn?.reject(error);
-			this.turn = undefined;
-		}
+	receive(event: SessionUpdate): void {
+		const turn = this.turn;
+		if (!turn) this.late?.(event);
+		else if (turn.messageId === undefined) turn.buffer.push(event);
+		else this.applyTurn(turn, event);
 	}
 
 	private applyTurn(turn: Turn, event: SessionUpdate): void {
@@ -206,22 +188,23 @@ class SessionReader {
 	}
 
 	async prompt(text: string, response: AcpResponse, onLate?: LateAnswer): Promise<string | null | undefined> {
+		if (this.stopped) throw new Error("ACP session closed");
 		this.late = undefined;
-		let resolve!: Turn["resolve"];
-		let reject!: Turn["reject"];
-		const done = new Promise<string | null | undefined>((res, rej) => {
-			resolve = res;
-			reject = rej;
-		});
+		const { promise: done, resolve, reject } = Promise.withResolvers<string | null | undefined>();
 		const turn: Turn = { response, inserted: false, active: false, buffer: [], resolve, reject };
 		this.turn = turn;
-		const { messageId } = await this.session.prompt(text);
-		turn.messageId = messageId;
-		for (const event of turn.buffer) {
-			if (this.turn !== turn) break;
-			this.applyTurn(turn, event);
-		}
-		turn.buffer = [];
+		void this.agent
+			.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text }] })
+			.then(({ messageId }) => {
+				if (this.turn !== turn) return;
+				turn.messageId = messageId;
+				for (const event of turn.buffer) {
+					if (this.turn !== turn) break;
+					this.applyTurn(turn, event);
+				}
+				turn.buffer = [];
+			})
+			.catch(reject);
 		const stopReason = await done;
 		// Keep reading post-idle output for this session until the next prompt or close.
 		if (onLate && !this.stopped) this.late = lateSink(onLate);

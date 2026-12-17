@@ -1,16 +1,18 @@
 /** ACPv1: stream notifications until the prompt reply completes the turn. */
 import {
-	type ActiveSession,
 	client,
 	McpOverAcpProvider,
-	type McpServerRegistration,
 	PROTOCOL_VERSION,
+	type ResumeSessionResponse,
+	type SessionNotification,
+	type SessionUpdate,
 } from "@agentclientprotocol/sdk/unstable";
 import { VERSION } from "../../config.ts";
 import type { AcpFamily } from "./connection.ts";
-import { resolveAcpHttpMcp } from "./mcp.ts";
-import { type AcpMcpBackend, acpMcpHandler, buildAcpMcpBackend, withMcpOverAcpHandler } from "./mcp-over-acp.ts";
+import { sessionTools } from "./mcp.ts";
+import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpResponse } from "./response.ts";
+import { openSession } from "./resume.ts";
 
 export const acpV1: AcpFamily = {
 	provider: "acp-v1",
@@ -18,14 +20,19 @@ export const acpV1: AcpFamily = {
 	env: "PI_ACP_V1_AGENTS",
 	connect(stream) {
 		const provider = new McpOverAcpProvider();
+		let receive: ((notification: SessionNotification) => void) | undefined;
 		const connection = withMcpOverAcpHandler(
-			client({ name: "pi" }).onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } })),
+			client({ name: "pi" })
+				.onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
+				.onNotification("session/update", ({ params }) => receive?.(params)),
 			provider,
 		).connect(stream);
 		const { agent } = connection;
 		return {
+			closed: connection.closed,
 			close: (error) => connection.close(error),
-			async start({ cwd, modelId, mcp, mcpOverAcp, notify }, options) {
+			async start(target, options) {
+				const { cwd, modelId, resumeId } = target;
 				const result = await agent.request(
 					"initialize",
 					{
@@ -36,40 +43,35 @@ export const acpV1: AcpFamily = {
 					options,
 				);
 				if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error("The peer does not support ACPv1");
-				// Delegate only explicitly opted-in named HTTP MCP entries, gated on mcpCapabilities.http.
-				const httpMcp = mcp?.length ? resolveAcpHttpMcp(mcp, cwd) : { servers: [], skipped: [] };
-				const httpCapable = result.agentCapabilities?.mcpCapabilities?.http === true;
-				if (httpMcp.servers.length && !httpCapable) {
-					notify?.(
-						`ACP v1 agent does not advertise HTTP MCP; tools unavailable: ${httpMcp.servers.map((s) => s.name).join(", ")}`,
-					);
-				}
-				for (const skip of httpMcp.skipped) notify?.(`ACP MCP "${skip.name}" skipped: ${skip.reason}`);
-				let builder = agent.buildSession(cwd);
-				if (httpCapable) for (const server of httpMcp.servers) builder = builder.withMcpServer(server);
-				// type:acp provider: handshake-conditional + named opt-in. Missing either skips registration
-				// (not a connection failure). Genuine @mcp/server backend bridging the named providers.
-				const acpCapable =
-					(result.agentCapabilities?.mcpCapabilities as { acp?: boolean } | undefined)?.acp === true;
-				let acpBackend: AcpMcpBackend | undefined;
-				let acpRegistration: McpServerRegistration | undefined;
-				if (acpCapable && mcpOverAcp?.length) {
-					acpBackend = await buildAcpMcpBackend(mcpOverAcp, cwd);
-					acpRegistration = provider.registerServer(connection.agent, {
-						name: "pi-acp",
-						handler: acpMcpHandler(acpBackend),
-					});
-					// type:acp is an unstable variant the stable McpServer type does not model; the wire accepts it.
-					builder = builder.withMcpServer(
-						acpRegistration.declaration as unknown as Parameters<typeof builder.withMcpServer>[0],
-					);
-				}
-				let session: ActiveSession;
+				const caps = result.agentCapabilities;
+				const lifecycle = caps?.sessionCapabilities;
+				const tools = sessionTools(target, provider, agent, {
+					name: "ACP v1",
+					http: caps?.mcpCapabilities?.http === true,
+					acp: caps?.mcpCapabilities?.acp === true,
+				});
+				let sessionId: string | undefined;
+				const dispose = async () => {
+					receive = undefined;
+					await tools.dispose();
+					if (sessionId && lifecycle?.close) {
+						await agent.request(
+							"session/close",
+							{ sessionId },
+							{ cancellationSignal: AbortSignal.timeout(1500), stopWaitingOnCancel: true },
+						);
+					}
+				};
 				try {
-					session = await builder.start(options);
+					const session = await openSession<ResumeSessionResponse>(
+						lifecycle?.resume ? resumeId : undefined,
+						tools.register,
+						(sessionId, mcpServers) => agent.request("session/resume", { sessionId, cwd, mcpServers }, options),
+						(mcpServers) => agent.request("session/new", { cwd, mcpServers }, options),
+					);
+					sessionId = session.sessionId;
 					if (modelId) {
-						const { sessionId, newSessionResponse } = session;
-						const selector = newSessionResponse.configOptions?.find(
+						const selector = session.configOptions?.find(
 							(o) => o.type === "select" && (o.category ?? o.id) === "model",
 						);
 						if (!selector) {
@@ -87,36 +89,41 @@ export const acpV1: AcpFamily = {
 							}
 						}
 					}
+					const id = sessionId;
+					return {
+						resumableId: lifecycle?.resume ? id : undefined,
+						cancel: () => agent.notify("session/cancel", { sessionId: id }),
+						dispose,
+						async prompt(text, response) {
+							const write = project(response);
+							receive = (event) => {
+								if (event.sessionId === id) write(event.update);
+							};
+							try {
+								const result = await agent.request("session/prompt", {
+									sessionId: id,
+									prompt: [{ type: "text", text }],
+								});
+								return result.stopReason;
+							} finally {
+								receive = undefined;
+							}
+						},
+					};
 				} catch (error) {
-					await acpRegistration?.dispose().catch(() => {});
-					await acpBackend?.dispose().catch(() => {});
+					await dispose().catch(() => {});
 					throw error;
 				}
-				return {
-					cancel: () => agent.notify("session/cancel", { sessionId: session.sessionId }),
-					dispose: async () => {
-						session.dispose();
-						await acpRegistration?.dispose().catch(() => {});
-						await acpBackend?.dispose().catch(() => {});
-					},
-					prompt: (text, response) => prompt(session, text, response),
-				};
 			},
 		};
 	},
 };
 
-async function prompt(session: ActiveSession, text: string, response: AcpResponse) {
-	// The SDK queues both the prompt reply and rejection in nextUpdate().
-	// Awaiting the reply here would buffer the entire turn, including thoughts.
-	void session.prompt(text);
+function project(response: AcpResponse) {
 	let block = 0;
 	let previousKind: "text" | "thinking" | undefined;
 	let previousId: string | null | undefined;
-	for (;;) {
-		const message = await session.nextUpdate();
-		if (message.kind === "stop") return message.stopReason;
-		const { update } = message;
+	return (update: SessionUpdate) => {
 		switch (update.sessionUpdate) {
 			case "tool_call":
 			case "tool_call_update":
@@ -136,5 +143,5 @@ async function prompt(session: ActiveSession, text: string, response: AcpRespons
 				break;
 			}
 		}
-	}
+	};
 }

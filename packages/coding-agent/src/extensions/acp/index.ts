@@ -6,6 +6,7 @@ import * as z from "zod/v4";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { AcpConnection, type AcpFamily, type Launch } from "./connection.ts";
 import { AcpResponse } from "./response.ts";
+import { ACP_SESSION, resumeId, routeKey, unsentUserCount } from "./resume.ts";
 import { acpV1 } from "./v1.ts";
 import { acpV2 } from "./v2.ts";
 
@@ -59,6 +60,7 @@ export function registerAgent(
 	label?: string,
 ): () => void {
 	let connection: AcpConnection | undefined;
+	let navigated = false;
 	let unregister: (() => void) | undefined;
 	const close = () => {
 		unregister?.();
@@ -68,20 +70,38 @@ export function registerAgent(
 		return current?.close();
 	};
 	function open(ctx: ExtensionContext) {
+		if (connection?.disconnected) close();
 		if (!connection) {
-			connection = new AcpConnection(family, { ...launch, cwd: launch.cwd ?? ctx.cwd }, (message) =>
-				ctx.ui.notify(message, "warning"),
-			);
-			const sessionId = ctx.sessionManager.getSessionId();
-			// SDK hosts can dispose the session without emitting session_shutdown.
-			unregister = registerSessionResourceCleanup((disposed) => {
-				if (disposed === undefined || disposed === sessionId) close();
+			const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+			const local = ctx.sessionManager.getSessionId();
+			const route = routeKey(family, id, target);
+			const previous = navigated ? undefined : resumeId(ctx.sessionManager, route);
+			navigated = false;
+			connection = new AcpConnection(family, target, (message) => ctx.ui.notify(message, "warning"), previous);
+			// Each turn_end handler rebuilds the branch preview. Subscribe only for the live model.
+			const offEnd = pi.on("turn_end", ({ entries, message, outcome }) => {
+				const remote = connection?.completedId;
+				if (!remote || outcome !== "completed" || message.role !== "assistant") return;
+				if (message.provider !== family.provider || message.model !== id) return;
+				const data = { local, route, remote };
+				return { entries: [...entries, { type: "custom", customType: ACP_SESSION, data }] };
 			});
+			// SDK hosts can dispose the session without emitting session_shutdown.
+			const offCleanup = registerSessionResourceCleanup((disposed) => {
+				if (disposed === undefined || disposed === local) close();
+			});
+			unregister = () => {
+				offEnd();
+				offCleanup();
+			};
 		}
 		return connection;
 	}
 	const offShutdown = pi.on("session_shutdown", close);
-	const offTree = pi.on("session_tree", close);
+	const offTree = pi.on("session_tree", () => {
+		navigated = true;
+		return close();
+	});
 	const offSelect = pi.on("model_select", async ({ model, source }, ctx) => {
 		if (model.provider !== family.provider || model.id !== id) return close();
 		if (launch.start !== "select" || source === "restore") return;
@@ -108,9 +128,12 @@ export function registerAgent(
 			const { ui } = ctx;
 
 			async function run(response: AcpResponse, messages: readonly AgentMessage[], signal?: AbortSignal) {
-				const pending = messages.slice(messages.findLastIndex((m) => m.role === "assistant") + 1);
+				const pending = messages
+					.slice(messages.findLastIndex((m) => m.role === "assistant") + 1)
+					.filter((m) => m.role === "user");
+				const count = unsentUserCount(ctx.sessionManager);
 				const text = pending
-					.filter((m) => m.role === "user")
+					.slice(Math.max(0, pending.length - count))
 					.map((m) => contentText(m.content))
 					.join("\n");
 				if (!text.trim()) throw new Error("ACP agents require a text prompt");
@@ -121,7 +144,11 @@ export function registerAgent(
 						{ type: "custom_message", customType: "acp.background-answer", content: text, display: true },
 					]);
 				};
-				await open(ctx).prompt(text, response, signal, onLate);
+				const current = open(ctx);
+				// Mark the input sent and retire the previous id before dispatch.
+				// Only a completed turn can publish a new checkpoint.
+				pi.appendEntry(ACP_SESSION, null);
+				await current.prompt(text, response, signal, onLate);
 			}
 			return {
 				model,

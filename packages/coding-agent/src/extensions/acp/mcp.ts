@@ -2,9 +2,16 @@
 // (projectTrusted:false): a project override is not authorization to swap the endpoint or
 // credentials sent to a harness. Only explicit headers are delegated; oauth/auth.provider
 // credentials are never exported automatically.
+import type {
+	HasConnectionContext,
+	McpOverAcpProvider,
+	McpServerRegistration,
+} from "@agentclientprotocol/sdk/unstable";
 import { getAgentDir } from "../../config.ts";
 import { resolveHeadersOrThrow } from "../../core/resolve-config-value.ts";
 import { loadMcpConfig } from "../mcp/config.ts";
+import type { AcpTarget } from "./connection.ts";
+import { type AcpMcpBackend, acpMcpHandler, buildAcpMcpBackend } from "./mcp-over-acp.ts";
 
 /** Standard ACP type:http MCP declaration (same wire shape Pi and Cellar use). */
 export interface AcpHttpMcp {
@@ -53,4 +60,36 @@ export function resolveAcpHttpMcp(names: readonly string[], cwd: string): AcpMcp
 		});
 	}
 	return { servers, skipped };
+}
+
+/** Register before each setup request, retiring the previous id if resume reports a missing session. */
+export function sessionTools(
+	{ cwd, mcp, mcpOverAcp, notify }: AcpTarget,
+	provider: McpOverAcpProvider,
+	agent: HasConnectionContext,
+	caps: { name: string; http: boolean; acp: boolean },
+) {
+	const { servers, skipped } = mcp?.length ? resolveAcpHttpMcp(mcp, cwd) : { servers: [], skipped: [] };
+	if (servers.length && !caps.http) {
+		notify?.(
+			`${caps.name} agent does not advertise HTTP MCP; tools unavailable: ${servers.map((s) => s.name).join(", ")}`,
+		);
+	}
+	for (const skip of skipped) notify?.(`ACP MCP "${skip.name}" skipped: ${skip.reason}`);
+	let backend: AcpMcpBackend | undefined;
+	let registration: McpServerRegistration | undefined;
+	return {
+		async register() {
+			const http = caps.http ? servers : [];
+			if (!caps.acp || !mcpOverAcp?.length) return http;
+			await registration?.dispose();
+			backend ??= await buildAcpMcpBackend(mcpOverAcp, cwd);
+			registration = provider.registerServer(agent, { name: "pi-acp", handler: acpMcpHandler(backend) });
+			return [...http, registration.declaration];
+		},
+		async dispose() {
+			await registration?.dispose().catch(() => {});
+			await backend?.dispose().catch(() => {});
+		},
+	};
 }

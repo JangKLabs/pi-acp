@@ -93,9 +93,15 @@ export PI_ACP_V1_AGENTS='{"worker":{"command":["agy","acp"],"cwd":"/work"}}'
 pi --model acp-v1/worker
 ```
 
-Pi sends new user text, not its system prompt, tool definitions or previous transcript. The agent owns the conversation and executes its tools. Pi displays thought updates as thinking blocks, separately from the answer. The agent decides whether to send thoughts. Pi declines permission requests and does not export local tools.
+Pi sends new user text, not its system prompt or previous transcript. The agent owns the conversation and executes its tools. Pi displays thought updates as thinking blocks, separately from the answer. Pi declines permission requests and delegates only explicitly configured MCP servers.
 
-Cancelling sends `session/cancel`. Pi does not retry a lost submission. Switching away, changing branches, reloading, cancelling locally or losing the connection resets the live session. Pi saves the transcript as usual, but reopening it starts a fresh agent session. Remote resume, summaries and token accounting are not implemented.
+### Reopen an ACP session
+
+Pi reuses the live connection between prompts. After an `end_turn` reply (ACP1) or idle update (ACP2), Pi saves the agent's session ID in the Pi session. When you reopen that conversation with the same model, launch command, working directory and MCP selections, Pi sends `session/resume` with fresh MCP registrations and checks the model again. The agent needs to retain the conversation on its host. ACP1 agents without resume support start a new session.
+
+Forking, switching branches or changing the launch starts a fresh conversation. If the agent reports that the saved session is missing during setup, Pi starts a new one and sends only the new input. Other setup errors stop the request.
+
+Cancelling sends `session/cancel`. Pi does not resubmit a prompt after an error or disconnect. A failed or cancelled turn leaves no saved session ID for the next prompt. Remote summaries and token accounting are not implemented.
 
 ## Selection and dispatch for physical models
 

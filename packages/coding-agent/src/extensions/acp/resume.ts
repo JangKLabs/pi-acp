@@ -1,0 +1,81 @@
+/** A remote session advances in place, unlike Pi's branchable transcript. */
+import { createHash } from "node:crypto";
+import { RequestError } from "@agentclientprotocol/sdk";
+import * as z from "zod/v4";
+import type { ReadonlySessionManager, SessionEntry } from "../../core/session-manager.ts";
+import type { AcpFamily, Launch } from "./connection.ts";
+import type { sessionTools } from "./mcp.ts";
+
+export const ACP_SESSION = "acp.session";
+
+const checkpoint = z.object({
+	local: z.string(),
+	route: z.string(),
+	remote: z.string().min(1),
+});
+
+/** Bind the id to the launch without copying command arguments or MCP credentials into Pi's log. */
+export function routeKey(family: AcpFamily, id: string, launch: Launch): string {
+	const digest = createHash("sha256");
+	for (const group of [
+		[family.name, family.provider, id, launch.cwd, launch.command, launch.modelId ?? ""],
+		launch.args,
+		launch.mcp ?? [],
+		launch.mcpOverAcp ?? [],
+	]) {
+		digest.update(`${group.length}:`);
+		for (const item of group) digest.update(`${item.length}:`).update(item);
+	}
+	return digest.digest("hex");
+}
+
+function isBoundary(entry: SessionEntry): boolean {
+	return (
+		(entry.type === "custom" && entry.customType === ACP_SESSION) ||
+		(entry.type === "message" && entry.message.role === "assistant")
+	);
+}
+
+/** A crash can leave a submitted user message in the transcript without an assistant reply. */
+export function unsentUserCount(manager: ReadonlySessionManager): number {
+	let count = 0;
+	let entry = manager.getLeafEntry();
+	while (entry && !isBoundary(entry)) {
+		if (entry.type === "message" && entry.message.role === "user") count++;
+		entry = entry.parentId ? manager.getEntry(entry.parentId) : undefined;
+	}
+	return count;
+}
+
+/** An earlier branch cannot rewind the agent. Only reuse the latest completed branch tip. */
+export function resumeId(manager: ReadonlySessionManager, route: string): string | undefined {
+	const latest = manager.getEntries().findLast(isBoundary);
+	if (latest?.type !== "custom" || !manager.getBranch().some((entry) => entry.id === latest.id)) return;
+	const saved = checkpoint.safeParse(latest.data);
+	if (saved.success && saved.data.local === manager.getSessionId() && saved.data.route === route) {
+		return saved.data.remote;
+	}
+}
+
+type Register = ReturnType<typeof sessionTools>["register"];
+type Servers = Awaited<ReturnType<Register>>;
+
+/** Only an unknown session during setup permits session/new. A prompt is never retried. */
+export async function openSession<T>(
+	id: string | undefined,
+	register: Register,
+	resume: (id: string, servers: Servers) => Promise<T>,
+	create: (servers: Servers) => Promise<T & { sessionId: string }>,
+): Promise<T & { sessionId: string }> {
+	if (id) {
+		const servers = await register();
+		try {
+			return { ...(await resume(id, servers)), sessionId: id };
+		} catch (error) {
+			if (!(error instanceof RequestError) || error.code !== -32002) throw error;
+			const data = error.data;
+			if (!data || typeof data !== "object" || !("sessionId" in data) || data.sessionId !== id) throw error;
+		}
+	}
+	return create(await register());
+}
