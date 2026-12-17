@@ -99,9 +99,10 @@ export function acpMcpHandler(backend: AcpMcpBackend) {
 		notify: Notify;
 	}) => {
 		const meta = (ctx.params?._meta ?? {}) as Record<string, unknown>;
-		// MCP 2026-07-28 names the token io.modelcontextprotocol/progressToken; some harnesses
-		// (agy) still send the legacy bare progressToken. Accept either, re-emit under the same value.
-		const rawToken = meta["io.modelcontextprotocol/progressToken"] ?? meta.progressToken;
+		// MCP 2026-07-28 reserves the unprefixed _meta.progressToken (basic/index#_meta,
+		// patterns/progress). Read it first; tolerate the prefixed io.modelcontextprotocol/progressToken
+		// that @jangmanj/mcp 0.22.0 emits. Re-emit progress under the same token value.
+		const rawToken = meta.progressToken ?? meta["io.modelcontextprotocol/progressToken"];
 		const token =
 			typeof rawToken === "string" && rawToken.length > 0
 				? rawToken
