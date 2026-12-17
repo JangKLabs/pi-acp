@@ -61,20 +61,16 @@ describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 		vi.stubEnv("FIXTURES", fileURLToPath(new URL("../fixtures/", import.meta.url)));
 		writeFileSync(join(dir, "pinned"), JSON.stringify({ version: 1, models: [agy, ...refused] }));
 		writeFileSync(join(dir, "catalog"), JSON.stringify({ version: 1, models: [agy, muse, muse2, ...refused] }));
-		writeFileSync(join(dir, "roger"), '#!/bin/sh\necho discovery >> "$PI_CODING_AGENT_DIR/log"\nexit 1\n', {
-			mode: 0o755,
-		});
 		writeFileSync(
-			join(dir, "roger-acp"),
+			join(dir, "roger"),
 			`#!/bin/sh
 D="$PI_CODING_AGENT_DIR"
-echo "$$ $*" >> "$D/log"
 case "$*" in
-  'list --json --no-probe') exec cat "$D/pinned" ;;
-  'list --json') exec cat "$D/catalog" ;;
-  'open acp1/'*) exec node "$FIXTURES/acp-v1-agent.mjs" "$D/cancel" catalog ;;
-  'open acp2/'*) exec node "$FIXTURES/acp-agent.mjs" "$D/cancel" catalog ;;
-  *) exit 1 ;;
+  'acp list --json --no-probe') echo "$$ $*" >> "$D/log"; exec cat "$D/pinned" ;;
+  'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;
+  'acp open acp1/'*) echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-v1-agent.mjs" "$D/cancel" catalog ;;
+  'acp open acp2/'*) echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-agent.mjs" "$D/cancel" catalog ;;
+  *) echo discovery >> "$D/log"; exit 1 ;;
 esac\n`,
 			{ mode: 0o755 },
 		);
@@ -136,10 +132,10 @@ esac\n`,
 			"v1 1: hydrogen: third",
 		]);
 		expect(log().map((line) => line.slice(line.indexOf(" ") + 1))).toEqual([
-			"list --json --no-probe",
-			"list --json",
-			"open acp2/muse/hydrogen",
-			"open acp1/agy/hydrogen",
+			"acp list --json --no-probe",
+			"acp list --json",
+			"acp open acp2/muse/hydrogen",
+			"acp open acp1/agy/hydrogen",
 		]);
 		expect(harness.eventsOfType("tool_execution_start")).toHaveLength(0);
 	});

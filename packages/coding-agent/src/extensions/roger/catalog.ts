@@ -33,9 +33,9 @@ export async function registerCatalog(
 	const registered = new Map<string, { name: string; label: string; cwd?: string; remove: () => void }>();
 
 	async function list(signal?: AbortSignal) {
-		const args = ["list", "--json"];
+		const args = ["acp", "list", "--json"];
 		if (!signal) args.push("--no-probe");
-		const result = await pi.exec("roger-acp", args, {
+		const result = await pi.exec("roger", args, {
 			signal,
 			timeout: signal ? 15_000 : 1500,
 			maxBuffer: 1024 * 1024,
@@ -48,7 +48,7 @@ export async function registerCatalog(
 			models = listing.parse(JSON.parse(result.stdout)).models;
 		} catch {
 			// A bad local catalog should not prevent explicit /discover from loading.
-			if (signal) throw new Error("Invalid roger-acp list --json response");
+			if (signal) throw new Error("Invalid roger acp list --json response");
 			return;
 		}
 		const live = new Set(models.map((model) => model.key));
@@ -71,8 +71,8 @@ export async function registerCatalog(
 				{ ...family, provider: `ACP${version}` },
 				`${target}/${modelId}`,
 				{
-					command: "roger-acp",
-					args: ["open", key],
+					command: "roger",
+					args: ["acp", "open", key],
 					cwd,
 					modelId,
 					start: "select",

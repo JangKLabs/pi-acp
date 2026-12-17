@@ -29,10 +29,10 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 			mcpOverAcp: z.array(z.string()).optional(),
 		})
 		.transform(({ cwd, peer, dataDir, socket, mcp, mcpOverAcp }): Launch => {
-			const args = peer === "local" ? ["connect", "--local"] : ["connect", "--peer", peer];
+			const args = peer === "local" ? ["acp", "connect", "--local"] : ["acp", "connect", "--peer", peer];
 			if (dataDir) args.push("--data-dir", dataDir);
 			if (socket) args.push("--socket", socket);
-			return { command: "roger-acp", args, cwd, mcp, mcpOverAcp };
+			return { command: "roger", args, cwd, mcp, mcpOverAcp };
 		});
 	const stdio = z
 		.strictObject({

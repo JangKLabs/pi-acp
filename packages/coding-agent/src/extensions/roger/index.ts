@@ -83,14 +83,14 @@ export default async function roger(pi: ExtensionAPI) {
 						continue;
 					}
 					const family = server.version === 1 ? acpV1 : acpV2;
-					const args = server.local ? ["connect", "--local"] : ["connect", "--peer", server.peer];
+					const args = server.local ? ["acp", "connect", "--local"] : ["acp", "connect", "--peer", server.peer];
 					args.push("--target", server.target);
 					const remove = registerAgent(
 						pi,
 						{ ...family, provider },
 						id,
 						{
-							command: "roger-acp",
+							command: "roger",
 							args,
 							cwd: config.cwd ?? ctx.cwd,
 							modelId,

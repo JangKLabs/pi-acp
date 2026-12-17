@@ -6,23 +6,23 @@ Register virtual models from an [extension](extensions.md). They appear in `/mod
 
 ## Pick a local ACP model through Roger
 
-With `roger-acp` on `PATH`, open `/model` and search for a model or harness, for example `Gemini 4 Hydrogen`, `Grok` or `Muse`. The row shows the model name, harness and `ACP1` or `ACP2`. Local targets need neither Wilco nor a separate `serve` process.
+With `roger` on `PATH`, open `/model` and search for a model or harness, for example `Gemini 4 Hydrogen`, `Grok` or `Muse`. The row shows the model name, harness and `ACP1` or `ACP2`. Local targets need neither Wilco nor a separate `serve` process.
 
-Pi reads pinned and cached rows with `roger-acp list --json --no-probe` before resolving saved defaults. Opening the picker runs `roger-acp list --json`, which can probe uncached local targets. Roger owns the launch commands, environment and cache. Use `roger-acp list --json --refresh` to reprobe, then reopen `/model`.
+Pi reads pinned and cached rows with `roger acp list --json --no-probe` before resolving saved defaults. Opening the picker runs `roger acp list --json`, which can probe uncached local targets. Roger owns the launch commands, environment and cache. Use `roger acp list --json --refresh` to reprobe, then reopen `/model`.
 
 For native ACP2 targets, search for `ACP2/claude/sonnet` or `ACP2/codex/gpt-6.3-astra` when Roger lists those IDs. The picker shows the adapter's model name and harness, for example `Sonnet 5.5 · Claude Agent [ACP2]`. Codex lists base models, not a separate row for each reasoning effort.
 
-Selecting `ACP1/agy/gemini-4-hydrogen`, for example, starts `roger-acp open acp1/agy/gemini-4-hydrogen` and negotiates ACP1. Pi checks the model selection before sending any prompt. A refusal or protocol mismatch fails the request instead of using another model. Restored selections and `--model` open on the first prompt. The agent runs its own tools; Pi does not run them a second time.
+Selecting `ACP1/agy/gemini-4-hydrogen`, for example, starts `roger acp open acp1/agy/gemini-4-hydrogen` and negotiates ACP1. Pi checks the model selection before sending any prompt. A refusal or protocol mismatch fails the request instead of using another model. Restored selections and `--model` open on the first prompt. The agent runs its own tools; Pi does not run them a second time.
 
 ## Discover ACP agents through Roger
 
 With Wilco running, start a discoverable agent:
 
 ```sh
-roger-acp serve --discoverable -- agy acp
+roger acp serve --discoverable -- agy acp
 ```
 
-At startup, `roger-acp serve --discoverable` opens one probe session and publishes
+At startup, `roger acp serve --discoverable` opens one probe session and publishes
 the agent's model names and IDs. Run `/discover` in Pi, then open `/model` and
 search for a model such as `gemini-4-hydrogen` under `ACP1` or `ACP2`. Pi asks the
 agent to select that model before sending your first prompt. If another server
@@ -56,7 +56,7 @@ across sessions, or specify an existing client ID. `autoDiscover` defaults to `f
 The example opts into discovery at startup. Once discovery starts, Pi refreshes in
 the background; set `refreshSeconds` to `0` for manual scans only. Set `cwd`
 to an absolute directory on the agent host if the Pi working directory is not
-valid there. Use `roger-acp serve --discover-group` to advertise to a custom group.
+valid there. Use `roger acp serve --discover-group` to advertise to a custom group.
 
 ## Use an ACP agent as a model
 
@@ -69,22 +69,22 @@ The built-in `acp` extension registers two virtual model families. Set either or
 
 Both families accept the same launch settings. You can use the same name in both: `acp/worker` and `acp-v1/worker` are separate selections. A protocol mismatch fails the request without trying the other family.
 
-To use a server on the same Wilco socket, set `peer` to `"local"` or the home peer's ID. Start Wilco, run `roger-acp serve -- agy acp` in a separate terminal, then launch Pi:
+To use a server on the same Wilco socket, set `peer` to `"local"` or the home peer's ID. Start Wilco, run `roger acp serve -- agy acp` in a separate terminal, then launch Pi:
 
 ```sh
 env PI_ACP_V1_AGENTS='{"agy":{"peer":"local","cwd":"/work"}}' pi --model acp-v1/agy
 ```
 
-Pi starts `roger-acp connect --local`. Wilco connects the two clients through `peer.sock` without pairing. The server starts a fresh agent for each connection. Use `PI_ACP_AGENTS` and `acp/<name>` for a v2 agent. Both clients need the same socket; the server, not Pi, chooses the program.
+Pi starts `roger acp connect --local`. Wilco connects the two clients through `peer.sock` without pairing. The server starts a fresh agent for each connection. Use `PI_ACP_AGENTS` and `acp/<name>` for a v2 agent. Both clients need the same socket; the server, not Pi, chooses the program.
 
-For a paired Wilco peer running `roger-acp serve -- <agent> [args...]`, put `roger-acp` on Pi's PATH. Replace the example ID with the peer's 64 lowercase hex digits. `cwd` is an absolute path **on the agent host**.
+For a paired Wilco peer running `roger acp serve -- <agent> [args...]`, put `roger` on Pi's PATH. Replace the example ID with the peer's 64 lowercase hex digits. `cwd` is an absolute path **on the agent host**.
 
 ```sh
 export PI_ACP_AGENTS='{"worker":{"peer":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","cwd":"/work"}}'
 pi --model acp/worker
 ```
 
-Optional `dataDir` and `socket` are absolute paths on Pi's host, passed to `roger-acp connect` as `--data-dir` and `--socket`.
+Optional `dataDir` and `socket` are absolute paths on Pi's host, passed to `roger acp connect` as `--data-dir` and `--socket`.
 
 For a local stdio agent, use `command` instead of `peer`. Pi launches the argument array directly, without a shell, on the first prompt. Only configure programs you trust. For example, to add an ACPv1 agent:
 

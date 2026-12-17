@@ -117,7 +117,7 @@ export function readOffer(item: z.infer<typeof article>, raw: unknown, peer: str
 }
 
 // Roger locks a mailbox for the lifetime of a command. Serialize calls for this
-// identity and keep its keys outside the pool roger-acp serve can borrow.
+// identity and keep its keys outside the pool roger acp serve can borrow.
 export class Discovery {
 	private readonly subscribed = new Set<string>();
 	private readonly args: string[] = [];
