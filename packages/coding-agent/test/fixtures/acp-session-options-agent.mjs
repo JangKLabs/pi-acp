@@ -7,7 +7,7 @@ const trace = (frame) => appendFileSync(wire, `${JSON.stringify(frame)}\n`);
 const send = (frame) => console.log(JSON.stringify({jsonrpc:"2.0", ...frame}));
 const sessionId = "fixture-options";
 const values = {model:"other", mode:"default", thought_level:"low"};
-const allowed = {model:["other","fixture"], mode:["default","review"], thought_level:["low","high"]};
+const allowed = {model:["other","fixture"], mode:["default","review"], thought_level:["low","medium","high"]};
 const configOptions = () => Object.entries(values).map(([key, currentValue]) => ({
 	configId:key, category:key, name:key, type:"select", currentValue,
 	options: allowed[key].map((value) => ({value, name:value})),

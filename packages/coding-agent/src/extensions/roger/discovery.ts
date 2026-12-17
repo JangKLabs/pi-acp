@@ -3,17 +3,28 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import * as z from "zod/v4";
 import { getAgentDir } from "../../config.ts";
+import { THINKING_LEVEL_OPTIONS } from "../../core/defaults.ts";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
 
 const address = z.string().regex(/^[a-f0-9]{64}$/);
 const group = z.string().regex(/^(?:\*\.)?[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/);
 const localAcp2Route = z.string().regex(/^acp2\/[\w.-]+$/);
-const sessionOptions = z.strictObject({
-	config: z
-		.strictObject({ mode: z.string().min(1).optional(), thought_level: z.string().min(1).optional() })
-		.optional(),
-	systemPromptAppend: z.string().min(1).optional(),
-});
+const sessionOptions = z
+	.strictObject({
+		config: z
+			.strictObject({ mode: z.string().min(1).optional(), thought_level: z.string().min(1).optional() })
+			.optional(),
+		systemPromptAppend: z.string().min(1).optional(),
+		thinkingLevels: z
+			.array(z.enum(THINKING_LEVEL_OPTIONS))
+			.min(1)
+			.refine((levels) => new Set(levels).size === levels.length, "Duplicate Pi thinking level")
+			.optional(),
+	})
+	.refine((options) => !options.thinkingLevels || options.config?.thought_level === undefined, {
+		path: ["thinkingLevels"],
+		message: "thinkingLevels cannot be combined with config.thought_level",
+	});
 const settings = z.strictObject({
 	identity: z.union([z.literal("session"), z.literal("shared"), address]).default("session"),
 	nick: z.string().min(1).max(128).default("pi"),

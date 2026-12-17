@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { ndJsonStream, type SendRequestOptions, type Stream } from "@agentclientprotocol/sdk";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
 import type { AcpElicitation } from "./elicitation.ts";
 import type { AcpNativePermissions } from "./native-permissions.ts";
@@ -11,6 +12,7 @@ import type { AcpResponse } from "./response.ts";
 export interface AcpSessionOptions {
 	config?: { mode?: string; thought_level?: string };
 	systemPromptAppend?: string;
+	thinkingLevels?: readonly ModelThinkingLevel[];
 }
 
 export interface Launch {
@@ -62,7 +64,7 @@ interface AcpClient {
 interface AcpSession {
 	readonly resumableId?: string;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
-	configure?(options: SendRequestOptions): Promise<void>;
+	configure?(options: SendRequestOptions, thinkingLevel?: ModelThinkingLevel): Promise<void>;
 	prompt(
 		text: string,
 		response: AcpResponse,
@@ -150,13 +152,14 @@ export class AcpConnection {
 		onDispatch: () => void,
 		signal?: AbortSignal,
 		onLate?: LateAnswer,
+		thinkingLevel?: ModelThinkingLevel,
 	): Promise<void> {
 		this.checkpoint = undefined;
 		const session = await raceWithAbortSignal(this.ready, signal);
 		signal?.throwIfAborted();
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
 		if (session.configure) {
-			const configuring = session.configure(setupOptions(signal));
+			const configuring = session.configure(setupOptions(signal), thinkingLevel);
 			this.pending = configuring;
 			try {
 				await configuring;
