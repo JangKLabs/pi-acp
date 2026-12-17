@@ -54,7 +54,7 @@ export function unsentUserCount(manager: ReadonlySessionManager): number {
 	return count;
 }
 
-/** An earlier branch cannot rewind the agent. Only reuse the latest settled remote branch tip. */
+/** An earlier branch cannot rewind the agent. Only reuse the remote ID saved for the latest local turn boundary. */
 export function resumeId(manager: ReadonlySessionManager, route: string, endpoint: string): string | undefined {
 	const latest = manager.getEntries().findLast(isBoundary);
 	if (latest?.type !== "custom" || !manager.getBranch().some((entry) => entry.id === latest.id)) return;

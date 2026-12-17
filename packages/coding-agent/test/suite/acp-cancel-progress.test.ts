@@ -114,38 +114,53 @@ describe.each([acpV1, acpV2])("$name cancellation and usage progress", (family) 
 		expect(getAssistantTexts(harness)).toEqual(["waiting", "answer: next"]);
 	});
 
-	it("reopens the checkpoint saved after clean cancellation on a new peer", async () => {
-		await abort(await start());
-		await shutdown();
-		const next = await start();
-		await next.session.prompt("next");
-		const [cancelled, resumed] = wire("session/prompt");
-		expect(wire("session/new")).toHaveLength(1);
-		expect(wire("session/resume")).toMatchObject([{ params: { sessionId: cancelled.params.sessionId } }]);
-		expect(resumed.pid).not.toBe(cancelled.pid);
-		expect(resumed.params.prompt).toEqual([{ type: "text", text: "next" }]);
-	});
-
-	it.each(["wait for timeout", "wait for error"])(
-		"does not checkpoint or close after an unclean cancellation (%s)",
+	it.each(["wait", "wait for timeout"])(
+		"reopens the checkpoint on a new peer after cancellation (%s)",
 		async (input) => {
 			const harness = await start();
-			await harness.session.prompt("before");
 			await abort(harness, input);
-			expect(wire("session/close")).toHaveLength(0);
 			if (input === "wait for timeout") {
-				await harness.session.prompt("not yet");
-				expect(wire("session/prompt")).toHaveLength(2);
+				// The peer never answers session/cancel in this mode; the checkpoint cannot depend on a late reply.
+				expect(harness.session.messages.at(-1)).toMatchObject({
+					errorMessage: "ACP cancellation is still pending",
+				});
 			}
+			expect(wire("session/close")).toHaveLength(0);
 			await shutdown();
-			await (await start()).session.prompt("after");
-			expect(wire("session/close").length).toBeGreaterThanOrEqual(1);
-			expect(wire("session/new")).toHaveLength(2);
-			expect(wire("session/resume")).toHaveLength(0);
-			const prompts = wire("session/prompt");
-			expect(prompts[2].params.sessionId).not.toBe(prompts[1].params.sessionId);
+			const next = await start();
+			await next.session.prompt("next");
+			const [cancelled, resumed] = wire("session/prompt");
+			expect(wire("session/new")).toHaveLength(1);
+			expect(wire("session/resume")).toMatchObject([{ params: { sessionId: cancelled.params.sessionId } }]);
+			expect(resumed.pid).not.toBe(cancelled.pid);
+			expect(resumed.params.prompt).toEqual([{ type: "text", text: "next" }]);
 		},
 	);
+
+	it("does not checkpoint or close after a cancellation error", async () => {
+		const harness = await start();
+		await harness.session.prompt("before");
+		await abort(harness, "wait for error");
+		expect(wire("session/close")).toHaveLength(0);
+		await shutdown();
+		await (await start()).session.prompt("after");
+		expect(wire("session/close").length).toBeGreaterThanOrEqual(1);
+		expect(wire("session/new")).toHaveLength(2);
+		expect(wire("session/resume")).toHaveLength(0);
+		const prompts = wire("session/prompt");
+		expect(prompts[2].params.sessionId).not.toBe(prompts[1].params.sessionId);
+	});
+
+	it("does not dispatch a new prompt while cancellation is still pending", async () => {
+		const harness = await start();
+		await abort(harness, "wait for timeout");
+		await harness.session.prompt("not yet");
+		expect(harness.session.messages.at(-1)).toMatchObject({
+			errorMessage: "The previous ACP turn is still settling",
+		});
+		expect(wire("session/prompt")).toHaveLength(1);
+		expect(wire("session/close")).toHaveLength(0);
+	});
 
 	it("reuses the live session when a cancellation settles after Pi's wait expires", async () => {
 		const harness = await start();

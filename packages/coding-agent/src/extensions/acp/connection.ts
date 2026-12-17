@@ -146,8 +146,14 @@ export class AcpConnection {
 		const deadline = Promise.withResolvers<never>();
 		const cancel = () => {
 			void session.cancel().catch(deadline.reject);
-			// Stop waiting locally, not the peer; a slow cancellation isn't a broken pipe.
-			cancelDeadline = setTimeout(() => deadline.reject(new Error("ACP cancellation is still pending")), 1500);
+			// Stop waiting locally, not the peer. Save its identity before the aborted turn is persisted;
+			// a later Pi process can resume it without waiting for a terminal reply on this connection.
+			cancelDeadline = setTimeout(() => {
+				if (session.resumableId && !this.disconnected) {
+					this.checkpoint = { remote: session.resumableId, outcome: "aborted" };
+				}
+				deadline.reject(new Error("ACP cancellation is still pending"));
+			}, 1500);
 		};
 		signal?.addEventListener("abort", cancel, { once: true });
 		if (signal?.aborted) cancel();
