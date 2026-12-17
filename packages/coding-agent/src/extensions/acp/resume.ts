@@ -24,6 +24,7 @@ export function routeKey(family: AcpFamily, id: string, launch: Launch): string 
 		launch.mcp ?? [],
 		launch.mcpOverAcp ?? [],
 		...(launch.piTools?.length ? [launch.piTools] : []),
+		...(launch.piNativePermissions?.length ? [["piNativePermissions"], launch.piNativePermissions] : []),
 	]) {
 		digest.update(`${group.length}:`);
 		for (const item of group) digest.update(`${item.length}:`).update(item);
@@ -33,7 +34,8 @@ export function routeKey(family: AcpFamily, id: string, launch: Launch): string 
 
 /** Routing and tool grants identify an endpoint; a selectable model does not. */
 export function endpointKey(family: AcpFamily, id: string, launch: Launch): string {
-	if (!launch.modelId || launch.piTools?.length) return routeKey(family, id, launch);
+	if (!launch.modelId || launch.piTools?.length || launch.piNativePermissions?.length)
+		return routeKey(family, id, launch);
 	return routeKey(family, "", { ...launch, args: launch.endpointArgs ?? launch.args, modelId: undefined });
 }
 

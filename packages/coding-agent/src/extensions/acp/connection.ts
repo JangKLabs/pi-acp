@@ -4,6 +4,7 @@ import { Readable, Writable } from "node:stream";
 import { ndJsonStream, type SendRequestOptions, type Stream } from "@agentclientprotocol/sdk";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
 import type { AcpElicitation } from "./elicitation.ts";
+import type { AcpNativePermissions } from "./native-permissions.ts";
 import type { PiToolLoan } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
 
@@ -20,13 +21,20 @@ export interface Launch {
 	mcpOverAcp?: string[];
 	/** Explicit active Pi tools lent to a direct local ACP2 model. */
 	piTools?: string[];
+	/** Exact native guest tool names whose requests Pi can review on direct local ACP2. */
+	piNativePermissions?: string[];
 }
 
 export interface AcpFamily {
 	provider: string;
 	name: string;
 	env: string;
-	connect(stream: Stream, elicitation?: AcpElicitation, loan?: PiToolLoan): AcpClient;
+	connect(
+		stream: Stream,
+		elicitation?: AcpElicitation,
+		loan?: PiToolLoan,
+		nativePermissions?: AcpNativePermissions,
+	): AcpClient;
 }
 
 /** Post-idle public answer surfaced to the transcript (background follow-up or correction). */
@@ -76,6 +84,7 @@ export class AcpConnection {
 		resumeId?: string,
 		elicitation?: AcpElicitation,
 		loan?: PiToolLoan,
+		nativePermissions?: AcpNativePermissions,
 	) {
 		this.elicitation = elicitation;
 		this.loan = loan;
@@ -85,7 +94,7 @@ export class AcpConnection {
 		// no encoding set, stdout emits Buffer (Uint8Array) chunks.
 		const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
 		const stream = ndJsonStream(Writable.toWeb(child.stdin), input);
-		this.client = family.connect(elicitation?.track(stream) ?? stream, elicitation, loan);
+		this.client = family.connect(elicitation?.track(stream) ?? stream, elicitation, loan, nativePermissions);
 		child.on("error", (error) => this.client.close(error));
 		child.stdin.on("error", (error) => this.client.close(error));
 		this.ready = this.client

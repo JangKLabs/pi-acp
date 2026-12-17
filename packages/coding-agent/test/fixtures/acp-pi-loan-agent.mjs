@@ -33,6 +33,52 @@ const permission = (name, input, whichSession = sessionId) => request("session/r
 	sessionId: whichSession, title: "Fixture tool", options: [{optionId: "allow", name: "Allow", kind: "allow_once"}],
 	subject: {type: "tool_call", toolCall: {toolCallId: `tool-${next+1}`, name, rawInput: input}},
 });
+const nativeOptions = [
+	{optionId: "guest-grant-all", name: "Grant all", kind: "allow_always"},
+	{optionId: "guest-once", name: "Guest allow label", kind: "allow_once"},
+	{optionId: "guest-deny", name: "Guest reject label", kind: "reject_once"},
+];
+const nativeArgs = { Path: "native.txt", Content: "line one\nline two" };
+const nativeRequest = (name, { whichSession = sessionId, rawInput = nativeArgs, options = nativeOptions } = {}) =>
+	request("session/request_permission", {
+		sessionId: whichSession, title: "Untrusted guest title", options,
+		subject: {type: "tool_call", toolCall: {toolCallId: `tool-${next+1}`, name, rawInput, status: "pending"}},
+	});
+
+async function nativePrompt(text) {
+	if (text === "native-review") {
+		const invalid = [
+			await nativeRequest("write_file", {whichSession: "wrong-session"}),
+			await nativeRequest("write_file_extra"),
+			await nativeRequest("call_mcp_tool"),
+			await nativeRequest("mcp_other_write_file"),
+			await nativeRequest("write_file", {rawInput: null}),
+			await nativeRequest("write_file", {options: nativeOptions.slice(0, 1)}),
+		];
+		trace({ nativeInvalid: invalid.map((reply) => reply.result?.outcome?.outcome) });
+		const allow = await nativeRequest("write_file");
+		const reject = await nativeRequest("write_file", {
+			rawInput: {Path: "other.txt", Content: `${"abc ".repeat(400)}\u001b[2J\u202eend`},
+		});
+		trace({ nativeDecisions: [allow.result?.outcome, reject.result?.outcome] });
+		textReply("native review complete", `answer-${turn}`);
+		const idle = await nativeRequest("write_file");
+		trace({ nativeIdle: idle.result?.outcome });
+		return;
+	}
+	const decision = nativeRequest("write_file");
+	if (text === "native-idle" || text === "native-reverse") {
+		const requestId = `peer-${next}`;
+		const marker = join(dirname(process.argv[2]), "cancel-native-review");
+		while (!existsSync(marker)) await sleep(10);
+		if (text === "native-reverse") send({method:"$/cancel_request", params:{requestId}});
+		else update("state_update", {state:"idle", stopReason:"cancelled"});
+	}
+	const result = await decision;
+	trace({ nativeCancelled: result.error?.code ?? result.result?.outcome?.outcome });
+	if (text !== "native-local" && text !== "native-idle") textReply("native finished", `answer-${turn}`);
+}
+
 function textReply(text, messageId) {
 	update("agent_message_chunk", { messageId, content: {type:"text", text} });
 	update("state_update", {state:"idle", stopReason:"end_turn"});
@@ -45,6 +91,7 @@ async function prompt(id, params) {
 	send({id, result:{messageId}});
 	update("user_message", {messageId, content:params.prompt});
 	update("state_update", {state:"running"});
+	if (text.startsWith("native-")) return nativePrompt(text);
 	const args = {path:`${text}.txt`, content:"from Pi"};
 	const unrelated = await permission("write", args);
 	trace({ unrelated: unrelated.result?.outcome });

@@ -20,6 +20,10 @@ const settings = z.strictObject({
 	mcpOverAcp: z.record(z.string(), z.array(z.string())).optional(),
 	/** Exact active Pi tool names lent to a direct local ACP2 target. */
 	piTools: z.record(z.string().regex(/^acp2\/[\w.-]+$/), z.array(z.string().min(1))).optional(),
+	/** Exact guest-native tool names that Pi can review on a direct local ACP2 target. */
+	piNativePermissions: z
+		.record(z.string().regex(/^acp2\/[\w.-]+$/), z.array(z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/)))
+		.optional(),
 });
 export type RogerSettings = z.infer<typeof settings>;
 export function readSettings(): RogerSettings {

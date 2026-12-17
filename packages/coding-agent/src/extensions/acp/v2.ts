@@ -8,6 +8,8 @@ import {
 	McpOverAcpProvider,
 	PROTOCOL_VERSION,
 	RequestError,
+	type RequestPermissionRequest,
+	type RequestPermissionResponse,
 	SessionConfigOption,
 	SessionUpdate,
 	StateUpdate,
@@ -16,6 +18,7 @@ import { VERSION } from "../../config.ts";
 import type { AcpFamily, LateAnswer } from "./connection.ts";
 import { sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
+import type { AcpNativePermissions } from "./native-permissions.ts";
 import { PI_TOOL_SERVER } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
 import { openSession } from "./resume.ts";
@@ -25,15 +28,16 @@ export const acpV2: AcpFamily = {
 	provider: "acp",
 	name: "ACP v2",
 	env: "PI_ACP_AGENTS",
-	connect(stream, elicitation, loan) {
+	connect(stream, elicitation, loan, nativePermissions) {
 		let sessionId: string | undefined;
 		const provider = new McpOverAcpProvider();
 		let reader: SessionReader | undefined;
 		const app = client({ name: "pi" })
-			.onRequest(
-				"session/request_permission",
-				({ params }) => loan?.permission(params) ?? { outcome: { outcome: "cancelled" } },
-			)
+			.onRequest("session/request_permission", ({ params, signal }) => {
+				const borrowed = loan?.permission(params);
+				if (borrowed?.outcome.outcome === "selected") return borrowed;
+				return reader?.reviewPermission(params, signal) ?? { outcome: { outcome: "cancelled" } };
+			})
 			.onNotification("session/update", ({ params }) => {
 				if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
 			});
@@ -99,7 +103,7 @@ export const acpV2: AcpFamily = {
 					let configOptions = session.configOptions;
 					// Subscribe only after setup: replay and configuration snapshots are
 					// not answers to the next prompt. No replayFrom cursor is requested.
-					const active = new SessionReader(agent, sessionId);
+					const active = new SessionReader(agent, sessionId, nativePermissions);
 					reader = active;
 					return {
 						resumableId: id,
@@ -144,6 +148,8 @@ interface Turn {
 	inserted: boolean;
 	active: boolean;
 	buffer: SessionUpdate[];
+	nativeReview?: AbortController;
+	localSignal?: AbortSignal;
 	resolve: (stopReason: string | null | undefined) => void;
 	reject: (error: unknown) => void;
 }
@@ -157,18 +163,39 @@ interface Turn {
 class SessionReader {
 	private readonly agent: ClientContext;
 	private readonly usage = new AcpUsage();
+	private readonly nativePermissions?: AcpNativePermissions;
 	readonly sessionId: string;
 	private turn?: Turn;
 	private late?: (event: SessionUpdate) => void;
 	private stopped = false;
 
-	constructor(agent: ClientContext, sessionId: string) {
+	constructor(agent: ClientContext, sessionId: string, nativePermissions?: AcpNativePermissions) {
 		this.agent = agent;
 		this.sessionId = sessionId;
+		this.nativePermissions = nativePermissions;
+	}
+
+	reviewPermission(
+		params: RequestPermissionRequest,
+		signal: AbortSignal,
+	): Promise<RequestPermissionResponse> | undefined {
+		const turn = this.turn;
+		if (
+			!this.nativePermissions ||
+			params.sessionId !== this.sessionId ||
+			!turn?.inserted ||
+			!turn.active ||
+			!turn.nativeReview
+		)
+			return;
+		const signals = [signal, turn.nativeReview.signal];
+		if (turn.localSignal) signals.push(turn.localSignal);
+		return this.nativePermissions.review(params, AbortSignal.any(signals));
 	}
 
 	stop(): void {
 		this.stopped = true;
+		this.turn?.nativeReview?.abort();
 		this.turn?.reject(new Error("ACP session closed"));
 		this.turn = undefined;
 		this.late = undefined;
@@ -197,6 +224,7 @@ class SessionReader {
 			if (StateUpdate.isIdle(event)) {
 				if (turn.inserted && turn.active) {
 					this.turn = undefined;
+					turn.nativeReview?.abort();
 					if (IdleStateUpdate.isError(event)) turn.reject(new Error(event.error?.message ?? "ACP agent failed"));
 					else turn.resolve(event.stopReason);
 					return;
@@ -219,7 +247,16 @@ class SessionReader {
 		if (this.stopped) throw new Error("ACP session closed");
 		this.late = undefined;
 		const { promise: done, resolve, reject } = Promise.withResolvers<string | null | undefined>();
-		const turn: Turn = { response, inserted: false, active: false, buffer: [], resolve, reject };
+		const turn: Turn = {
+			response,
+			inserted: false,
+			active: false,
+			buffer: [],
+			nativeReview: this.nativePermissions ? new AbortController() : undefined,
+			localSignal: signal,
+			resolve,
+			reject,
+		};
 		this.turn = turn;
 		const params = {
 			sessionId: this.sessionId,
@@ -252,6 +289,7 @@ class SessionReader {
 			return stopReason;
 		} finally {
 			if (this.turn === turn) this.turn = undefined;
+			turn.nativeReview?.abort();
 		}
 	}
 }

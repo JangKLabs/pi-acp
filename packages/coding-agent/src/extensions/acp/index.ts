@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
 import { AcpConnection, type AcpFamily, type Launch } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
+import { AcpNativePermissions } from "./native-permissions.ts";
 import { PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
 import { ACP_SESSION, endpointKey, resumeId, routeKey, unsentUserCount } from "./resume.ts";
@@ -89,6 +90,11 @@ export function registerAgent(
 		const ui = ctx.ui;
 		const elicitation = ctx.mode === "tui" && ctx.hasUI ? new AcpElicitation(ui, name) : undefined;
 		const loan = launch.piTools?.length ? new PiToolLoan(pi, launch.piTools) : undefined;
+		const reviewNative = (ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI;
+		const nativePermissions =
+			reviewNative && launch.piNativePermissions?.length
+				? new AcpNativePermissions(ui, id, launch.piNativePermissions)
+				: undefined;
 		const connection = new AcpConnection(
 			family,
 			target,
@@ -96,6 +102,7 @@ export function registerAgent(
 			resume,
 			elicitation,
 			loan,
+			nativePermissions,
 		);
 		const live: LiveEndpoint = { key, connection, loan, close };
 		endpoints.set(manager, live);
@@ -115,7 +122,7 @@ export function registerAgent(
 				if (loan.awaitingResult) return close();
 			});
 		const offModel =
-			loan &&
+			(loan || nativePermissions) &&
 			pi.on("model_select", ({ model }) => {
 				if (model.provider !== family.provider || model.id !== id) return close();
 			});

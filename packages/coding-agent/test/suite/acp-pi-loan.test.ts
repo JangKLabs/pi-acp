@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
+import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
 import { createTool } from "../../src/core/tools/index.ts";
 import roger from "../../src/extensions/roger/index.ts";
 import { createHarness, createTestUiContext, getAssistantTexts, getToolResult } from "./harness.ts";
@@ -20,7 +21,7 @@ const row = {
 	transport: "local",
 };
 
-async function fixture(options: { loan: boolean; remote?: boolean }) {
+async function fixture(options: { loan: boolean; remote?: boolean; native?: boolean }) {
 	const dir = mkdtempSync(join(tmpdir(), "pi-acp-loan-"));
 	vi.stubEnv(ENV_AGENT_DIR, dir);
 	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
@@ -28,7 +29,12 @@ async function fixture(options: { loan: boolean; remote?: boolean }) {
 	vi.stubEnv("PI_LOAN_NODE", process.execPath);
 	writeFileSync(
 		join(dir, "roger.json"),
-		JSON.stringify(options.loan ? { piTools: { "acp2/fixture": ["read", "write"] } } : {}),
+		JSON.stringify({
+			...(options.loan && { piTools: { "acp2/fixture": ["read", "write"] } }),
+			...(options.native && {
+				piNativePermissions: { "acp2/fixture": ["write_file", "call_mcp_tool", "mcp_other_write_file"] },
+			}),
+		}),
 	);
 	writeFileSync(
 		join(dir, "catalog"),
@@ -103,8 +109,10 @@ esac
 				.trim()
 				.split("\n")
 				.map((line) => JSON.parse(line)),
-		async select() {
-			await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+		async select(ui: Partial<ExtensionUIContext> | false = {}, mode: "tui" | "rpc" = "tui") {
+			await harness.session.bindExtensions(
+				ui === false ? { mode: "print" } : { mode, uiContext: createTestUiContext(ui) },
+			);
 			const model = harness.session.modelRuntime.getModel("ACP2", "fixture/fixture");
 			expect(model).toBeDefined();
 			await harness.session.setModel(model!);
@@ -198,6 +206,96 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		} finally {
 			f.releasePolicy();
 			try {
+				await prompt;
+			} finally {
+				await f.close();
+			}
+		}
+	});
+
+	it.each(["tui", "rpc"] as const)("reviews exact native calls in %s without executing a Pi tool", async (mode) => {
+		const f = await fixture({ loan: false, native: true });
+		try {
+			const select = vi
+				.fn<ExtensionUIContext["select"]>(async (_title, options) =>
+					options.includes("Next page") ? "Next page" : "Reject once",
+				)
+				.mockResolvedValueOnce("Allow once");
+			await f.select({ select }, mode);
+			await f.harness.session.prompt("native-review");
+			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ nativeIdle: { outcome: "cancelled" } }));
+			expect(f.readWire()).toContainEqual({ nativeInvalid: Array(6).fill("cancelled") });
+			expect(f.readWire()).toContainEqual({
+				nativeDecisions: [
+					{ outcome: "selected", optionId: "guest-once" },
+					{ outcome: "selected", optionId: "guest-deny" },
+				],
+			});
+			const [title, options, dialog] = select.mock.calls[0]!;
+			const pages = select.mock.calls.slice(1);
+			expect(title).toContain("write_file");
+			expect(title).toContain(JSON.stringify({ Path: "native.txt", Content: "line one\nline two" }));
+			expect(title).not.toContain("Untrusted guest title");
+			expect(options).toEqual(["Reject once", "Allow once"]);
+			expect(dialog?.blockedKind).toBe("permission");
+			expect(pages.length).toBeGreaterThan(1);
+			for (const [, choices] of pages.slice(0, -1)) expect(choices).not.toContain("Allow once");
+			expect(pages.at(-1)?.[1]).toContain("Allow once");
+			const args = pages.map(([page]) => page.slice(page.indexOf("\n") + 1)).join("");
+			expect(args).not.toContain("\u001b");
+			expect(args).not.toContain("\u202e");
+			expect(JSON.parse(args)).toEqual({ Path: "other.txt", Content: `${"abc ".repeat(400)}\u001b[2J\u202eend` });
+			expect(f.hook).not.toHaveBeenCalled();
+			expect(f.readWire()).toContainEqual({ setup: true, loan: false });
+		} finally {
+			await f.close();
+		}
+	});
+
+	it.each([
+		{ native: true, remote: false, hasUI: false },
+		{ native: true, remote: true, hasUI: true },
+		{ native: false, remote: false, hasUI: true },
+	])("keeps native permissions closed on ineligible routes (%j)", async ({ hasUI, ...route }) => {
+		const f = await fixture({ loan: false, ...route });
+		try {
+			const select = vi.fn<ExtensionUIContext["select"]>().mockResolvedValue("Allow once");
+			await f.select(hasUI ? { select } : false);
+			await f.harness.session.prompt("native-ineligible");
+			expect(f.readWire()).toContainEqual({ nativeCancelled: "cancelled" });
+			expect(select).not.toHaveBeenCalled();
+		} finally {
+			await f.close();
+		}
+	});
+
+	it.each(["native-local", "native-idle", "native-reverse"])("dismisses native review on %s", async (input) => {
+		const f = await fixture({ loan: false, native: true });
+		const opened = Promise.withResolvers<AbortSignal>();
+		const decision = Promise.withResolvers<string>();
+		let prompt: Promise<void> | undefined;
+		try {
+			await f.select({
+				select: (_title, _options, opts) => {
+					if (!opts?.signal) throw new Error("Missing native permission signal");
+					opened.resolve(opts.signal);
+					return decision.promise;
+				},
+			});
+			prompt = f.harness.session.prompt(input);
+			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ prompt: input }));
+			const signal = await opened.promise;
+			if (input === "native-local") await f.harness.session.abort();
+			else writeFileSync(join(f.dir, "cancel-native-review"), "");
+			await vi.waitFor(() => expect(signal.aborted).toBe(true));
+			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ nativeCancelled: "cancelled" }));
+			decision.resolve("Allow once");
+			await prompt;
+			expect(f.hook).not.toHaveBeenCalled();
+		} finally {
+			decision.resolve("Reject once");
+			try {
+				await f.harness.session.abort();
 				await prompt;
 			} finally {
 				await f.close();
