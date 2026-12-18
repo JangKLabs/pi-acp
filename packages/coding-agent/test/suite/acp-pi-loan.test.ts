@@ -73,6 +73,8 @@ esac
 						event.toolName === "write" &&
 						(event.input.path === "remote-cancel.txt" ||
 							event.input.path === "reverse-cancel.txt" ||
+							event.input.path === "cancel-withdraw.txt" ||
+							event.input.path === "close-withdraw.txt" ||
 							event.input.path === "thinking.txt")
 					) {
 						const signal = ctx.signal;
@@ -124,8 +126,13 @@ esac
 		},
 		async close() {
 			await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			const wire = readFileSync(join(dir, "wire"), "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
 			harness.cleanup();
 			rmSync(dir, { recursive: true, force: true });
+			return wire;
 		},
 	};
 }
@@ -219,18 +226,22 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 	});
 
 	it.each([
-		{ input: "remote-cancel", sessionCancels: 0 },
-		{ input: "reverse-cancel", sessionCancels: 1 },
-	])("settles a parked write once on $input and reuses the session", async ({ input, sessionCancels }) => {
+		{ input: "remote-cancel", sessionCancels: 0, localAbort: false },
+		{ input: "reverse-cancel", sessionCancels: 1, localAbort: false },
+		{ input: "cancel-withdraw", sessionCancels: 1, localAbort: true },
+	])("settles a parked write once on $input and reuses the session", async ({ input, sessionCancels, localAbort }) => {
 		const f = await fixture({ loan: true });
 		let prompt: Promise<void> | undefined;
+		let aborting: Promise<void> | undefined;
 		try {
 			await f.select();
 			prompt = f.harness.session.prompt(input);
 			await f.entered;
-			writeFileSync(join(f.dir, "cancel-parked-call"), "");
+			if (localAbort) aborting = f.harness.session.abort();
+			else writeFileSync(join(f.dir, "cancel-parked-call"), "");
 			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ remoteCancelReply: -32800 }));
 			f.releasePolicy();
+			await aborting;
 			await prompt;
 			expect(existsSync(join(f.dir, `${input}.txt`))).toBe(false);
 			expect(f.policyAborted).toHaveBeenCalledTimes(1);
@@ -310,11 +321,59 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
-	it.each(["native-local", "native-idle", "native-reverse"])("dismisses native review on %s", async (input) => {
+	it.each(["native-local", "native-idle", "native-reverse", "native-cancel-withdraw"])(
+		"dismisses native review on %s",
+		async (input) => {
+			const f = await fixture({ loan: false, native: true });
+			const opened = Promise.withResolvers<AbortSignal>();
+			const decision = Promise.withResolvers<string>();
+			let prompt: Promise<void> | undefined;
+			try {
+				await f.select({
+					select: (_title, _options, opts) => {
+						if (!opts?.signal) throw new Error("Missing native permission signal");
+						opened.resolve(opts.signal);
+						return decision.promise;
+					},
+				});
+				prompt = f.harness.session.prompt(input);
+				await vi.waitFor(() => expect(f.readWire()).toContainEqual({ prompt: input }));
+				const signal = await opened.promise;
+				if (input === "native-local" || input === "native-cancel-withdraw") await f.harness.session.abort();
+				else writeFileSync(join(f.dir, "cancel-native-review"), "");
+				await vi.waitFor(() => expect(signal.aborted).toBe(true));
+				await vi.waitFor(() =>
+					expect(["cancelled", -32800]).toContain(
+						f.readWire().find((entry) => entry.nativeCancelled)?.nativeCancelled,
+					),
+				);
+				decision.resolve("Allow once");
+				await prompt;
+				expect(f.readWire().filter((entry) => "nativeReply" in entry)).toHaveLength(1);
+				if (input === "native-cancel-withdraw") {
+					await f.harness.session.prompt("allow");
+					expect(f.readWire().filter((entry) => entry.setup)).toHaveLength(1);
+					expect(f.readWire().filter((entry) => entry.cancel)).toHaveLength(1);
+				}
+				expect(f.hook).not.toHaveBeenCalled();
+			} finally {
+				decision.resolve("Reject once");
+				try {
+					await f.harness.session.abort();
+					await prompt;
+				} finally {
+					await f.close();
+				}
+			}
+		},
+	);
+
+	it("dismisses native review and settles its request once during session close", async () => {
 		const f = await fixture({ loan: false, native: true });
 		const opened = Promise.withResolvers<AbortSignal>();
 		const decision = Promise.withResolvers<string>();
 		let prompt: Promise<void> | undefined;
+		let closing: ReturnType<typeof f.close> | undefined;
 		try {
 			await f.select({
 				select: (_title, _options, opts) => {
@@ -323,24 +382,44 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 					return decision.promise;
 				},
 			});
-			prompt = f.harness.session.prompt(input);
-			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ prompt: input }));
+			prompt = f.harness.session.prompt("native-close-withdraw");
 			const signal = await opened.promise;
-			if (input === "native-local") await f.harness.session.abort();
-			else writeFileSync(join(f.dir, "cancel-native-review"), "");
+			closing = f.close();
 			await vi.waitFor(() => expect(signal.aborted).toBe(true));
-			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ nativeCancelled: "cancelled" }));
 			decision.resolve("Allow once");
 			await prompt;
+			const wire = await closing;
+			expect(wire.filter((entry) => "nativeReply" in entry)).toHaveLength(1);
+			expect(["cancelled", -32800]).toContain(wire.find((entry) => entry.nativeReply)?.nativeReply);
+			expect(wire.filter((entry) => entry.closeWithdrawn)).toHaveLength(1);
 			expect(f.hook).not.toHaveBeenCalled();
 		} finally {
 			decision.resolve("Reject once");
-			try {
-				await f.harness.session.abort();
-				await prompt;
-			} finally {
-				await f.close();
-			}
+			await prompt;
+			await (closing ?? f.close());
+		}
+	});
+
+	it("aborts a parked loan and settles its request once during session close", async () => {
+		const f = await fixture({ loan: true });
+		let prompt: Promise<void> | undefined;
+		let closing: ReturnType<typeof f.close> | undefined;
+		try {
+			await f.select();
+			prompt = f.harness.session.prompt("close-withdraw");
+			await f.entered;
+			closing = f.close();
+			await vi.waitFor(() => expect(f.policyAborted).toHaveBeenCalledTimes(1));
+			f.releasePolicy();
+			await prompt;
+			const wire = await closing;
+			expect(wire.filter((entry) => "remoteCancelReply" in entry)).toEqual([{ remoteCancelReply: -32800 }]);
+			expect(wire.filter((entry) => entry.closeWithdrawn)).toHaveLength(1);
+			expect(existsSync(join(f.dir, "close-withdraw.txt"))).toBe(false);
+		} finally {
+			f.releasePolicy();
+			await prompt;
+			await (closing ?? f.close());
 		}
 	});
 

@@ -15,6 +15,8 @@ let next = 0;
 let cancelled = false;
 const pending = new Map();
 const watched = new Set();
+const nativeWatched = new Set();
+let withdrawal;
 const update = (sessionUpdate, fields) => send({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...fields } } });
 const request = (method, params) => {
 	const id = `peer-${++next}`;
@@ -68,8 +70,12 @@ async function nativePrompt(text) {
 		return;
 	}
 	const decision = nativeRequest("write_file");
+	const requestId = `peer-${next}`;
+	nativeWatched.add(requestId);
+	if (text === "native-cancel-withdraw" || text === "native-close-withdraw") {
+		withdrawal = { requestId, when: text === "native-cancel-withdraw" ? "cancel" : "close" };
+	}
 	if (text === "native-idle" || text === "native-reverse") {
-		const requestId = `peer-${next}`;
 		const marker = join(dirname(process.argv[2]), "cancel-native-review");
 		while (!existsSync(marker)) await sleep(10);
 		if (text === "native-reverse") send({method:"$/cancel_request", params:{requestId}});
@@ -77,7 +83,8 @@ async function nativePrompt(text) {
 	}
 	const result = await decision;
 	trace({ nativeCancelled: result.error?.code ?? result.result?.outcome?.outcome });
-	if (text !== "native-local" && text !== "native-idle") textReply("native finished", `answer-${turn}`);
+	if (!["native-local", "native-idle", "native-cancel-withdraw", "native-close-withdraw"].includes(text))
+		textReply("native finished", `answer-${turn}`);
 }
 
 function textReply(text, messageId) {
@@ -112,14 +119,18 @@ async function prompt(id, params) {
 	const invalid = await mcp("tools/call", {name:"write", arguments:{}});
 	trace({ invalidRejected: !!invalid.result?.result?.isError });
 	const call = mcp("tools/call", {name:"write", arguments:args});
-	if (text === "remote-cancel" || text === "reverse-cancel") {
+	if (text === "remote-cancel" || text === "reverse-cancel" || text === "cancel-withdraw" || text === "close-withdraw") {
 		const requestId = `peer-${next}`;
 		watched.add(requestId);
-		const marker = join(dirname(process.argv[2]), "cancel-parked-call");
-		while (!existsSync(marker)) await sleep(10);
-		for (let i = 0; i < 2; i++) {
-			if (text === "remote-cancel") update("state_update", {state:"idle", stopReason:"cancelled"});
-			else send({method:"$/cancel_request", params:{requestId}});
+		if (text === "cancel-withdraw" || text === "close-withdraw") {
+			withdrawal = { requestId, when: text === "cancel-withdraw" ? "cancel" : "close" };
+		} else {
+			const marker = join(dirname(process.argv[2]), "cancel-parked-call");
+			while (!existsSync(marker)) await sleep(10);
+			for (let i = 0; i < 2; i++) {
+				if (text === "remote-cancel") update("state_update", {state:"idle", stopReason:"cancelled"});
+				else send({method:"$/cancel_request", params:{requestId}});
+			}
 		}
 		await call;
 		return;
@@ -147,11 +158,19 @@ for await (const line of createInterface({ input: process.stdin })) {
 	} else if (method === "session/cancel") {
 		cancelled = true;
 		trace({ cancel: true });
+		if (withdrawal?.when === "cancel") {
+			send({method:"$/cancel_request", params:{requestId:withdrawal.requestId}});
+			withdrawal = undefined;
+		}
 		update("state_update", {state:"idle", stopReason:"cancelled"});
 	} else if (method === "session/close") {
+		if (withdrawal?.when === "close") send({method:"$/cancel_request", params:{requestId:withdrawal.requestId}});
+		trace({ closeWithdrawn: withdrawal?.requestId });
+		withdrawal = undefined;
 		send({id,result:{}});
 	} else if (!method) {
 		if (watched.has(id)) trace({ remoteCancelReply: reply.error?.code ?? reply.result?.error?.code });
+		if (nativeWatched.has(id)) trace({ nativeReply: reply.error?.code ?? reply.result?.outcome?.outcome });
 		if (pending.has(id)) {
 			pending.get(id)(reply);
 			pending.delete(id);

@@ -2,9 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { contentText } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { registerAgent } from "../../src/extensions/acp/index.ts";
+import { ACP_SESSION } from "../../src/extensions/acp/resume.ts";
 import { acpV1 } from "../../src/extensions/acp/v1.ts";
 import { acpV2 } from "../../src/extensions/acp/v2.ts";
 import { createHarness } from "./harness.ts";
@@ -95,6 +97,31 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 		);
 		expect(wire("session/close")).toEqual([{ sessionId: first.sessionId }, { sessionId: first.sessionId }]);
 	});
+
+	if (family === acpV2)
+		it.each(["user_message", "user_message_chunk"])(
+			"ignores preserved replay IDs in %s without duplicating input or damaging checkpoints",
+			async (kind) => {
+				const mode = kind === "user_message" ? "replay_message" : "replay_chunk";
+				await turn("one", mode);
+				await turn("two", mode);
+				await turn("three", mode);
+				const prompts = wire("session/prompt");
+				expect(wire("session/new")).toHaveLength(1);
+				expect(wire("session/resume")).toHaveLength(2);
+				expect(new Set(prompts.map((prompt) => prompt.sessionId)).size).toBe(1);
+				const branch = SessionManager.open(file!).getBranch();
+				const users = branch.flatMap((entry) =>
+					entry.type === "message" && entry.message.role === "user" ? [contentText(entry.message.content)] : [],
+				);
+				expect(users).toEqual(["one", "two", "three"]);
+				const checkpoints = branch.filter(
+					(entry) => entry.type === "custom" && entry.customType === ACP_SESSION && entry.data,
+				);
+				expect(checkpoints).toHaveLength(3);
+				for (const entry of checkpoints) expect(entry).toMatchObject({ data: { remote: prompts[0].sessionId } });
+			},
+		);
 
 	it("only falls back to new for a missing session at setup, not after prompt submission", async () => {
 		await turn("one");
