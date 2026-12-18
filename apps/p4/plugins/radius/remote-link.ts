@@ -33,6 +33,7 @@ import type { StoredForward } from "./device-forwards.ts";
 import type { Principal } from "./identity.ts";
 import { messages } from "./messages.ts";
 import { problemOf, redacted } from "./problems.ts";
+import { connectTo, RelayDial } from "./relay-dial.ts";
 import { addressesOf, originsOf, type RemoteOrigins } from "./relay-origins.ts";
 import type { Channel, ChannelSink } from "./remote-channel.ts";
 import { type ForwardCaller, forwardRoute, type LinkForward } from "./remote-forward.ts";
@@ -61,8 +62,8 @@ export type LinkParts = {
 	readonly mark: RemoteMark;
 	/** The Radius shell that may frame the page (`undefined`: none). */
 	readonly shell: string | undefined;
-	/** The Pi's name at Radius. */
-	readonly name: string;
+	/** The Pi's name at Radius now, read at each connect (`""`: none, Radius keeps the one it has). */
+	name(): string;
 	/** p4's port once it listens. */
 	port(): number | undefined;
 	/** The server id this Pi is registered as for `owner` at the access's gateway. */
@@ -75,8 +76,8 @@ export type LinkParts = {
 	origins(origins: RemoteOrigins): void;
 	/** Takes the Pi's addresses at Radius the relay named at a connect (none named: none taken). */
 	addresses(addresses: PublicAddress): void;
-	/** Told at each connect, once the host socket is open, with the server id it connected as. */
-	connected(server: string): void;
+	/** Told at each connect, once the host socket is open, with the server id it connected as and the name it carried. */
+	connected(server: string, name: string): void;
 	/** The admissions p4 signed in, which its answer to a joining channel of that id takes. */
 	readonly admitted: Admitted;
 };
@@ -144,7 +145,8 @@ async function connectOnce(parts: LinkParts, claim: Claim, owner: Principal, con
 	const server = await parts.serverOf(owner, context);
 	context.abortSignal?.throwIfAborted();
 	const url = relayUrl(parts.access.gateway, `/v1/servers/${server}/connect`);
-	if (parts.name !== "") url.searchParams.set("name", parts.name);
+	const name = parts.name();
+	if (name !== "") url.searchParams.set("name", name);
 	url.searchParams.set("bridge", "pi-host");
 	url.searchParams.set("channel_tickets", "1");
 	url.searchParams.set("join_prefix", INVITE_PATH);
@@ -156,7 +158,7 @@ async function connectOnce(parts: LinkParts, claim: Claim, owner: Principal, con
 		perMessageDeflate: false,
 		followRedirects: false,
 	});
-	return new HostLink(socket, { owner, server, bearer }, parts, context).closed;
+	return new HostLink(socket, { owner, server, bearer, name }, parts, context).closed;
 }
 
 /** `path` at the relay of `gateway`, as a WebSocket URL. */
@@ -166,8 +168,8 @@ function relayUrl(gateway: string, path: string): URL {
 	return url;
 }
 
-/** Who one host socket is: the owner's principal, the server id, the bearer it connected with. */
-type Connected = { readonly owner: Principal; readonly server: string; readonly bearer: string };
+/** Who one host socket is: the owner's principal, the server id, the bearer and the name it connected with. */
+type Connected = { readonly owner: Principal; readonly server: string; readonly bearer: string; readonly name: string };
 
 /** How often the heartbeat looks at the clock. */
 const BEAT_MS = 5_000;
@@ -192,6 +194,8 @@ class HostLink implements ChannelSink {
 	#seen: readonly StoredForward[] | undefined;
 	/** Ends what the socket follows (the forwards) once it closed. */
 	readonly #followed = new AbortController();
+	/** The connection dialed ahead for the next WebSocket channel's socket, while the host socket is open. */
+	#dial: RelayDial | undefined;
 	#heard = Date.now();
 	#pinged = 0;
 	/** Why it ends, when known before the close: a refusal, a failure, a heartbeat lost. */
@@ -211,6 +215,7 @@ class HostLink implements ChannelSink {
 		// the link is over at once.
 		const stop = () => {
 			this.#closeAll();
+			this.#dial?.close();
 			if (socket.readyState === WebSocket.OPEN) socket.close(1000);
 			else socket.terminate();
 			ended.resolve({ kind: "closed", problem: lost("ended") });
@@ -224,10 +229,11 @@ class HostLink implements ChannelSink {
 		});
 		socket.on("open", () => {
 			this.#opened = true;
+			this.#dial = new RelayDial(relayUrl(parts.access.gateway, "/"));
 			this.#heard = Date.now();
 			beat = setInterval(() => this.#beat(), BEAT_MS);
 			parts.show({ status: "online", url: this.#shellUrl() });
-			parts.connected(connected.server);
+			parts.connected(connected.server, connected.name);
 		});
 		// With this listener `ws` leaves a refused handshake open: its status says why, its body goes to the log.
 		socket.on("unexpected-response", (_request, response) => {
@@ -254,6 +260,7 @@ class HostLink implements ChannelSink {
 		});
 		socket.on("close", (code, reason) => {
 			clearInterval(beat);
+			this.#dial?.close();
 			this.#followed.abort();
 			context.abortSignal?.removeEventListener("abort", stop);
 			this.#closeAll();
@@ -377,6 +384,8 @@ class HostLink implements ChannelSink {
 			this.#refuse(id, 1011);
 			return;
 		}
+		// A page loading is likely to open its WebSocket next.
+		if (kind === "http") this.#dial?.warm();
 		const marks = { publicOrigin: origin, principal };
 		const headers = this.#parts.mark.headers(head, marks, `127.0.0.1:${port}`, this.#parts.shell);
 		const target = { host: "127.0.0.1", port } as const;
@@ -450,7 +459,13 @@ class HostLink implements ChannelSink {
 	#socketTo(open: Pick<SocketOpen, "id" | "head" | "headers" | "target" | "ticket">): Channel {
 		const access = this.#parts.access;
 		const url = relayUrl(access.gateway, `/v1/servers/${this.#connected.server}/channels/${open.id}`);
-		return socketChannel({ ...open, url, bearer: (context) => access.token(context) }, this, this.#context);
+		const dial = this.#dial;
+		const connection = () => dial?.take() ?? connectTo(url);
+		return socketChannel(
+			{ ...open, url, bearer: (context) => access.token(context), connection },
+			this,
+			this.#context,
+		);
 	}
 
 	/** Forward `forward` of this device as the link routes it, `undefined` for none. */

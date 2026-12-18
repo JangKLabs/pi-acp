@@ -129,10 +129,13 @@ describe("a session's area on a phone, on stand-ins", () => {
 		);
 		await page.user.click(await present("[data-coding-strip] [data-coding-add]"));
 		await present(`[data-coding-add-menu] [data-coding-add-item='${OTHER}']`);
-		const offered = [...document.querySelectorAll<HTMLElement>("[data-coding-add-menu] [data-coding-add-item]")].map(
-			(item) => item.dataset.codingAddItem,
+		assert.deepEqual(
+			[...document.querySelectorAll<HTMLElement>("[data-coding-add-menu] [data-coding-add-item]")].map(
+				(item) => item.dataset.codingAddItem,
+			),
+			[OTHER],
+			"an entry with one tab is offered only while it isn't open",
 		);
-		assert.ok(!offered.includes(NOTES), "an entry with one tab is offered only while it isn't open");
 		await page.user.keyboard("{Escape}");
 		await gone("[data-coding-add-menu]");
 		seen = page.log.moves.length;

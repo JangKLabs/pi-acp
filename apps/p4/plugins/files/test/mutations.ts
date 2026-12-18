@@ -354,8 +354,9 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1598: Files' home is the machine's home as its host gives it (This device's: the server's `home`)",
 		file: `${F}/files-object.ts`,
-		find: 'return { kind: "found", home: (await reach(context)).home };',
-		replace: 'return { kind: "found", home: must(await (await reach(context)).env.absolutePath("~", context)) };',
+		find: 'return { kind: "found", home: at.home, scratch: await scratchRootOn(at, context) };',
+		replace:
+			'return { kind: "found", home: must(await at.env.absolutePath("~", context)), scratch: await scratchRootOn(at, context) };',
 		tests: SERVER,
 		fails: "the home is the server's home",
 	},
@@ -739,7 +740,7 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "an answer's path names the file as the machine answered it",
 		file: `${F}/file-path.ts`,
-		find: "const answered = { machine, path: checked };",
+		find: "const answered = { machine, path: entry.path };",
 		replace: "const answered = subject;",
 		tests: [`${F}/test/file-path.test.ts`],
 		fails: "the machine's spelling",
@@ -755,7 +756,7 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "an answer names nothing for a file past what a mention carries",
 		file: `${F}/file-path.ts`,
-		find: "if (checkValue(FileSubject, answered) !== undefined) return undefined;",
+		find: "if (checkValue(FileSubject, answered) !== undefined) return NOT_SEARCHED;",
 		replace: "",
 		tests: [`${F}/test/file-path.test.ts`],
 		fails: "no invalid subject",

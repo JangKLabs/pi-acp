@@ -1,9 +1,11 @@
-// Session request history over the real Things store, with workers authenticated on separate in-memory links.
+// Worker raises, Question delivery and status-only history over separate authenticated in-memory links.
 
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
 import {
 	awaitWithContext,
+	bool,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	createHost,
@@ -13,30 +15,57 @@ import {
 	type Facet,
 	isChordError,
 	memoryLinkPair,
+	obj,
 	type P4Principal,
+	type PluginFacet,
+	plugin,
 	Question,
+	QuestionDelivery,
 	Request,
 	type RequestId,
-	type SessionId,
-	type SessionRequestDelivery,
+	SessionId,
+	SessionRequestDelivery,
 	type SessionRequestDeliveryResult,
 	SessionRequests,
 	SessionRequestWrites,
 	sessionOf,
+	str,
 	withAbortSignal,
 } from "@earendil-works/p4/v1";
-import { raiseAsServer, SessionDeliveries, Things } from "@earendil-works/p4/v1/server";
-import { ids, thingsStore } from "@earendil-works/p4/v1/testing";
+import { raiseAsServer, SessionDeliveries, serveRequestTypes, Things } from "@earendil-works/p4/v1/server";
+import { ids, refused, thingsStore } from "@earendil-works/p4/v1/testing";
+import { CHAINED, RetryState } from "../../src/things/jobs.ts";
+import { RequestV1 } from "../../src/things/request-contract.ts";
 import { REQUEST_RETENTION_MS } from "../../src/things/request-deadlines.ts";
 import { RequestStore } from "../../src/things/request-store.ts";
 import { eventually } from "../until.ts";
 import { TestArea, TestSession } from "./kinds.ts";
 import { type World, world } from "./world.ts";
 
-const BY = { kind: "plugin", plugin: ids.plugin("test.request-session") } as const;
+const requestSessionPlugin = plugin("test.request-session");
+const BY = { kind: "plugin", plugin: requestSessionPlugin.name } as const;
+const ReviewForm = {
+	version: 1,
+	input: obj({ subject: str() }),
+	answer: obj({ accepted: bool() }),
+	answeredBy: { atLeast: "participant" },
+} as const;
+const Review = requestSessionPlugin.request("review", { ...ReviewForm, workerRaise: true });
+const UnoptedReview = requestSessionPlugin.request("unopted-review", ReviewForm);
+const PersonReview = requestSessionPlugin.request("person-review", {
+	...ReviewForm,
+	workerRaise: true,
+	raisedBy: "people",
+});
+const REVIEWS = {
+	name: requestSessionPlugin.name,
+	facet: defineFacet((_host, self) => serveRequestTypes(self, [Review, UnoptedReview, PersonReview])),
+};
 const HOUR = 60 * 60_000;
 const BRIDGE = "test.session-deliveries";
-const DELIVERY_JOB = "pi.things.deliver-request";
+const DELIVERY_JOB = "pi.things.place-request";
+const LEGACY_DELIVERY_JOB = "pi.things.deliver-request";
+const PRIVATE_ANSWER = "Private answer";
 const denied = (error: unknown) => isChordError(error, "forbidden");
 const missing = "missing-request" as RequestId;
 const notGiven = (error: unknown) =>
@@ -47,8 +76,8 @@ const deliveryFacet = (deliver: (delivery: SessionRequestDelivery) => Promise<Se
 		self.contribute(SessionDeliveries, { deliver: (_session, delivery) => deliver(delivery) }),
 	);
 
-async function setup(t: TestContext, bridge?: Facet<P4Principal>) {
-	const w = await world(context, bridge === undefined ? [] : [{ name: BRIDGE, facet: bridge }]);
+async function setup(t: TestContext, bridge?: Facet<P4Principal>, beside: readonly PluginFacet<P4Principal>[] = []) {
+	const w = await world(context, bridge === undefined ? beside : [...beside, { name: BRIDGE, facet: bridge }]);
 	t.after(() => w.close(context));
 	const store = await thingsStore(w.host, context);
 	const workspace = await store.makeWorkspace(
@@ -94,7 +123,7 @@ async function setup(t: TestContext, bridge?: Facet<P4Principal>) {
 				const held = await ctx.get(Request, { request });
 				assert.ok(held.answer && held.decline);
 				return how === "answer"
-					? held.answer({ answer: { text: "Private answer" } }, ctx)
+					? held.answer({ answer: { text: PRIVATE_ANSWER } }, ctx)
 					: held.decline({ why: "Private decline reason" }, ctx);
 			},
 			context,
@@ -117,6 +146,7 @@ async function from<A>(w: World, principal: P4Principal, use: (ctx: Ctx<P4Princi
 }
 
 const ask = {
+	type: Question.name,
 	input: { question: "Proceed?", choices: ["Yes", "No"] },
 	why: "Private reason for asking",
 	origin: { conversation: "2", toolCall: "call_1" },
@@ -170,7 +200,10 @@ test("worker writes bind the exact worker, target, eligible people and durable o
 	await from(w, recipient, async (ctx) => {
 		const held = await ctx.get(Request, { request: own });
 		assert.ok(held.read && held.answer);
-		assert.equal((await held.read({}, ctx)).conversation, undefined);
+		const view = await held.read({}, ctx);
+		assert.equal(view.conversation, undefined);
+		const legacy = await ctx.get(RequestV1, { request: own });
+		assert.deepEqual(await legacy.read!({}, ctx), view);
 		await assert.rejects(
 			() => held.answer!({ answer: { text: "Maybe" } }, ctx),
 			(error) => isChordError(error, "invalid"),
@@ -185,6 +218,250 @@ test("worker writes bind the exact worker, target, eligible people and durable o
 	});
 	assert.equal(w.rows("requests").length, 2);
 	assert.equal(w.rows("request-addressees").length, 2);
+});
+
+const review = { ...ask, type: Review.name, input: { subject: "Release notes" } };
+
+test("a worker can raise only a registered type that opts in and permits agents", async (t) => {
+	const { w, a } = await setup(t, undefined, [REVIEWS]);
+	await from(w, { kind: "worker", session: a }, async (ctx) => {
+		const writes = await ctx.get(SessionRequestWrites, { session: a });
+		for (const type of ["test.request-session.missing", UnoptedReview.name]) {
+			await refused(writes.raise({ ...review, type }, ctx), "invalid", "requestTypeUnavailable");
+		}
+		await refused(writes.raise({ ...review, type: PersonReview.name }, ctx), "forbidden", "notGiven");
+		await refused(writes.raise({ ...review, input: { subject: 2 } }, ctx), "invalid", "requestInputInvalid");
+	});
+	assert.deepEqual(w.rows("requests"), []);
+});
+
+test("a registered worker request settles through its own form and delivers status only", async (t) => {
+	const deliveries: SessionRequestDelivery[] = [];
+	const { w, a, recipient } = await setup(
+		t,
+		deliveryFacet(async (delivery) => {
+			deliveries.push(delivery);
+			return { kind: "delivered", entry: `committed ${delivery.kind}` };
+		}),
+		[REVIEWS],
+	);
+	const worker = { kind: "worker", session: a } as const;
+	const raised = await from(w, worker, async (ctx) =>
+		(await ctx.get(SessionRequestWrites, { session: a })).raise({ ...review, to: [recipient.person] }, ctx),
+	);
+	const { request } = raised;
+	assert.equal(raised.status, "open");
+	const outcome = await from(w, recipient, async (ctx) => {
+		const held = await ctx.get(Request, { request });
+		assert.ok(held.answer);
+		return held.answer({ answer: { accepted: false } }, ctx);
+	});
+	assert.ok(outcome?.kind === "resolved");
+	assert.deepEqual(outcome.result, { accepted: false });
+	await from(w, worker, async (ctx) => {
+		const history = await ctx.get(SessionRequests, { session: a });
+		const row = await history.read({ request }, ctx);
+		assert.deepEqual(row, {
+			request,
+			type: Review.name,
+			status: "resolved",
+			raisedAt: row.raisedAt,
+			expiresAt: epochPlus(row.raisedAt, Review.lasts),
+			closedAt: outcome.at,
+		});
+	});
+	assert.equal(w.rows("requests").length, 1);
+	assert.partialDeepStrictEqual(
+		w.rows("requests")[0],
+		{ request, workspace: a, origin: JSON.stringify(review.origin), delivery: null },
+		"an admitted worker raise records its origin",
+	);
+	await eventually(() => {
+		assert.partialDeepStrictEqual(w.rows("request-conversations"), [
+			{ request, ...review.origin, card: "delivered", entry: "committed card", delivery: "delivered" },
+		]);
+	});
+	const { conversation, toolCall } = review.origin;
+	assert.deepEqual(
+		deliveries.filter(({ kind }) => kind === "card"),
+		[{ kind: "card", request, conversation, toolCall }],
+	);
+	assert.deepEqual(
+		deliveries.filter(({ kind }) => kind !== "card"),
+		[{ kind: "notice", request, conversation, status: "resolved" }],
+	);
+});
+
+test("an exact retry of a pre-delivery worker request finds its receipt without adding an origin", async (t) => {
+	const { w, a, recipient } = await setup(t, undefined, [REVIEWS]);
+	const { conversation, toolCall } = review.origin;
+	// This is the persisted shape once written by worker raises of custom types: a retry key with no origin.
+	const { request } = await w.host.root(
+		async (ctx) =>
+			raiseAsServer(
+				await ctx.get(Things, {}),
+				Review,
+				{
+					workspace: a,
+					by: { kind: "agent", session: a },
+					key: `worker-ask:${conversation}:${review.invocation}:${toolCall}`,
+					input: review.input,
+					why: review.why,
+				},
+				ctx,
+			),
+		context,
+	);
+	const retry = () =>
+		from(w, { kind: "worker", session: a }, async (ctx) =>
+			(await ctx.get(SessionRequestWrites, { session: a })).raise(review, ctx),
+		);
+	assert.deepEqual(await retry(), { request, status: "open" }, "a pre-delivery retry returns the original receipt");
+	await from(w, recipient, async (ctx) =>
+		(await ctx.get(Request, { request })).answer!({ answer: { accepted: false } }, ctx),
+	);
+	assert.deepEqual(await retry(), { request, status: "resolved" });
+	assert.partialDeepStrictEqual(w.rows("requests"), [{ request, origin: null }]);
+	assert.deepEqual(w.rows("request-conversations"), []);
+	assert.equal(w.runs(DELIVERY_JOB), 0);
+});
+
+test("a server raise attributed to agents does not get worker delivery or withdrawal", async (t) => {
+	const { w, a, recipient } = await setup(t, undefined, [REVIEWS]);
+	const { request } = await w.host.root(
+		async (ctx) =>
+			raiseAsServer(
+				await ctx.get(Things, {}),
+				Review,
+				{ workspace: a, by: { kind: "agent", session: a }, input: review.input, why: review.why },
+				ctx,
+			),
+		context,
+	);
+	await from(w, { kind: "worker", session: a }, async (ctx) => {
+		const writes = await ctx.get(SessionRequestWrites, { session: a });
+		await assert.rejects(() => writes.withdraw({ request }, ctx), notGiven, "no worker membership to withdraw");
+	});
+	await from(w, recipient, async (ctx) => (await ctx.get(Request, { request })).decline!({}, ctx));
+	assert.deepEqual(w.rows("request-conversations"), []);
+	assert.equal(w.runs(DELIVERY_JOB), 0);
+});
+
+test("a generic worker request uses its stored destination even if its type is removed", async (t) => {
+	const deliveries: SessionRequestDelivery[] = [];
+	let now = epochNow();
+	t.mock.method(Date, "now", () => now);
+	const { w, a, b, recipient } = await setup(
+		t,
+		deliveryFacet(async (delivery) => {
+			deliveries.push(delivery);
+			return { kind: "delivered", entry: `committed ${delivery.kind}` };
+		}),
+		[REVIEWS],
+	);
+	const worker = { kind: "worker", session: a } as const;
+	const raise = (invocation: string, conversation: string) =>
+		from(w, worker, async (ctx) =>
+			(await ctx.get(SessionRequestWrites, { session: a })).raise(
+				{ ...review, invocation, origin: { conversation, toolCall: `call-${invocation}` } },
+				ctx,
+			),
+		);
+	const { request: declined } = await raise("21", "2");
+	const { request: withdrawn } = await raise("22", "3");
+	const { request: expired } = await raise("23", "4");
+	await from(w, { kind: "worker", session: b }, async (ctx) => {
+		const writes = await ctx.get(SessionRequestWrites, { session: b });
+		await assert.rejects(() => writes.withdraw({ request: withdrawn }, ctx), notGiven);
+	});
+	const outcome = await from(w, recipient, async (ctx) =>
+		(await ctx.get(Request, { request: declined })).decline!({ why: "private decline reason" }, ctx),
+	);
+	assert.equal(outcome?.kind, "declined");
+	await w.reload(
+		REVIEWS.name,
+		context,
+		defineFacet(() => {}),
+	);
+	await from(w, worker, async (ctx) => {
+		const writes = await ctx.get(SessionRequestWrites, { session: a });
+		await refused(writes.raise(review, ctx), "invalid", "requestTypeUnavailable");
+		assert.deepEqual(await writes.withdraw({ request: withdrawn }, ctx), { request: withdrawn, status: "closed" });
+		const history = await ctx.get(SessionRequests, { session: a });
+		now = (await history.read({ request: expired }, ctx)).expiresAt;
+		// A successful write prompts the deadline loop to check the clock.
+		await writes.withdraw({ request: withdrawn }, ctx);
+	});
+	await eventually(
+		() => w.rows("requests").find(({ request }) => request === expired)?.closedAt,
+		(closedAt) => closedAt === now,
+	);
+	await eventually(
+		() => w.runs(DELIVERY_JOB),
+		(runs) => runs === 0,
+	);
+	const destinations = w.rows("request-conversations");
+	assert.equal(destinations.length, 3);
+	for (const row of destinations) {
+		assert.equal(row.card, "delivered");
+		assert.equal(row.delivery, "delivered", "a notice is delivered without consulting the type registry");
+	}
+	assert.deepEqual(
+		deliveries
+			.filter(({ kind }) => kind === "notice")
+			.sort((left, right) => left.conversation.localeCompare(right.conversation)),
+		[
+			{ kind: "notice", request: declined, conversation: "2", status: "declined" },
+			{ kind: "notice", request: withdrawn, conversation: "3", status: "closed" },
+			{ kind: "notice", request: expired, conversation: "4", status: "expired" },
+		],
+	);
+	now = epochPlus(now, REQUEST_RETENTION_MS);
+	await from(w, worker, async (ctx) => (await ctx.get(SessionRequestWrites, { session: a })).raise(ask, ctx));
+	await eventually(() => assert.deepEqual(w.rows("request-conversations"), []));
+});
+
+test("an explicit generic target needs Participant there, whether on or off the session's path", async (t) => {
+	const { w, store, workspace, a, recipient } = await setup(t, undefined, [REVIEWS]);
+	const other = await store.makeWorkspace(
+		{ workspace: store.pi, kind: TestArea.name, name: "Off-path", input: {}, by: BY },
+		context,
+	);
+	await store.setRole(
+		{
+			workspace: other,
+			party: { kind: "person", person: recipient.person },
+			role: "participant",
+			source: BY,
+			by: BY,
+		},
+		context,
+	);
+	const agents = { kind: "agent", session: a } as const;
+	await from(w, { kind: "worker", session: a }, async (ctx) => {
+		const writes = await ctx.get(SessionRequestWrites, { session: a });
+		const ancestor = { ...review, workspace, invocation: "21", to: [recipient.person] };
+		const offPath = { ...ancestor, workspace: other, invocation: "22" };
+		await refused(writes.raise(ancestor, ctx), "forbidden");
+		await refused(writes.raise(offPath, ctx), "forbidden");
+		await store.setRole({ workspace: other, party: agents, role: "viewer", source: BY, by: BY }, context);
+		await refused(writes.raise(offPath, ctx), "forbidden");
+		assert.deepEqual(w.rows("requests"), []);
+
+		await store.setRole({ workspace, party: agents, role: "participant", source: BY, by: BY }, context);
+		await store.setRole({ workspace: other, party: agents, role: "participant", source: BY, by: BY }, context);
+		const [above, across] = await Promise.all([writes.raise(ancestor, ctx), writes.raise(offPath, ctx)]);
+		assert.equal(above.status, "open");
+		assert.equal(across.status, "open");
+		const places = new Map(w.rows("requests").map(({ request, workspace: at }) => [request, at]));
+		assert.deepEqual(
+			places,
+			new Map([
+				[above.request, workspace],
+				[across.request, other],
+			]),
+		);
+	});
 });
 
 test(
@@ -285,6 +562,138 @@ test("skips a closure when the asker is archived and sends only status when a re
 	});
 });
 
+const DELIVERY_RUNS = `SELECT r.document_id, r.content
+	FROM chord_revisions r JOIN chord_documents d ON d.id = r.document_id
+	WHERE d.namespace = ? AND d.kind = ?`;
+
+function deliveryRuns(path: string, job = DELIVERY_JOB, namespace = "chord.jobs") {
+	using db = new DatabaseSync(path, { readOnly: true });
+	return db
+		.prepare(DELIVERY_RUNS)
+		.all(namespace, job)
+		.map(({ content }) => String(content));
+}
+
+/** Write the old run definition and answer into a stopped store's real settlement record. */
+function writeLegacyJob(path: string, version: 1 | 2, request: RequestId) {
+	const old = plugin("pi.things").job("deliver-request", {
+		version,
+		args: obj({
+			session: SessionId,
+			delivery: version === 1 ? QuestionDelivery : SessionRequestDelivery,
+			...CHAINED,
+		}),
+		result: obj({}),
+		state: RetryState,
+		persist: { resume: "rerun" },
+	});
+	using db = new DatabaseSync(path);
+	const key = `settled:${request}`;
+	for (const { document_id, content } of db.prepare(DELIVERY_RUNS).all("chord.jobs", DELIVERY_JOB)) {
+		const record = JSON.parse(String(content));
+		if (record.key !== key) continue;
+		const { changes } = db.prepare("UPDATE chord_revisions SET content = ? WHERE document_id = ?").run(
+			JSON.stringify({
+				...record,
+				version,
+				fingerprint: old.fingerprint,
+				args: { ...record.args, delivery: { ...record.args.delivery, answer: { text: PRIVATE_ANSWER } } },
+			}),
+			document_id!,
+		);
+		assert.equal(changes, 1);
+		assert.equal(
+			db
+				.prepare(`UPDATE chord_documents SET kind = ? WHERE id = ? OR
+					(namespace = 'chord.job-states' AND kind = ? AND key = (SELECT key FROM chord_documents WHERE id = ?))`)
+				.run(LEGACY_DELIVERY_JOB, document_id!, DELIVERY_JOB, document_id!).changes,
+			2,
+			"move both the legacy run and its retry state",
+		);
+		return;
+	}
+	assert.fail(`no stored job with key ${key}`);
+}
+
+for (const version of [1, 2] as const) {
+	test(`rewrites a v${version} Question job on reopen while its bridge is missing`, { timeout: 15_000 }, async (t) => {
+		const { w, a, respond } = await setup(
+			t,
+			defineFacet(() => {}),
+		);
+		const { request } = await from(w, { kind: "worker", session: a }, async (ctx) =>
+			(await ctx.get(SessionRequestWrites, { session: a })).raise(
+				{ ...ask, input: { question: "Legacy ask?" } },
+				ctx,
+			),
+		);
+		await respond(request, "answer");
+		await w.stop(context);
+		writeLegacyJob(w.path, version, request);
+		assert.match(deliveryRuns(w.path, LEGACY_DELIVERY_JOB).join("\n"), /Private answer/);
+
+		const reopened = await world(context, [{ name: BRIDGE, facet: defineFacet(() => {}) }], { at: w.path });
+		t.after(() => reopened.close(context));
+		await thingsStore(reopened.host, context);
+		await eventually(() => {
+			assert.deepEqual(
+				deliveryRuns(reopened.path, LEGACY_DELIVERY_JOB),
+				[],
+				"no legacy copy remains without the bridge",
+			);
+			assert.deepEqual(deliveryRuns(reopened.path, LEGACY_DELIVERY_JOB, "chord.job-states"), []);
+			const stored = deliveryRuns(reopened.path);
+			assert.doesNotMatch(stored.join("\n"), /Private answer/);
+			const settlements = stored.map((text) => JSON.parse(text)).filter(({ key }) => key === `settled:${request}`);
+			assert.partialDeepStrictEqual(settlements, [
+				{ version: 1, args: { delivery: { request, kind: "settled", status: "resolved" } } },
+			]);
+		});
+
+		const delivered: SessionRequestDelivery[] = [];
+		await reopened.reload(
+			BRIDGE,
+			context,
+			deliveryFacet(async (delivery) => {
+				delivered.push(delivery);
+				return { kind: "delivered", entry: "committed" };
+			}),
+		);
+		await eventually(() => assert.equal(reopened.runs(DELIVERY_JOB), 0));
+		assert.deepEqual(
+			delivered.filter(({ kind }) => kind === "settled"),
+			[{ kind: "settled", request, ...ask.origin, status: "resolved", answer: { text: PRIVATE_ANSWER } }],
+		);
+	});
+}
+
+for (const failure of ["throws", "rejects"] as const) {
+	test(
+		`a Question bridge that ${failure} cannot persist the answer in its retry state`,
+		{ timeout: 10_000 },
+		async (t) => {
+			const { w, a, respond } = await setup(
+				t,
+				deliveryFacet((delivery) => {
+					if (delivery.kind !== "settled") return Promise.resolve({ kind: "delivered", entry: "committed" });
+					const error = new Error(JSON.stringify(delivery));
+					if (failure === "throws") throw error;
+					return Promise.reject(error);
+				}),
+			);
+			const { request } = await from(w, { kind: "worker", session: a }, async (ctx) =>
+				(await ctx.get(SessionRequestWrites, { session: a })).raise({ ...ask, input: { question: "Retry?" } }, ctx),
+			);
+			await respond(request, "answer");
+			await eventually(() => {
+				const states = deliveryRuns(w.path, DELIVERY_JOB, "chord.job-states").join("\n");
+				assert.match(states, /Question reply placement failed/);
+				assert.doesNotMatch(states, /Private answer/);
+			});
+		},
+	);
+}
+
 test("a bridge restored after retention purge receives no old deliveries", { timeout: 10_000 }, async (t) => {
 	let now = epochNow();
 	t.mock.method(Date, "now", () => now);
@@ -295,7 +704,7 @@ test("a bridge restored after retention purge receives no old deliveries", { tim
 		"deliveryPending",
 		async function (this: RequestStore, ...args: Parameters<typeof pending>) {
 			const current = await pending.apply(this, args);
-			if (current && args[2] === "settled") firstCheck.resolve();
+			if (current && args[1].kind === "settled") firstCheck.resolve();
 			return current;
 		},
 	);
@@ -315,6 +724,9 @@ test("a bridge restored after retention purge receives no old deliveries", { tim
 	// The old reply's job has read a retained request and is now waiting for the missing bridge.
 	await awaitWithContext(firstCheck.promise, withAbortSignal(t.signal, context));
 	assert.equal(w.rows("requests")[0]?.delivery, "pending");
+	const pendingRuns = deliveryRuns(w.path).join("\n");
+	assert.match(pendingRuns, new RegExp(`settled:${request}`), "the reply really is queued on disk");
+	assert.doesNotMatch(pendingRuns, /Private answer/, "persisted delivery jobs carry no reply text");
 	now = epochPlus(outcome.at, REQUEST_RETENTION_MS);
 	const kept = await from(w, worker, async (ctx) =>
 		(await ctx.get(SessionRequestWrites, { session: a })).raise({ ...ask, invocation: "2" }, ctx),
@@ -323,6 +735,7 @@ test("a bridge restored after retention purge receives no old deliveries", { tim
 		() => w.rows("requests").map((row) => row.request),
 		(requests) => requests.length === 1 && requests[0] === kept.request,
 	);
+	assert.doesNotMatch(deliveryRuns(w.path).join("\n"), /Private answer/, "purge leaves no answer in pending jobs");
 
 	const deliveries: SessionRequestDelivery[] = [];
 	await w.reload(

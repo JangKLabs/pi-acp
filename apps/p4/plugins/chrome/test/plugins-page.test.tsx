@@ -28,6 +28,7 @@ import {
 	type PluginOrigin,
 	type PluginPath,
 	type PluginRowKey,
+	type PluginSourceKey,
 	type PluginSwitch,
 	type PluginsPolicy,
 	type PluginText,
@@ -35,6 +36,7 @@ import {
 	type SwitchRequest,
 } from "@earendil-works/p4/v1";
 import {
+	type ApplyChange,
 	ControlPlugins,
 	FailingOrder,
 	type PluginDetails,
@@ -55,7 +57,7 @@ import {
 	standInRows,
 	standInValue,
 } from "@earendil-works/p4/v1/testing/page";
-import { appView, PageView, PluginTexts, ShapesIcon, usePageView } from "@earendil-works/p4/v1/web";
+import { appView, navigate, PageView, PluginTexts, ShapesIcon, usePageView } from "@earendil-works/p4/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { QUIET_SOURCES } from "../../../test/owner-plugins-stand-in.ts";
 import { PluginsApp } from "../contract.web.ts";
@@ -176,6 +178,11 @@ describe("the owner's Plugins page", () => {
 	let details: (key: PluginRowKey) => Promise<PluginDetails> = async () => NO_DETAILS;
 	let file: (key: PluginRowKey, file: PluginFileRef) => Promise<PluginText> = async () => ({ kind: "none" });
 	let rechecked: RecheckAnswer = { kind: "applied", seq: 1 };
+	// What What changed reads: what an Apply would take.
+	let changes: ApplyChange[] = [];
+	// What `more` waits for before and after it loaded its window, each call (none: it answers at once).
+	let beforeMore: () => Promise<void> = async () => {};
+	let afterMore: () => Promise<void> = async () => {};
 	let topics: (key: PluginRowKey, after: string | null) => Promise<{ topics: TopicRow[]; more: boolean }> =
 		async () => ({
 			topics: [],
@@ -199,6 +206,9 @@ describe("the owner's Plugins page", () => {
 		sent = [];
 		answer = async () => DELIVERED;
 		rechecked = { kind: "applied", seq: 1 };
+		changes = [];
+		beforeMore = async () => {};
+		afterMore = async () => {};
 	});
 
 	/** The page opened at `address` (the list by default), drawing it. */
@@ -221,6 +231,10 @@ describe("the owner's Plugins page", () => {
 							policy: policy.watch(self),
 							apply: async () => ({ seq: 1 }),
 							restart: async () => ({}),
+							changes: async () => {
+								reads.push("changes");
+								return changes;
+							},
 							switch: async (request) => {
 								sent.push(request);
 								return answer(request);
@@ -229,7 +243,12 @@ describe("the owner's Plugins page", () => {
 								reads.push(`recheck ${key.plugin}`);
 								return rechecked;
 							},
-							more: (ctx) => listed.more(ctx),
+							more: async (ctx) => {
+								await beforeMore();
+								const loaded = await listed.more(ctx);
+								await afterMore();
+								return loaded;
+							},
 							details: async (key) => {
 								reads.push(`details ${key.plugin}`);
 								return await details(key);
@@ -441,7 +460,7 @@ describe("the owner's Plugins page", () => {
 		assert.deepEqual(reads, [], "nothing read for the list");
 		const moves = page.log.moves.length;
 		// A plugin with a switch: the row's press turns it, its ⋯ opens its view.
-		await page.user.click(document.querySelector<HTMLElement>('[data-chrome-plugin-more="polls"]')!);
+		await page.user.click(document.querySelector('[data-chrome-plugin="polls"]')!.closest("li")!.querySelector("a")!);
 		const at = pluginsPath({ kind: "view", id: { kind: "plugin", name: ids.plugin("acme.polls") } });
 		await waitFor(() => assert.equal(page.history.url, at));
 		assert.deepEqual(page.log.moves.slice(moves), [{ kind: "push", to: at }], "one push");
@@ -564,6 +583,85 @@ describe("the owner's Plugins page", () => {
 		assert.deepEqual(page.errors, []);
 	});
 
+	// Astra, final review of ERNDL-1838: the third window was never asked while the second's call still answered.
+	it("finds a plugin two windows past the rows loaded, the next asked once the call out answered", async () => {
+		plugins.set(
+			Array.from({ length: 401 }, (_, i) =>
+				i === 400 ? named("p400", "acme.last") : row(`p${String(i).padStart(3, "0")}`),
+			),
+		);
+		const first = Promise.withResolvers<void>();
+		const waiting = Promise.withResolvers<void>();
+		let calls = 0;
+		afterMore = () => {
+			calls += 1;
+			if (calls > 1) return Promise.resolve();
+			first.resolve();
+			return waiting.promise;
+		};
+		const page = await open(pluginsPath({ kind: "view", id: { kind: "plugin", name: ids.plugin("acme.last") } }));
+		await first.promise;
+		// The second window is in while its call still answers: the page waits for it, then asks for the third.
+		await new Promise<void>((turn) => setImmediate(turn));
+		waiting.resolve();
+		await waitFor(() =>
+			assert.equal(
+				document.querySelector("[data-chrome-plugin-view]")?.getAttribute("data-chrome-plugin-view"),
+				"p400",
+			),
+		);
+		assert.equal(calls, 2);
+		assert.deepEqual(page.errors, []);
+	});
+
+	// Astra, final review of ERNDL-1838: the aborted read's error stood beside the new README.
+	it("shows no failure of a read a row's change superseded", async () => {
+		plugins.set([named("polls", "acme.polls")]);
+		const waiting: ((text: PluginText) => void)[] = [];
+		let held = true;
+		file = (_key, which) =>
+			which.kind !== "readme"
+				? Promise.resolve({ kind: "none" })
+				: held
+					? new Promise((resolve) => {
+							waiting.push(resolve);
+						})
+					: Promise.resolve({ kind: "text", text: "Current" });
+		const page = await open(pluginsPath({ kind: "view", id: { kind: "plugin", name: ids.plugin("acme.polls") } }));
+		await waitFor(() => assert.ok(waiting.length > 0));
+		held = false;
+		plugins.set([{ ...named("polls", "acme.polls"), warnings: 1 }]);
+		await waitFor(() =>
+			assert.equal(document.querySelector('[data-chrome-plugin-text="readme"]')?.textContent, "Current"),
+		);
+		for (const answer of waiting) answer({ kind: "text", text: "Obsolete" });
+		await new Promise((turn) => setTimeout(turn, 50));
+		assert.ok(document.querySelector("[data-chrome-plugin-failed]") === null, "no failure shown");
+		assert.deepEqual(page.errors, []);
+	});
+
+	// Astra, recheck of ERNDL-1838's final review: a failed ask's Retry stood after the list ended, the row removed.
+	it("says a plugin gone, not a failed ask, once the list ends after the ask failed", async () => {
+		plugins.set(
+			Array.from({ length: 201 }, (_, i) =>
+				i === 200 ? named("p200", "acme.last") : row(`p${String(i).padStart(3, "0")}`),
+			),
+		);
+		let calls = 0;
+		beforeMore = async () => {
+			calls += 1;
+			throw new Error("unavailable");
+		};
+		const page = await open(pluginsPath({ kind: "view", id: { kind: "plugin", name: ids.plugin("acme.last") } }));
+		await waitFor(() => assert.ok(document.querySelector("[data-chrome-plugin-retry]") !== null));
+		// The row goes: the list loaded so far is all of it now.
+		plugins.set(Array.from({ length: 200 }, (_, i) => row(`p${String(i).padStart(3, "0")}`)));
+		await waitFor(() => assert.ok(document.querySelector("[data-chrome-plugin-gone]") !== null));
+		assert.ok(document.querySelector("[data-chrome-plugin-retry]") === null);
+		assert.equal(calls, 1);
+		assert.deepEqual(page.errors, []);
+	});
+
 	it("finds a plugin past the rows loaded so far, and says one gone isn't here any more", async () => {
 		plugins.set(
 			Array.from({ length: 201 }, (_, i) =>
@@ -683,7 +781,7 @@ describe("the owner's Plugins page", () => {
 		await waitFor(() =>
 			assert.equal(
 				document.querySelector("[data-chrome-plugins-own-folder]")?.textContent,
-				"Your plugin folders (p4 paths: plugins) aren't loaded: set by device policy (/etc/pi/pi.json)",
+				"Your plugin folders (pi-roam paths: plugins) aren't loaded: set by device policy (/etc/pi/pi.json)",
 			),
 		);
 		policy.set(NO_POLICY);
@@ -774,7 +872,9 @@ describe("the owner's Plugins page", () => {
 	});
 
 	// Astra, W1 review: the sheet stayed open, empty, once its last reason went.
-	it("closes Restart needed's sheet with its history entry once no reason is left", async () => {
+	it("closes What changed's sheet with its history entry once no reason is left", async () => {
+		// Nothing to apply: the restart's reason is the sheet's last.
+		toApply.set(0);
 		policy.set({ ...NO_POLICY, change: { kind: "changed", fields: ["deny"], origins: ["/etc/pi/pi.json"] } });
 		const page = await open();
 		const row = await waitFor(() => {
@@ -786,8 +886,54 @@ describe("the owner's Plugins page", () => {
 		await page.user.click(row);
 		await waitFor(() => assert.ok(document.querySelector("[data-chrome-plugins-restart-sheet]") !== null));
 		policy.set(NO_POLICY);
-		await waitFor(() => assert.ok(document.querySelector("[data-chrome-plugins-restart-sheet]") === null));
+		await waitFor(() => assert.ok(document.querySelector("[data-chrome-plugins-changes-sheet]") === null));
 		await waitFor(() => assert.equal(page.history.index, at));
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("shows What changed on demand: each change an Apply would take and why, read again as it changes, and what a restart loads", async () => {
+		toApply.set(2);
+		marks.set({ ...MARKS, base: ["src/server.ts"] });
+		plugins.set([listed("polls", "Polls", free(true), "yours")]);
+		changes = [
+			{ kind: "plugin", plugin: ids.pluginPath("polls"), name: ids.plugin("acme.polls"), why: ["files", "install"] },
+			{ kind: "repository", repository: "npm-new", source: "npm:new" as PluginSourceKey },
+		];
+		const page = await open();
+		const row = await waitFor(() => {
+			const found = document.querySelector<HTMLElement>("[data-chrome-plugins-changes-row]");
+			assert.ok(found !== null);
+			return found;
+		});
+		assert.ok(row.textContent?.includes("2 changes"), row.textContent ?? "");
+		// The top is Apply's and Restart's: above the groups.
+		assert.ok(
+			document
+				.querySelector("[data-chrome-plugins-apply]")!
+				.compareDocumentPosition(document.querySelector("[data-chrome-plugins-group]")!) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		);
+		assert.deepEqual(reads, [], "read only on demand");
+		await page.user.click(row);
+		const said = () =>
+			[...document.querySelectorAll<HTMLElement>("[data-chrome-plugins-change]")].map((each) => [
+				each.dataset.chromePluginsChange,
+				each.textContent,
+			]);
+		await waitFor(() =>
+			assert.deepEqual(said(), [
+				["polls", "Pollsfiles changed · dependencies to install"],
+				["repository:npm-new", "npm-newnew version installed"],
+			]),
+		);
+		const restart = document.querySelector("[data-chrome-plugins-restart-sheet]");
+		assert.ok(restart?.textContent?.includes("src/server.ts"), "what a restart loads, in the same sheet");
+		// The same count, another change: read again.
+		changes = [{ kind: "named", name: ids.plugin("acme.gone"), why: ["off"] }];
+		plugins.set([listed("polls", "Polls", free(false), "yours")]);
+		await waitFor(() => assert.deepEqual(said(), [["name:acme.gone", "acme.goneturning off"]]));
+		page.back();
+		await waitFor(() => assert.ok(document.querySelector("[data-chrome-plugins-changes-sheet]") === null));
 		assert.deepEqual(page.errors, []);
 	});
 
@@ -843,10 +989,16 @@ describe("the owner's Plugins page", () => {
 					),
 				]),
 				[
+					["yours", ["polls", "ports"]],
 					["earendil", ["chrome", "notes"]],
-					["installed", ["ports"]],
-					["yours", ["polls"]],
 				],
+			);
+			assert.ok(
+				document
+					.querySelector("[data-chrome-plugins-sources]")!
+					.compareDocumentPosition(document.querySelector("[data-chrome-plugins-group]")!) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+				"Add plugin and the update checks come before the groups",
 			);
 			assert.ok((await rowOf("notes")).textContent?.includes("What Notes does"), "a free row: its description");
 			assert.ok((await rowOf("chrome")).textContent?.includes("Required"), "a required row says so");
@@ -859,7 +1011,9 @@ describe("the owner's Plugins page", () => {
 				pluginsPath({ kind: "view", id: { kind: "plugin", name: ids.plugin("acme.chrome") } }),
 				"a required row: a link to its view",
 			);
-			await page.user.click(document.querySelector<HTMLElement>('[data-chrome-plugin-more="notes"]')!);
+			await page.user.click(
+				document.querySelector('[data-chrome-plugin="notes"]')!.closest("li")!.querySelector("a")!,
+			);
 			await waitFor(() =>
 				assert.equal(
 					document.querySelector("[data-chrome-plugin-view]")?.getAttribute("data-chrome-plugin-view"),
@@ -951,6 +1105,31 @@ describe("the owner's Plugins page", () => {
 				assert.ok((await rowOf("search")).textContent?.includes("acme.folders can't be switched: not installed.")),
 			);
 			assert.equal((await switchOf("search")).getAttribute("aria-checked"), "false", "the guess dropped");
+			assert.deepEqual(page.errors, []);
+		});
+
+		it("shows a plugin's switch in its own view: what locks it, and turning a free one", async () => {
+			plugins.set([
+				listed("ports", "Ports", { kind: "locked", on: false, by: { kind: "file", origin: PI_JSON } }),
+				listed("polls", "Polls", free(true)),
+			]);
+			const view = (name: string) => pluginsPath({ kind: "view", id: { kind: "plugin", name: ids.plugin(name) } });
+			const page = await open(view("acme.ports"));
+			const locked = await waitFor(() => {
+				const found = document.querySelector<HTMLElement>('[data-chrome-plugin-switch="ports"]');
+				assert.ok(found !== null, "the locked plugin's switch in its view");
+				return found;
+			});
+			assert.equal(locked.getAttribute("aria-disabled"), "true");
+			assert.ok(locked.closest("li")?.textContent?.includes("Set in pi.json"), "what locks it, in its line");
+			navigate(view("acme.polls"));
+			const turning = await waitFor(() => {
+				const found = document.querySelector<HTMLElement>('[data-chrome-plugin-switch="polls"]');
+				assert.ok(found !== null, "the free plugin's switch in its view");
+				return found;
+			});
+			await page.user.click(turning);
+			await waitFor(() => assert.deepEqual(sent, [{ plugins: ["acme.polls"], on: false }], "turned from its view"));
 			assert.deepEqual(page.errors, []);
 		});
 	});

@@ -1,16 +1,7 @@
 // The coding app (`pi.coding.app`, target §20): a global app drawing the rail beside the main area, which follows the
 // focus. Its frame keeps the rail's state for its whole life.
 
-import {
-	type PathRow,
-	type PersonId,
-	PI_WORKSPACE,
-	Pi,
-	type RequestId,
-	type SessionId,
-	sessionOf,
-	type WorkspaceId,
-} from "@earendil-works/p4/v1";
+import { type PathRow, PI_WORKSPACE, Pi, type SessionId, sessionOf, type WorkspaceId } from "@earendil-works/p4/v1";
 import { SessionWorkspace } from "@earendil-works/p4/v1/sessions";
 import {
 	type AppProps,
@@ -18,14 +9,15 @@ import {
 	HostedView,
 	NotAvailable,
 	Settings,
+	type SettingsTarget,
 	type Target,
 	useMe,
-	useSheet,
+	useNarrowViewport,
 	useWorkspace,
 	type ViewRoute,
 } from "@earendil-works/p4/v1/web";
 import { useViewOrder, type ViewPick } from "@earendil-works/p4/v1/web/kit";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { AppFrame } from "./app-frame.tsx";
 import { type CodingRoute, INBOX, MAIN } from "./app-route.ts";
 import styles from "./coding.module.css";
@@ -42,6 +34,7 @@ import {
 	useRailModel,
 } from "./rail-data.tsx";
 import { RailFoot, type RailFootProps } from "./rail-foot.tsx";
+import { RailInboxProvider } from "./rail-inbox.tsx";
 import { FocusTitle } from "./screen-title.tsx";
 import { RoutedSessionFrame } from "./session-frame.tsx";
 import { codingManage, useSettingsExit } from "./settings-route.tsx";
@@ -92,7 +85,8 @@ function Frame({
 	// Where the start composer makes its session while it shows: the rail selects it.
 	const [startPlace, setStartPlace] = useState<WorkspaceId>();
 	const [pins, setPins] = useState<ShownPins>();
-	const model = useRailModel(railRoot, path, focus, startPlace, pins);
+	const routedInbox = route.value.kind === "inbox";
+	const model = useRailModel(railRoot, path, routedInbox ? null : focus, startPlace, pins);
 	const view = useMemo(() => <RailView model={model} />, [model]);
 	const rail = (
 		<RailPinsProvider shown={pins} report={setPins}>
@@ -102,77 +96,48 @@ function Frame({
 	const me = useMe();
 	const person = me?.kind === "person" ? me.person : undefined;
 	const inbox = useInbox(person);
-	const sheet = useSheet();
-	const inboxEntry = useRef<HTMLButtonElement>(null);
-	const [selection, setSelection] = useState<{ person: PersonId; request: RequestId }>();
-	const restoreInboxFocus = useCallback(() => {
-		requestAnimationFrame(() => {
-			const entry = inboxEntry.current;
-			const visible = entry !== null && entry.closest("[data-coding-sidebar]") !== null;
-			const target = visible
-				? entry
-				: document.querySelector<HTMLElement>("[data-coding-rail-collapse], [data-coding-rail-open]");
-			target?.focus({ preventScroll: true });
-		});
-	}, []);
+	const narrow = useNarrowViewport();
+	const railInbox = useMemo(() => {
+		if (person === undefined) return undefined;
+		const open = () => {
+			// On a phone the move also dismisses the drawer, even at the same address.
+			if (narrow || route.value.kind !== "inbox") route.go(INBOX);
+			else if (route.value.request !== undefined) route.replace(INBOX);
+		};
+		return { open, count: inbox.count, current: routedInbox, narrow };
+	}, [inbox.count, narrow, person, route, routedInbox]);
 	// The rail's things switch, toggled in the foot.
 	const { showThings, setShowThings } = model;
 	const foot = useCallback(
-		(frame: RailFootProps["frame"]) => {
-			const open = () => {
-				// The phone drawer still owns its entry, so the route takes that entry in place.
-				if (frame.kind === "drawer") route.go(INBOX);
-				else if (route.value.kind === "inbox") route.replace(INBOX);
-				else {
-					setSelection(undefined);
-					sheet.open("inbox", { ended: restoreInboxFocus });
-				}
-			};
-			return (
-				<RailFoot
-					closeGlobal={closeGlobal}
-					frame={frame}
-					inbox={person === undefined ? undefined : { open, count: inbox.count, entryRef: inboxEntry }}
-					setShowThings={setShowThings}
-					showThings={showThings}
-				/>
-			);
-		},
-		[closeGlobal, inbox.count, person, restoreInboxFocus, route, sheet, showThings, setShowThings],
+		(frame: RailFootProps["frame"]) => (
+			<RailFoot closeGlobal={closeGlobal} frame={frame} setShowThings={setShowThings} showThings={showThings} />
+		),
+		[closeGlobal, showThings, setShowThings],
 	);
-	const routedInbox = route.value.kind === "inbox";
 	return (
 		<RailRootProvider value={railRoot}>
 			<StartOpener.Provider value={openStart}>
 				<StartPlaceProvider value={setStartPlace}>
-					<AppFrame foot={foot} rail={rail}>
-						<AppCommands focus={focus} path={path} railRoot={railRoot} route={route} />
-						{routedInbox ? (
-							person === undefined ? (
-								<NotAvailable />
+					<RailInboxProvider value={railInbox}>
+						<AppFrame foot={foot} rail={rail}>
+							<AppCommands focus={focus} path={path} railRoot={railRoot} route={route} />
+							{routedInbox ? (
+								person === undefined ? (
+									<NotAvailable />
+								) : (
+									<InboxView
+										back={() => route.replace(INBOX)}
+										inbox={inbox}
+										key={person}
+										request={route.value.request}
+										select={(request) => route.go({ kind: "inbox", request })}
+									/>
+								)
 							) : (
-								<InboxView
-									back={() => route.replace(INBOX)}
-									inbox={inbox}
-									key={person}
-									request={route.value.request}
-									select={(request) => route.go({ kind: "inbox", request })}
-								/>
-							)
-						) : (
-							<CanPinProvider value={pins !== undefined}>{children}</CanPinProvider>
-						)}
-						{person !== undefined && sheet.isOpen("inbox") ? (
-							<InboxView
-								back={() => setSelection(undefined)}
-								closeSheet={sheet.close}
-								inbox={inbox}
-								key={person}
-								request={selection?.person === person ? selection.request : undefined}
-								select={(request) => setSelection({ person, request })}
-							/>
-						) : null}
-					</AppFrame>
+								<CanPinProvider value={pins !== undefined}>{children}</CanPinProvider>
+							)}
+						</AppFrame>
+					</RailInboxProvider>
 				</StartPlaceProvider>
 			</StartOpener.Provider>
 		</RailRootProvider>
@@ -188,15 +153,16 @@ function useMainArea(
 ) {
 	const last = path.at(-1);
 	const kind = route.value.kind;
+	const narrow = useNarrowViewport();
 	// A session that opens with Coding is the app root. An exact route still addresses the session in the path.
 	const session =
 		last?.kind === SessionWorkspace.name &&
 		(focus?.kind === "workspace" || (kind === "message" && focus === null && last.workspace === root))
 			? sessionOf(last.workspace)
 			: undefined;
-	// `~side`, `~thing` and `~c` name a view of a session's area or one of its conversations: anything else has none, so
-	// the address falls back to the main area in place.
-	const straySide = (kind === "side" || kind === "thing" || kind === "conversation") && session === undefined;
+	// `~side` and `~thing` name a view of a session's area: anything else has none, so the address falls back to the
+	// main area in place.
+	const straySide = (kind === "side" || kind === "thing") && session === undefined;
 	useEffect(() => {
 		if (straySide) route.replace(MAIN);
 	}, [straySide, route]);
@@ -206,35 +172,59 @@ function useMainArea(
 	if (root === undefined) return null;
 	if (kind === "inbox") return { closeGlobal: undefined, content: null };
 	if (
-		(route.value.kind === "settings" || pick.kind === "settings") &&
+		(kind === "settings" || pick.kind === "settings") &&
 		(focus === null || focus.kind === "workspace" || focus.kind === "thing")
 	) {
 		const target = focus ?? { kind: "workspace", workspace: root };
 		// At home the path is empty and the app's root is Pi.
-		const global = target.kind === "workspace" && (path.length === 0 || path.at(-1)?.kind === Pi.name);
+		const atGlobal = path.length === 0 || last?.kind === Pi.name;
+		const detail = atGlobal && !narrow && kind === "settings" && target.kind === "thing" ? target : undefined;
+		const overview = detail === undefined ? target : { kind: "workspace" as const, workspace: detail.workspace };
 		return {
-			closeGlobal: global ? close : undefined,
-			content: (
-				<Inset>
-					<div
-						className={styles.screen}
-						data-coding-hosted=""
-						data-coding-place-settings={target.kind === "workspace" ? target.workspace : undefined}
-						key={target.kind === "workspace" ? target.workspace : target.thing}
-					>
-						{/* The face names its target in its own head, with its way up: the title bar names no screen. */}
-						<div className={styles.hosted} data-coding-hosted-settings="">
-							<Settings manage={codingManage(target)} target={target} />
-						</div>
-					</div>
-				</Inset>
-			),
+			closeGlobal: atGlobal && overview.kind === "workspace" ? close : undefined,
+			content: <SettingsScreen detail={detail} overview={overview} />,
 		};
 	}
 	return {
 		closeGlobal: undefined,
 		content: <OrdinaryArea root={root} focus={focus} route={route} session={session} pick={pick} />,
 	};
+}
+
+/** Global's list keeps its face and scroll position when a thing's Settings opens beside it. */
+function SettingsScreen({
+	overview,
+	detail,
+}: {
+	readonly overview: SettingsTarget;
+	readonly detail: Extract<SettingsTarget, { kind: "thing" }> | undefined;
+}) {
+	return (
+		<Inset>
+			<div
+				className={styles.screen}
+				data-coding-hosted=""
+				data-coding-place-settings={overview.kind === "workspace" ? overview.workspace : undefined}
+				data-coding-settings-split={detail === undefined ? undefined : ""}
+				key={overview.kind === "workspace" ? overview.workspace : overview.thing}
+			>
+				{/* Keep each face's existing heading and navigation. */}
+				<div className={styles.hosted} data-coding-hosted-settings={detail === undefined ? "" : undefined}>
+					<Settings manage={codingManage(overview)} target={overview} />
+				</div>
+				{detail === undefined ? null : (
+					<div
+						className={styles.hosted}
+						data-coding-hosted-settings=""
+						data-coding-settings-detail={detail.thing}
+						key={detail.thing}
+					>
+						<Settings manage={codingManage(detail)} target={detail} />
+					</div>
+				)}
+			</div>
+		</Inset>
+	);
 }
 
 function OrdinaryArea({

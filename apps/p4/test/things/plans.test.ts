@@ -30,6 +30,7 @@ import {
 import { People, thingServer } from "@earendil-works/p4/v1/server";
 import { ids } from "@earendil-works/p4/v1/testing";
 import { ThingsStore } from "../../src/things/contract.server.ts";
+import { AskRole } from "../../src/things/request-role.ts";
 import { NO_PARENT } from "../../src/things/tables.ts";
 import { eventually } from "../until.ts";
 import { FILE, KEEPER, RUNTIME_WITH_CONFIG as RUNTIME, resetKept } from "./kept-kinds.ts";
@@ -281,6 +282,34 @@ describe("the plans of the things store's queries", () => {
 						!steps.some((step) => step.includes("TEMP B-TREE")),
 				),
 				retryPlans.flat().join(" | "),
+			);
+			const roleAsk = {
+				session: askingSession,
+				ask: {
+					type: AskRole.name,
+					workspace: team,
+					input: { role: "editor" },
+					why: "Review",
+					origin: { conversation: "1", toolCall: "role" },
+					invocation: "1",
+				},
+			};
+			await things.raiseSessionRequest(roleAsk, context);
+			const retryRole = await plansOf(() => things.raiseSessionRequest(roleAsk, context));
+			assert.ok(
+				retryRole.flat().some((step) => step.includes(`${T}.role-request-invocations USING PRIMARY KEY`)),
+				retryRole.flat().join(" | "),
+			);
+			const joinRole = await plansOf(() =>
+				things.raiseSessionRequest({ ...roleAsk, ask: { ...roleAsk.ask, invocation: "2" } }, context),
+			);
+			assert.ok(
+				joinRole.some(
+					(steps) =>
+						steps.some((step) => step.includes(`${T}.requests:by_open_key`)) &&
+						!steps.some((step) => step.includes("TEMP B-TREE")),
+				),
+				joinRole.flat().join(" | "),
 			);
 			// The activation pass's page of a kind's rows not settled (`runs-pass.ts`), read as the store went live:
 			// index `pending_runs` (the state and the kind equalities, then the id in its order), never a sort.

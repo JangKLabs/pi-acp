@@ -1,4 +1,4 @@
-// Icons, requester and place labels, feedback and timestamps shared by the Inbox views and rail.
+// Requester and place labels, feedback and timestamps shared by the Inbox views.
 
 import { EmptyState, Notice } from "@earendil-works/elanor-react";
 import type { EpochMs, RequestView } from "@earendil-works/p4/v1";
@@ -10,22 +10,6 @@ import type { ReactNode } from "react";
 import styles from "./inbox.module.css";
 import { messages } from "./messages.ts";
 
-/** The incoming tray used by the Inbox button and its empty states. */
-export function InboxIcon() {
-	return (
-		<svg aria-hidden="true" focusable="false" height="20" viewBox="0 0 24 24" width="20">
-			<path
-				d="M6 4h12l4 9v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5l4-9Zm-4 9h6l2 3h4l2-3h6"
-				fill="none"
-				stroke="currentColor"
-				strokeLinecap="round"
-				strokeLinejoin="round"
-				strokeWidth="2"
-			/>
-		</svg>
-	);
-}
-
 /** Omit the stored root name from projected paths to workspaces beneath it. */
 export function inboxPlaceLabel(place: string): string {
 	return place.replace(/^Root › /, "");
@@ -33,12 +17,10 @@ export function inboxPlaceLabel(place: string): string {
 
 export function InboxAsker({
 	request,
-	summary,
 	children,
 }: {
 	readonly request: Pick<RequestView, "asker" | "conversation">;
-	readonly summary?: string;
-	readonly children?: ReactNode;
+	readonly children: (name: string) => ReactNode;
 }) {
 	const { t } = useMessages(transcriptMessages);
 	const { asker, conversation } = request;
@@ -54,13 +36,7 @@ export function InboxAsker({
 			) : (
 				<PersonInitial name={asker} />
 			)}
-			<span className={styles.askerCopy}>
-				<span>
-					<strong>{agent ? t("anAgent") : asker}</strong>
-					{summary === undefined ? null : ` · ${summary}`}
-				</span>
-				{children}
-			</span>
+			<span className={styles.askerCopy}>{children(agent ? t("anAgent") : asker)}</span>
 		</>
 	);
 }
@@ -104,8 +80,9 @@ export function InboxEmpty({
 }
 
 export function RequestAge({ at, className }: { readonly at: EpochMs; readonly className?: string }) {
+	const { t } = useMessages(messages);
 	return (
-		<time className={className} dateTime={new Date(at).toISOString()}>
+		<time className={className} dateTime={new Date(at).toISOString()} title={t("inboxTime", at)}>
 			<TimeAgo at={at} />
 		</time>
 	);

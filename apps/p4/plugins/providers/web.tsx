@@ -4,7 +4,7 @@ import { defineFacet, Translations } from "@earendil-works/p4/v1";
 import { flowOf } from "@earendil-works/p4/v1/auth";
 import { Components, componentOf, interfaceHeading, NeurologyIcon, thingPage } from "@earendil-works/p4/v1/web";
 import { compatibleMake } from "./compatible-make.tsx";
-import { BUILT_IN_MODEL_PROVIDERS, CompatibleKind, ModelProviderV5 } from "./contract.ts";
+import { builtInModelProviders, CompatibleKind, ModelProviderV5 } from "./contract.ts";
 import {
 	ModelChoices,
 	ModelCommands,
@@ -12,6 +12,7 @@ import {
 	ModelsRefreshedRow,
 	ModelsRow,
 	PromptCacheSettings,
+	ProviderMark,
 } from "./contract.web.ts";
 import { BUILT_IN_PROVIDERS } from "./kinds.ts";
 import { messages } from "./messages.ts";
@@ -27,6 +28,7 @@ import {
 	STATUS_READ,
 } from "./model-provider-settings.tsx";
 import { PromptCacheSettingsView } from "./prompt-cache-settings.tsx";
+import { ProviderMarkView, providerIcon } from "./provider-marks.tsx";
 import { signInMake } from "./sign-in-make.tsx";
 
 export default defineFacet((_host, self) => {
@@ -36,13 +38,13 @@ export default defineFacet((_host, self) => {
 		icon: NeurologyIcon,
 		face: { share: false },
 	});
-	for (const [at, Kind] of BUILT_IN_MODEL_PROVIDERS.entries()) {
+	for (const [at, Kind] of builtInModelProviders().entries()) {
 		// The kinds are declared from `BUILT_IN_PROVIDERS`, in its order.
-		const { name } = BUILT_IN_PROVIDERS[at]!;
+		const { name, providerType } = BUILT_IN_PROVIDERS[at]!;
 		const flow = flowOf(Kind);
 		thingPage(self, Kind, {
 			title: messages.message("providerText", name),
-			icon: NeurologyIcon,
+			icon: providerIcon(providerType),
 			views: [],
 			configuration: true,
 			make: { component: signInMake(flow, name) },
@@ -68,6 +70,7 @@ export default defineFacet((_host, self) => {
 		componentOf(ModelCommands, ModelCommandsView),
 		componentOf(ModelChoices, ModelChoicesView),
 		componentOf(PromptCacheSettings, PromptCacheSettingsView),
+		componentOf(ProviderMark, ProviderMarkView),
 	]);
 	modelCommands(self);
 	modelMentionPage(self);

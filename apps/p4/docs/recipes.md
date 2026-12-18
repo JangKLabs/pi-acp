@@ -1,4 +1,4 @@
-# Recipes: doing things with p4
+# Recipes: doing things with Pi Roam
 
 Each recipe is a task: how, the code, the rules that bite, a test, and where to read more. Read them by heading;
 [`plugins.md`](plugins.md), [`things.md`](things.md) and the other area docs keep the rules, and
@@ -13,7 +13,8 @@ They aren't installed: copy one into a plugin root (its own repository: one plug
 without dependencies), or into `apps/p4/plugins/<name>/` (fixing its relative test imports), and rename. Every name they
 declare is their plugin name's (`acme.counter`, `acme.tally`, `acme.team`, `acme.gauge`, `acme.ops`), made by their
 maker in `plugin.ts` (`counterPlugin`, `tallyPlugin`, `teamPlugin`, `gaugePlugin`; [target-api.md](target-api.md)
-§2 "Names"): rename it in `plugin(...)` when you copy one. Or start from `p4 plugin new`, which writes
+§2 "Names"): when you copy one, rename it in `plugin(...)` and in `plugin.json`'s `name` alike (`pi-roam plugin check`
+refuses a maker naming another plugin than its manifest). Or start from `pi-roam plugin new`, which writes
 `rc-counter` renamed for your plugin into a repository of its own ([writing-plugins.md](writing-plugins.md)).
 
 ---
@@ -23,10 +24,12 @@ maker in `plugin.ts` (`counterPlugin`, `tallyPlugin`, `teamPlugin`, `gaugePlugin
 ### I want the smallest plugin: a counter
 
 A kind whose thing holds a number, a view showing it with a "+1", Read for whoever sees it and Write to add one:
-nothing else (no Settings part, agent tool, route, event or later version). Five files and one test:
+nothing else (no Settings part, agent tool, route, event or later version). Seven files and one test:
 
 ```text
 rc-counter/
+  plugin.json      the manifest: its name `acme.counter`, version, title, description, icon (plugins.md §1)
+  README.md        what it is, for whoever installs it (the plugin's view reads it)
   plugin.ts        the maker of its names (`plugin("acme.counter")`): its own module, so contract.ts and messages.ts
                    both import it without a cycle
   messages.ts      the texts people read: the ticks' labels, the kind's and view's titles, the button
@@ -669,6 +672,63 @@ Test: `test/things/policy-answers.test.ts` (a blocked thing, a registration chan
 `test/things/runs-facts.test.ts` (the mark and the settle).
 
 See: target [§4](target-api.md), "Device policy: a kind an admin may restrict".
+
+### I want my seeded kind to take values from pi.json
+
+A seeded kind's thing (one per Pi, `seed`) may take its fields' values from the config files, `pi.json`'s
+`kinds["<kind>"].value`, and a layer may lock them (`"lock": true`). The kind says which fields, their stored form,
+how to read and write them; the things layer pushes each field when the file's value changes (a person's later change
+stands until then) and keeps a lock (target §4, "Device policy: a seeded kind's values and locks"):
+
+```jsonc
+// ~/.config/pi/server/default/pi.json
+{ "kinds": { "pi.tools.coding": { "value": { "disabled": ["bash"] }, "lock": true } } }
+```
+
+```ts
+// tools/server.ts (shortened)
+thingServer(host, CodingToolsKind, {
+  implement: ...,
+  policy: {
+    value: {
+      fields: { disabled: Disabled },                            // the stored form
+      // file: { … }                                             // the file's form where it differs (a thing by key)
+      convert: async (_thing, { disabled }) => {                 // per field: converted, leftOut (why) or waiting
+        if (disabled === undefined) return {};
+        if (disabled.kind === "invalid") return { disabled: { kind: "leftOut", why: disabled.why } };
+        return { disabled: { kind: "converted", value: inKindOrder(disabled.value as CodingTool[]) } };
+      },
+      read: async (thing, ctx) => ({ disabled: await storedDisabled(thing, ctx) }),
+      apply: async (thing, { disabled }, ctx) => {               // through the kind's own store writes
+        if (disabled === undefined) return {};
+        await (await ctx.get(CodingToolsStore, {})).set({ codingTools: thing, disabled: [...disabled] }, ctx);
+        return { disabled: { kind: "written" } };
+      },
+    },
+    lock: { withholds: ["edit"] },                               // ticks taken out of every rung while in force
+  },
+});
+```
+
+- **Every store write of a value field checks the lock in its commit**, with the field's value before and after:
+  `tx.check(() => checkLocks(policy, Kind.name, thing, [{ field, from, to }], ctx))`, `policy = policySnapshot(self)`
+  declared in the store's factory, `ctx` the write's call context (a call cancelled by the commit is refused there). A
+  document write moves to `self.tx` + `tx.draft` to read `from`.
+- **`apply` never waits on an effect the same lock gates** (a pass, an upload): it writes the switch and answers.
+- **Reasons of your own** (a `leftOut` or `failed` with your plugin's message): hand over your `messages` in
+  `policy.value` (`messages,`), so `pi-roam config` and agents read them in words, not as keys.
+- **Effects follow the lock:** an effect acting on the stored values runs only while `effectsOpen(self, Kind.name)` is
+  open and stops when it closes (backup's uploads, Radius's sync and link).
+- **The page:** a field a lock fixes is read only on the kind's Settings part, `useLockedFields(Kind.name, thing)`,
+  with the lock's words (`thingsMessages`' `policyLocked`); the things plugin draws the 🔒 line on the seed itself.
+- `lock.withholds` non-empty is a whole-switch lock (every field fixed); empty, only the fields the files set. A kind
+  that takes values but no lock (session defaults) leaves `lock` out.
+
+Test: `test/things/policy-push.test.ts` (pushes, locks, records and removals through a real config reader), your
+kind's `policy.value` hooks through `valueHooksOf` (`test/things/kind-server.ts`), and a lock through the real file
+(`lockedOn`, `heldClosedOn`).
+
+See: target [§4](target-api.md), "Device policy: a seeded kind's values and locks"; [plugins.md](plugins.md) §3.
 
 ### I want to tell holders something happened: events
 
@@ -1396,9 +1456,9 @@ export async function setUpHome(
 ```
 
 - The make runs the kind's `making` and checks the input against the kind's schema, as any make. `Project` is the
-  coding plugin's workspace kind (`/v1/coding`; its `making` adds the project's fixed "Session defaults"): p4 has no
-  generic one, so a place to hold things is some plugin's kind, yours ([a workspace kind](#i-want-a-workspace-kind)) or
-  a built-in's through its `/v1/<plugin>` contract. Another repository's kind comes through its package
+  coding plugin's workspace kind (`/v1/coding`; its `making` adds the project's fixed "Session defaults"): Pi Roam has
+  no generic one, so a place to hold things is some plugin's kind, yours ([a workspace kind](#i-want-a-workspace-kind))
+  or a built-in's through its `/v1/<plugin>` contract. Another repository's kind comes through its package
   (`@acme/team/contract`, [`plugins.md`](plugins.md) §1), never a path into its folder.
 - Server code has no "current workspace": the parent's id is your plugin's (a setting, a hook's argument).
 - Server code is no party: it makes and reads (`answerOf`, `archivedOf`), and deletes, renames and names a thing it
@@ -1536,9 +1596,10 @@ describe("people", () => {
 - Who wins: a party's own nearest row decides over group rows farther up; a nearer group row only raises; its own
   None takes them out here and below; an Admin row from above passes None and Private (target §11).
 - A row for a session's agents outside their session makes that session Private in the same commit.
-- Links expire (7 days by default, at most 90); `uses` is a count or `"unlimited"`; `revokeInvite({ invite,
-  removePeople })` ends one (its people's rows too with `removePeople`). `note` is only for the inviter ("for Bo"); the
-  newcomer types their own name on the link's page, which offers it.
+- Links expire (7 days by default, at most 90); `uses` is a count or `"unlimited"`; `inviteLink({ invite })` answers an
+  open link's address again (`null` for one made before links were kept); `revokeInvite({ invite, removePeople })`
+  ends one (its people's rows too with `removePeople`). `note` names the link for its Admins ("for Bo"); the newcomer
+  types their own name on the link's page, which offers the note for a one-use link.
 
 See: target [§10](target-api.md#10-people-persons-groups-invites), [§11](target-api.md#11-roles-who-may).
 
@@ -1554,9 +1615,9 @@ no second link; a refusal on its `ErrorLine`). Test: `rc-team/test/team-page.tes
 
 - An invite gives a rung (Viewer, Participant, Editor or Admin; an Admin link of more than one use makes everyone who
   opens it an Admin here: share it with care); a guest is a person with a role, nothing more.
-- `Invite { workspace, thing?, onClose }` is the built-in sheet (rung, target, uses, expiry, group, note, a preview
-  per thing of what the newcomer would see); `useInviteLinks(workspace)` lists the open links (for Admins there), as
-  the built-in `Share` does with Revoke.
+- `Invite { workspace, thing?, note?, onClose }` is the built-in sheet (a link to the place or to `thing`: name, rung,
+  and under Options uses, expiry, group); `useInviteLinks(workspace)` lists the open links (for Admins there), as the
+  built-in `Share` does with Show link and Revoke.
 
 See: target [§10](target-api.md#10-people-persons-groups-invites).
 
@@ -1616,8 +1677,8 @@ a time (`action.pending`), a refusal on its `ErrorLine`.
   party would have without its own row (`PartyInherited`) and who Private would stop (`usePrivatePreview`) are objects
   of their own, held only where a sheet shows them.
 - Offer a role on a thing only where its row says `shares` (the reader's per-thing Share, as the write checks).
-- `<Share workspace thing? />` is the built-in one with role menus, Why?, Add access for one recipient, Invite link,
-  the open links, and Private.
+- `<Share workspace thing? />` is the built-in one with role menus, Why?, Add access for one recipient, Share by link
+  (Create link, the open links), and Private.
 
 Test: `rc-team/test/team-page.test.tsx`, "the may write switch".
 
@@ -2451,8 +2512,8 @@ function textOf(entry: EntryRecord | undefined): string | undefined {
 ```
 
 - Wait on `view`, which follows each commit; `entries` pages back from it.
-- The main conversation is the agent thing's `main` (`useMainConversation(session)` on a page); subagents' keys are in
-  the agent thing's `conversations`.
+- The main conversation is the agent thing's `main`, published in the session's summary (`useMainConversation(session)`
+  on a page reads it there); subagents' keys are in the agent thing's `conversations`.
 - On the page, `<Transcript>` and `SessionComposer` (`/v1/web/transcript`) draw and write it; don't build a transcript
   of your own.
 - The feed sends Durable's shapes as `unknown()`: type them with `ConversationView` and `EntryRecord` from
@@ -3218,8 +3279,15 @@ import { messages } from "./messages.ts";
   the tool's text answer, which the model reads. The transcript draws `result` and `detail` only when the call's
   activity row is open; keep them cheap.
 - An object names what the reader knows: never an id from the arguments.
-- A call people should see without opening anything: `standalone: true`. A script's call of the tool is then also a
-  row of its own right after the script's, drawn by `callDetail`; a top-level call is a card row outside the activity.
+- A call people should see without opening anything: `standalone: true`. Its calls are then rows of their own, all
+  one look: the call's line as the steps view shows it (its words, how it failed, › to its step), and below it the
+  card's `item`, an item card (Elanor's `FileCard`): what the call made or acted on (the thing shown, the terminal, the
+  forward, the plugin, the server) and its Open. A script's call is that row right after the script's; a top-level call
+  outside the activity. Its output stays its step's. A thing's item is the transcript's `ThingItem { session, thing,
+  said, unseen }` (`/v1/web/transcript`): its kind's icon, its name as the reader sees it, `said` ("Made") and Open, or
+  `unseen` ("Made something") and "Not available" for a reader not let in on it; a script's call finds the thing in its
+  `subject` (the tool's `subject(args, outcome)`: a make's from its answer), as the board tools' `make` does
+  (`apps/p4/plugins/canvas/tool-cards.tsx`).
 - To react when a call ends while someone watches (not on a reload): `arrived(call, { side })`, once per call
   that ends without error, in each transcript of the call's conversation that watched it; no built-in card uses it now.
   (What must reach every page
@@ -3368,23 +3436,26 @@ import { TallyKind } from "./contract.ts";
 
 To let a person drag one of your things into a conversation (a row of your list onto its view: its composer takes it
 as the thing's chip), put its mention on the drag as the row's drag starts, with its address as the text other
-targets take (target §18, "Mentions on a drag"):
+targets take (target §18, "Mentions on a drag"): at the Pi's public origin once the page knows it (`usePublicHref`,
+read once in the list and handed to its rows), the page's own address meanwhile, so the drag is never held back:
 
 ```tsx
 // rc-tally/tally-row.tsx (a row of your list)
 import { mentionPart, thingMentionType } from "@earendil-works/p4/v1/mentions";
-import { useLinks } from "@earendil-works/p4/v1/web";
+import { useLinks, usePublicHref } from "@earendil-works/p4/v1/web";
 import { dragMentions } from "@earendil-works/p4/v1/web/mentions";
 import { TallyKind } from "./contract.ts";
 
   const links = useLinks();
+  const publicHref = usePublicHref(); // the list's, handed to its rows: undefined until the Pi's origin is known
   // …
   <li
     draggable
     onDragStart={(event) => {
       const target = { kind: "thing", workspace, thing: row.thing } as const;
       const mention = mentionPart(thingMentionType(TallyKind), { workspace, thing: row.thing }, row.name);
-      const address = new URL(links.href(target), location.href).href;
+      const href = links.href(target);
+      const address = publicHref?.(href) ?? new URL(href, location.href).href;
       // `from`: the workspace the drag starts in (where a mention's bytes are read, `DraggedMentions`).
       dragMentions(event.dataTransfer, { from: workspace, mentions: [mention] }, address);
       event.dataTransfer.setData("text/uri-list", address);
@@ -3405,8 +3476,9 @@ its ids kept), `apps/p4/plugins/mentions/test/worker.test.ts` (budgets, failures
 
 ### I want a composer button
 
-A button beside Send (`slot: "controls"`: voice) or in the row below the field (`slot: "footer"`: attach) in every
-composer that takes the slot, in plugin order; it gets where the composer writes and can insert at the caret.
+A button beside Send (`slot: "controls"`: voice), in the row below the field (`slot: "footer"`: attach) or a chip in
+the row under the composer's frame (`slot: "below"`: a new session's Show me around and its ideas, centred and wrapping)
+in every composer that takes the slot, in plugin order; it gets where the composer writes and can insert at the caret.
 
 ```tsx
 // rc-tally/web.tsx
@@ -3513,7 +3585,7 @@ See: [`testing.md`](testing.md).
 Page stand-ins (`/v1/testing/page`) render your page code, unchanged, in jsdom on a real page host against a server
 you seed: milliseconds a case. Test files are `*.test.tsx`, run with the register loaded first:
 `node --conditions=source --import @earendil-works/p4/v1/testing/page --test ./test/counter-view.test.tsx` (a plugin
-outside p4 installs `jsdom`, `@testing-library/dom` and `@testing-library/user-event`, p4's optional peers).
+outside Pi Roam installs `jsdom`, `@testing-library/dom` and `@testing-library/user-event`, Pi Roam's optional peers).
 
 ```tsx
 // rc-counter/test/counter-view.test.tsx
@@ -3693,7 +3765,7 @@ See: [`testing.md`](testing.md) "The rules"; target
 
 ### I want to test against a real server, with a model
 
-`testServer({ plugins })` (`/v1/testing`) starts p4's real server in the test's process on a fresh data directory,
+`testServer({ plugins })` (`/v1/testing`) starts Pi Roam's real server in the test's process on a fresh data directory,
 the built-in plugins and yours loaded, session workers forked as real processes. `host.root(fn)` runs code as the
 server; `client(principal)` is a link signed in as a person, as their page is. `person` makes a person (put into the
 workspaces `in` names) and `owner` names the machine's owner: the principals to sign in as. `testModelProvider` makes a

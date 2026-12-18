@@ -1,4 +1,4 @@
-// Session-scoped question tools. A request returns a receipt immediately; its reply is delivered separately.
+// Session-scoped requests. Tools return a receipt immediately; their replies are delivered separately.
 
 import {
 	agentTool,
@@ -7,11 +7,16 @@ import {
 	described,
 	int,
 	invalid,
+	KindName,
+	kindOfAgent,
+	map,
 	obj,
 	opt,
 	PersonId,
+	Question,
 	QuestionFields,
 	type RequestId,
+	Rung,
 	type SessionId,
 	SessionRequestPage,
 	SessionRequestReceipt,
@@ -20,24 +25,32 @@ import {
 	SessionRequestWrites,
 	str,
 	union,
+	unknown,
 	Workspace,
+	WorkspaceId,
 } from "@earendil-works/p4/v1";
-import { chord } from "@earendil-works/p4/v1/worker";
-import { conversationKey } from "./contract.ts";
+import { AskRole, chord, RoleRequestWhy, raiseAsAgents, ThingRequest } from "@earendil-works/p4/v1/worker";
 import { answered, defineTool } from "./harness-part.ts";
 
-const Request = described(str<RequestId>(), "The request id returned by ask or requests.");
+const Request = described(str<RequestId>(), "The request id returned by a request tool or `requests`.");
 
-/** Tools for asking a question, checking its status and withdrawing a pending question in `session`. */
+/** Ask a person for a decision, then read or withdraw requests raised by this session. */
 export function requestTools(session: SessionId) {
-	return [askTool(session), requestsTool(session), withdrawTool(session)];
+	return [
+		askTool(),
+		askRoleTool(),
+		requestThingTool(),
+		requestSchemaTool(session),
+		requestsTool(session),
+		withdrawTool(session),
+	];
 }
 
-function askTool(session: SessionId) {
+function askTool() {
 	return defineTool({
 		name: agentTool(Workspace.name, "ask"),
 		description:
-			"Asks a person a question in this session. Returns a receipt immediately. You can continue working while the request is open. " +
+			"Asks people in this session a question. Returns a receipt immediately. You can continue working while the request is open. " +
 			"An answer comes to this conversation and is visible to anyone who can read it.",
 		parameters: obj({
 			...QuestionFields,
@@ -47,21 +60,76 @@ function askTool(session: SessionId) {
 			),
 		}),
 		structuredOutputSchema: SessionRequestReceipt,
-		execute: async ({ why, to, ...input }, api, context) =>
+		execute: async ({ why, to, ...input }, _api, context) =>
+			answered(
+				await raiseAsAgents(Question, { input, why: why ?? "", ...(to === undefined ? {} : { to }) }, context),
+			),
+	});
+}
+
+function askRoleTool() {
+	return defineTool({
+		name: agentTool(Workspace.name, "ask-role"),
+		description:
+			"Asks the Admins of a workspace above this session to set its agents' role there, even if they already hold " +
+			"that role or a higher one. Returns immediately; no authority changes until a person approves. A new or changed " +
+			"grant makes the session Private. A pending ask for the same workspace and role is reused.",
+		parameters: obj({
+			workspace: described(WorkspaceId, "An ancestor's `workspace` from `workspaces`, strictly above this session."),
+			role: described(Rung, "The role the session's agents should have there."),
+			why: described(RoleRequestWhy, "Why the session's agents should have that role there."),
+		}),
+		structuredOutputSchema: SessionRequestReceipt,
+		execute: async ({ workspace, role, why }, _api, context) =>
+			answered(await raiseAsAgents(AskRole, { workspace, input: { role }, why }, context)),
+	});
+}
+
+const RequestedKind = described(KindName, "The kind or interface name of the thing you need.");
+
+function requestSchemaTool(session: SessionId) {
+	return defineTool({
+		name: agentTool(Workspace.name, "request-schema"),
+		description:
+			`Returns the JSON Schema of \`prefill\` for ${agentTool(Workspace.name, "request")} with this \`kind\`. ` +
+			"An interface accepts only a suggested name.",
+		parameters: obj({ kind: RequestedKind }),
+		structuredOutputSchema: map(unknown()),
+		replay: "safe",
+		execute: async ({ kind }, _api, context) =>
 			answered(
 				await chord(async (ctx) => {
-					const writes = await ctx.get(SessionRequestWrites, { session });
-					return writes.raise(
-						{
-							input,
-							why: why ?? "",
-							...(to === undefined ? {} : { to }),
-							origin: { conversation: conversationKey(api.conversationId), toolCall: api.callId },
-							invocation: String(api.taskId),
-						},
-						ctx,
-					);
+					const requests = await ctx.get(SessionRequests, { session });
+					return requests.requestSchema({ kind: kindOfAgent(kind) ?? kind }, ctx);
 				}, context),
+			),
+	});
+}
+
+function requestThingTool() {
+	return defineTool({
+		name: agentTool(Workspace.name, "request"),
+		description:
+			"Asks a person who can make a thing in a workspace to make one for you, for example when it needs their " +
+			`sign-in. Call ${agentTool(Workspace.name, "request-schema")} first and prefill the name and known public ` +
+			"settings for the person to review. " +
+			"Never include credentials, sign-in handles or secrets. Returns immediately. After approval, check `things`.",
+		parameters: obj({
+			kind: RequestedKind,
+			prefill: opt(
+				described(ThingRequest.prefill, "Editable suggestions matching `request_schema`. Omit unknown fields."),
+			),
+			workspace: opt(described(WorkspaceId, "A `workspaces` row's `workspace`. Defaults to this session.")),
+			why: described(str({ max: 4000 }), "Why you need the thing."),
+		}),
+		structuredOutputSchema: SessionRequestReceipt,
+		execute: async ({ kind, workspace, why, ...suggestions }, _api, context) =>
+			answered(
+				await raiseAsAgents(
+					ThingRequest,
+					{ workspace, input: { kind: kindOfAgent(kind) ?? kind, ...suggestions }, why },
+					context,
+				),
 			),
 	});
 }
@@ -100,7 +168,7 @@ function requestsTool(session: SessionId) {
 function withdrawTool(session: SessionId) {
 	return defineTool({
 		name: agentTool(Workspace.name, "withdraw"),
-		description: "Closes a question this session raised if it is still open. Returns the current status.",
+		description: "Closes a request this session raised if it is still open. Returns the current status.",
 		parameters: obj({ request: Request }),
 		structuredOutputSchema: SessionRequestReceipt,
 		execute: async ({ request }, _api, context) =>

@@ -1,5 +1,5 @@
 // The coding plugin's web facet (target §5, §20): the project kind's look and the coding app, a global app, with its
-// rail's own sections (Pinned, Places). Pi opens with the app from the plugin's starter pass.
+// rail's own sections (Inbox, Pinned, Places). Pi opens with the app from the plugin's starter pass.
 
 import { defineFacet, Pi, Translations } from "@earendil-works/p4/v1";
 import { DocumentKind } from "@earendil-works/p4/v1/markdown-documents";
@@ -17,7 +17,6 @@ import {
 	Recommended,
 	workspacePage,
 } from "@earendil-works/p4/v1/web";
-import { SessionParts } from "@earendil-works/p4/v1/web/transcript";
 import { codingRoute, SETTINGS } from "./app-route.ts";
 import { CodingAppView } from "./coding-app.tsx";
 import { codingCommands, NewSessionHold } from "./commands.tsx";
@@ -31,12 +30,13 @@ import {
 	SessionFrame,
 	StartComposer,
 } from "./contract.web.ts";
-import { loadoutPart } from "./loadout-pane.tsx";
+import { FirstSendsHold } from "./first-sends.tsx";
 import { messages } from "./messages.ts";
 import { paneCommands } from "./pane-commands.tsx";
 import { codingPlugin } from "./plugin.ts";
 import { ProjectMake } from "./project-make.tsx";
 import { ProjectScreen } from "./project-screen.tsx";
+import { InboxSection } from "./rail-inbox.tsx";
 import { railKeys } from "./rail-keys.ts";
 import { PinnedSection } from "./rail-pinned.tsx";
 import { RailRowViewImpl } from "./rail-row-view.tsx";
@@ -44,7 +44,7 @@ import { PlacesSection } from "./rail-sections.tsx";
 import { RailViewImpl } from "./rail-view.tsx";
 import { composeActions, composeRows, composeSections } from "./registries.ts";
 import { PlacedSessionFrame } from "./session-frame.tsx";
-import { SessionRowMark, SessionTime } from "./session-rows.tsx";
+import { preholdSession, SessionRowMark, SessionTime } from "./session-rows.tsx";
 import { StartComposerImpl } from "./start-composer.tsx";
 
 export default defineFacet((host, self) => {
@@ -67,11 +67,13 @@ export default defineFacet((host, self) => {
 		settingsPiece: SETTINGS,
 	});
 	self.contribute(CodingRailSections, [
+		{ id: codingPlugin.id("inbox"), order: 4, section: InboxSection },
 		{ id: codingPlugin.id("pinned-section"), order: 10, section: PinnedSection },
 		{ id: codingPlugin.id("places"), order: 50, section: PlacesSection },
 	]);
-	self.contribute(CodingRailRows, [{ kind: SessionWorkspace.name, mark: SessionRowMark, line: SessionTime }]);
-	self.contribute(SessionParts, [loadoutPart]);
+	self.contribute(CodingRailRows, [
+		{ kind: SessionWorkspace.name, mark: SessionRowMark, line: SessionTime, prehold: preholdSession },
+	]);
 	self.contribute(Components, [
 		componentOf(RailView, RailViewImpl),
 		componentOf(RailRowView, RailRowViewImpl),
@@ -97,5 +99,7 @@ export default defineFacet((host, self) => {
 	paneCommands(self);
 	railKeys(self);
 	pageHold(self, NewSessionHold);
+	// The start screen's first messages, sent by the page: the person may leave the screen while they go.
+	pageHold(self, FirstSendsHold);
 	self.contribute(Translations, messages.translations);
 });

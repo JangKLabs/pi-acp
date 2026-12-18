@@ -2,7 +2,8 @@
 // read at each call over the last judged discovery's rows. A read or an outline takes the rows alone: one doc by its
 // name, nothing of the Plugins page's state. A list reads that state once, by the control plugin's one rule
 // (`entryState`) over the plugins view's marks, failures, applied folders, owed changes and switch projection as they
-// are now. Paths on This device go only to a session whose agents hold Work there, asked at each call.
+// are now. Paths on This device go only to a session whose agents hold Work there, asked at each call. The docs tools
+// kind's switches are the harness's (`serveToolSwitches`).
 
 import {
 	allow,
@@ -13,12 +14,20 @@ import {
 	type FollowAttach,
 	type P4Principal,
 } from "@earendil-works/p4/v1";
+import { switchesValue } from "@earendil-works/p4/v1/harness";
 import { ServerRuntime } from "@earendil-works/p4/v1/server";
 import { agentsHoldWork, entryState } from "@earendil-works/p4/v1/server/control";
+import { serveToolSwitches } from "@earendil-works/p4/v1/server/harness";
+import { DOCS_SWITCHES, DocsToolsKind } from "./contract.ts";
 import { type FoundPlugins, listDocs, outlineDoc, readDoc } from "./docs-found.ts";
 import { Docs } from "./own.ts";
+import { docsPlugin } from "./plugin.ts";
+
+/** The docs tools' switches, a value per thing (`switchesValue`). */
+const DocsSwitches = docsPlugin.thingValue(DocsToolsKind, "switches", switchesValue(DOCS_SWITCHES));
 
 export default defineFacet((host) => {
+	serveToolSwitches(host, DocsToolsKind, DOCS_SWITCHES, DocsSwitches);
 	host.serve(
 		Docs,
 		(_params, _principal, { session }, self) => {

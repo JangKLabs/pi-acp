@@ -9,11 +9,12 @@ import type {
 	Context,
 	KindName,
 	MessageData,
+	RowAccess,
 	SessionId,
 	ThingId,
 	WorkspaceId,
 } from "@earendil-works/p4/v1";
-import { type Links, plugin } from "@earendil-works/p4/v1/web";
+import { type Links, type PreHold, plugin } from "@earendil-works/p4/v1/web";
 import type { ComponentType } from "react";
 import { codingPlugin } from "./plugin.ts";
 import type { RailModel } from "./rail-model.ts";
@@ -32,6 +33,11 @@ export type {
 	RowMenu,
 } from "./rail-model.ts";
 
+/** How the reader stands at a place a rail row shows: a children list's, its own access apart (`RailRow.access`). */
+export type RowPresence =
+	| Exclude<ChildPresence, { readonly kind: "present" }>
+	| Omit<Extract<ChildPresence, { readonly kind: "present" }>, "access">;
+
 /**
  * What a rail row is: a workspace (a level row or a session), or, in the things view, a thing listed at a level
  * (`workspace`: that level; `from`: where it comes from, `null` living there; `letIn: false` a row the reader only
@@ -45,7 +51,12 @@ export type RailRow =
 			readonly workspaceKind: KindName;
 			readonly name: string;
 			readonly path: readonly WorkspaceId[];
-			readonly presence: ChildPresence;
+			readonly presence: RowPresence;
+			/**
+			 * The place's own access (`RowAccess`: Private, how many it gives a role itself), as its level's children list
+			 * shows it; `undefined` where none says it: an inert place, a session a Selection lists (Pinned).
+			 */
+			readonly access: RowAccess | undefined;
 	  }
 	| {
 			readonly kind: "thing";
@@ -68,7 +79,7 @@ export type RailRow =
 	  };
 
 /**
- * A group of the rail, in order: Pinned, the tree of places, a plugin's own. `section` draws it from the rail's model
+ * A group of the rail, such as Inbox, Pinned or the tree of places. `section` draws it from the rail's model
  * (a plugin's section draws rows with `RailRowView`, so they open and have the row menu) and holds what it draws: the
  * rail stays mounted for the app's whole life (a phone's drawer keeps it while closed), so what a section holds stays
  * held and its drawer reopens with nothing sent. `model.level(held)` gives every row: the tree alone leaves out
@@ -79,7 +90,7 @@ export type CodingRailSection = {
 	readonly id: string;
 	/** Its heading, drawn above it whatever it draws; none: no heading (Pinned draws its own, only with pins). */
 	readonly title?: MessageData;
-	/** Its slot: Pinned 10, Places 50; ties in plugin order. */
+	/** Its slot: Inbox 4, Pinned 10, Places 50; ties in plugin order. */
 	readonly order: number;
 	/** Draws the section; `root` is the place the rail is drawn from (an Opens with's place, else Pi). */
 	readonly section: ComponentType<{ readonly root: WorkspaceId; readonly model: RailModel }>;
@@ -130,6 +141,11 @@ export type CodingRailRow = {
 	readonly line?: ComponentType<{ readonly row: RailRow }>;
 	/** Menu items for rows of this kind. */
 	readonly actions?: readonly RailAction[];
+	/**
+	 * What a press on a row of this kind holds ahead of the screen its link opens (`preHold`, which lingers until the
+	 * screen takes it): called on the press, before its click, beside the rail's own hold of the row's place.
+	 */
+	readonly prehold?: (row: RailRow, preHold: PreHold) => void;
 };
 
 /** Every plugin's row looks by kind: the first in plugin order wins a kind, a second is reported. */

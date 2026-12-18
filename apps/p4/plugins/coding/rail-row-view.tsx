@@ -13,12 +13,14 @@ import {
 	KeyboardArrowDownIcon,
 	useMessages,
 	useMessageText,
+	usePreHold,
 } from "@earendil-works/p4/v1/web";
 import { dragMentions } from "@earendil-works/p4/v1/web/mentions";
-import { type ComponentType, type DragEvent, memo, type ReactNode, useMemo, useRef } from "react";
+import { type ComponentType, type DragEvent, memo, type ReactNode, useCallback, useMemo, useRef } from "react";
 import type { RailRow } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import styles from "./rail.module.css";
+import { RailAccess } from "./rail-access.tsx";
 import { RowActions } from "./rail-menu.tsx";
 import type { LevelSource, RailMenus, RailModel, RowLook } from "./rail-model.ts";
 import { useFailure } from "./session-rows.tsx";
@@ -32,12 +34,16 @@ export function RailRowViewImpl({ row, model }: { readonly row: RailRow; readonl
 	const opening = model.state.useOpening(row.workspace);
 	const opens = model.opensIn(row, own);
 	const look = model.look(row);
+	const preHold = usePreHold();
+	// A press, before its click: what the row's screen holds first is asked for already.
+	const press = useCallback(() => model.press(row, preHold), [model, row, preHold]);
 	return (
 		<RowLine
 			Line={look.line}
 			Mark={look.mark}
 			appIcon={opens?.icon}
 			appTitle={opens?.title}
+			address={model.addressOf}
 			href={model.linkOf(row)}
 			// The look's parts, not the look object (new per call): the line stays memoized.
 			kindIcon={look.icon.kind === "kind" ? look.icon.component : undefined}
@@ -46,6 +52,7 @@ export function RailRowViewImpl({ row, model }: { readonly row: RailRow; readonl
 			mention={model.mentionOf(row)}
 			// An inert place's level always shows below it.
 			open={row.kind === "workspace" && (row.presence.kind === "inert" || opening !== "folded")}
+			press={press}
 			row={row}
 			rowIcon={look.icon.kind === "row" ? look.icon.component : undefined}
 			selected={selected}
@@ -59,6 +66,7 @@ export function RailRowViewImpl({ row, model }: { readonly row: RailRow; readonl
 const RowLine = memo(function RowLine({
 	row,
 	href,
+	address,
 	rowIcon,
 	kindIcon,
 	Line,
@@ -72,9 +80,12 @@ const RowLine = memo(function RowLine({
 	menus,
 	mention,
 	source,
+	press,
 }: {
 	readonly row: RailRow;
 	readonly href: string;
+	readonly press: () => void;
+	readonly address: RailModel["addressOf"];
 	readonly mention: MentionPart | undefined;
 	readonly rowIcon: ComponentType<{ readonly row: RailRow }> | undefined;
 	readonly kindIcon: ComponentType | undefined;
@@ -120,29 +131,44 @@ const RowLine = memo(function RowLine({
 		<RowActions
 			Icon={SheetIcon}
 			link={link}
+			lead={lead}
+			away={opensIn !== undefined}
 			end={<RowEnd Line={Line} row={row} source={source} />}
 			menus={menus}
 			row={row}
 			status={Mark === undefined ? undefined : <Mark row={row} />}
 		>
-			{lead}
-			<SideNavigation.Link
-				active={selected}
-				ref={link}
-				className={styles.link}
-				href={href}
-				onDragStart={mention === undefined ? undefined : (event) => dragRow(event, row, mention, href)}
-				// The mark's span is hidden from assistive technology: the link says where it opens.
-				aria-description={description}
-				iconEnd={
-					AppIcon === undefined || opensIn === undefined ? undefined : <OpensIn Icon={AppIcon} label={opensIn} />
-				}
-				{...marker}
-			>
-				<span className={styles.name} data-coding-row-name="">
-					{row.name}
-				</span>
-			</SideNavigation.Link>
+			{(events) => (
+				<SideNavigation.Link
+					{...events}
+					active={selected}
+					ref={link}
+					className={styles.link}
+					href={href}
+					onDragStart={mention === undefined ? undefined : (event) => dragRow(event, row, mention, address(href))}
+					// The primary button's or a touch's press: the click that follows opens the row.
+					onPointerDown={(event) => {
+						events.onPointerDown?.(event);
+						if (event.button === 0) press();
+					}}
+					// The mark's span is hidden from assistive technology: the link says where it opens.
+					aria-description={description}
+					iconEnd={
+						AppIcon === undefined || opensIn === undefined ? undefined : (
+							<OpensIn Icon={AppIcon} label={opensIn} />
+						)
+					}
+					{...marker}
+				>
+					{/* The name, then the place's own access right after it (a lock, people), never pushed off by a long name. */}
+					<span className={styles.nameLine}>
+						<span className={styles.name} data-coding-row-name="">
+							{row.name}
+						</span>
+						{row.kind === "workspace" && row.access !== undefined ? <RailAccess access={row.access} /> : null}
+					</span>
+				</SideNavigation.Link>
+			)}
 		</RowActions>
 	);
 });
@@ -179,10 +205,9 @@ function leadOf(
 
 /**
  * Puts `row`'s mention on a drag of its link starting (target §18, "Mentions on a drag"): a conversation's view takes it
- * as a chip; any other target its full address, as text and as a link.
+ * as a chip; any other target its full `address` (`RailModel.addressOf`), as text and as a link.
  */
-function dragRow(event: DragEvent, row: RailRow, mention: MentionPart, href: string): void {
-	const address = new URL(href, location.href).href;
+function dragRow(event: DragEvent, row: RailRow, mention: MentionPart, address: string): void {
 	dragMentions(event.dataTransfer, { from: row.workspace, mentions: [mention] }, address);
 	event.dataTransfer.setData("text/uri-list", address);
 }

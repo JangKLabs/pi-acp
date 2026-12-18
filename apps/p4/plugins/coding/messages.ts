@@ -1,6 +1,9 @@
 // The coding plugin's texts people see: the project kind's titles, the app's screens and the refusals people cause.
 
+import { formatNumber, formatTime } from "@earendil-works/p4/v1";
 import { codingPlugin } from "./plugin.ts";
+
+const WHEN: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 
 /** The coding plugin's texts, by key. */
 export const messages = codingPlugin.messages({
@@ -68,6 +71,19 @@ export const messages = codingPlugin.messages({
 			single ? `Inbox, ${count} request waiting` : `Inbox, ${count} requests waiting`,
 		inboxBadgeOverflow: "99+",
 		inboxWaiting: "Waiting for me",
+		inboxHistory: "History",
+		inboxAnswered: "You answered",
+		inboxAnsweredBy: (name: string) => `Answered by ${name}`,
+		inboxResolved: "Resolved",
+		inboxDeclined: "Declined",
+		inboxYouDeclined: "You declined",
+		inboxDeclinedBy: (name: string) => `Declined by ${name}`,
+		inboxExpired: "Expired",
+		inboxWithdrawn: "Withdrawn",
+		inboxClosed: "Closed",
+		inboxTime: (at: number) => formatTime(at, WHEN),
+		inboxClosedAt: (at: number) => `Closed ${formatTime(at, WHEN)}`,
+		inboxResponses: (count: number, total: number) => `${formatNumber(count)} of ${formatNumber(total)} responded`,
 		inboxEmpty: "No requests are waiting for you.",
 		inboxUnavailable: "The Inbox is unavailable.",
 		inboxLoadFailed: "Couldn't load the Inbox.",
@@ -75,19 +91,9 @@ export const messages = codingPlugin.messages({
 		inboxRetry: "Retry",
 		inboxMore: "Load more",
 		inboxBack: "Back to Inbox",
+		requestOpenConversation: "Open conversation",
 		requestUnavailable: "This request is unavailable.",
 		requestLoadFailed: "Couldn't load the request.",
-		requestWaiting: "Waiting for an answer",
-		requestAnswered: "You already answered",
-		requestExpired: "Expired",
-		requestSettled: "Settled",
-		requestReadOnly: "Unavailable to answer",
-		requestOtherType: "You can't answer this type of request from the Inbox yet.",
-		requestAnswer: "Your answer",
-		requestSendAnswer: "Send answer",
-		requestSendingAnswer: "Sending answer…",
-		requestAnswerFailed: "Couldn't send your answer. Check the request and try again.",
-		requestInvalidAnswer: "Enter an answer of 1 to 4,000 characters or select one of the offered answers.",
 		// The rail's top row.
 		new: "New",
 		searchSessions: "Search sessions",
@@ -114,6 +120,8 @@ export const messages = codingPlugin.messages({
 		// An open place whose sessions all show in the Pinned section, in its rows' place.
 		inPinned: (count: number) => (count === 1 ? "1 session in Pinned" : `${count} sessions in Pinned`),
 		restore: "Restore",
+		// An archived row's click, for assistive technology.
+		restoreAndOpen: "Restores and opens it",
 		archivedIn: (place: string) => `in ${place}`,
 		deleteArchived: (name: string) => `Delete ${name}`,
 		// The rail's things (things on): a level's group's name below the root, for assistive technology (the root's
@@ -187,34 +195,23 @@ export const messages = codingPlugin.messages({
 		unseen: "New",
 		// The "+" adding a view to a session's area (`add-view.tsx`).
 		addView: "Add a view",
-		loadoutCanUse: "Can use",
-		loadoutHere: "Here",
-		loadoutFrom: (place: string) => `From ${place}`,
-		loadoutEnabledCount: (enabled: number, total: number) => `${enabled} of ${total} enabled`,
-		loadoutInherited: "Inherited",
-		loadoutNoTools: "No coding tools apply here.",
-		loadoutUseInherited: "Use inherited settings",
-		loadoutUseInheritedTitle: "Use inherited Coding tools?",
-		loadoutUseInheritedNote: "This removes the Coding tools override for this session.",
-		loadoutMcp: "MCP servers",
-		loadoutMcpNote: "Tools from other services the agent can call.",
-		loadoutMcpFromHere: "From here",
-		loadoutMcpFromFile: "From a file",
-		loadoutMcpNone: "No MCP servers apply here.",
-		loadoutMcpNew: "New MCP server here",
-		loadoutMcpNewTitle: "New MCP server",
-		loadoutMcpEditSource: (place: string) => `Edit in ${place}`,
-		loadoutMcpDisable: (name: string) => `Disable ${name} here`,
-		loadoutMcpEnable: (name: string) => `Enable ${name} here`,
-		loadoutMcpTools: (count: number) => (count === 1 ? "1 tool" : `${count} tools`),
 		// Things · N in a session's header (`session-things.tsx`).
 		sessionThings: (count: number) => `Things · ${count}`,
 		sessionThingsTitle: "This session's things",
 		// The tip of the recall button beside a tab group's "+" (`recall-things.tsx`): the things it holds.
 		thingsNotShown: (count: number) => (count === 1 ? "1 thing not shown" : `${count} things not shown`),
-		// Who else is here, in a session's header (`session-here.tsx`).
+		// Who is in the session, its chip above the composer (`session-here.tsx`): the words, then its label naming the
+		// people here.
+		hereRest: (count: number) => `+ ${formatNumber(count)} others`,
+		accessCount: (count: number) => `${formatNumber(count)} with access`,
 		hereNamed: (names: string, count: number) => (count === 1 ? `${names} is here` : `${names} are here`),
 		hereMore: (count: number) => `${count} more`,
+		// A place's own access, in the session's chip label and the rail's mark (`access.ts`).
+		accessPrivate: "Private",
+		accessShared: (count: number) =>
+			count === 1 ? "Shared with 1 person or group" : `Shared with ${count} people or groups`,
 		hereShare: "Share",
+		// The chip's label while the reader is alone and the session gives nobody a role (its stand-in).
+		hereShareSession: "Invite people to this session",
 	},
 });

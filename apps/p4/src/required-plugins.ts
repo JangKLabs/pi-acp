@@ -54,7 +54,9 @@ export function requiredPlugins(
 ): RequiredPlugins {
 	const names = new Map<PluginName, RequiredWhy>();
 	for (const name of BASE_REQUIRED.keys()) if (!omitted.has(name)) names.set(name, BY_BASE);
-	for (const [name, origin] of policy.required) if (!names.has(name)) names.set(name, { kind: "admin", origin });
+	const { origin } = policy.required;
+	if (origin !== undefined)
+		for (const name of policy.required.names) if (!names.has(name)) names.set(name, { kind: "admin", origin });
 	return { names, rootSet, omitted };
 }
 
@@ -85,7 +87,7 @@ export class RequiredRefused extends Error {
 	readonly problems: readonly string[];
 
 	constructor(problems: readonly string[]) {
-		super(`p4: ${problems.join("; ")}`);
+		super(`pi-roam: ${problems.join("; ")}`);
 		this.name = "RequiredRefused";
 		this.problems = problems;
 	}
@@ -101,7 +103,7 @@ export class RequiredRefused extends Error {
  */
 export function requiredVerdict(
 	required: RequiredPlugins,
-	snapshot: SelectionSnapshot,
+	snapshot: Pick<SelectionSnapshot, "discovery" | "verdicts">,
 	policy: Pick<PluginPolicy, "deny">,
 	scope: RequiredScope,
 ): RequiredVerdict {
@@ -176,8 +178,9 @@ function checked(
 	set: ReadonlyMap<PluginName, RequiredWhy>,
 	rootSet: RequiredPlugins["rootSet"],
 ): string | undefined {
-	const denied = policy.deny.get(name);
-	if (denied !== undefined) return `${requiredText(name, why, set)}, which ${configSourceText(denied)} denies`;
+	const { names, origin } = policy.deny;
+	if (origin !== undefined && names.has(name))
+		return `${requiredText(name, why, set)}, which ${configSourceText(origin)} denies`;
 	const holder = held.chosen.get(name);
 	// An admin's required name counts only from Pi's shipped plugins or an admin's source, never an owner's copy.
 	const source = holder === undefined ? undefined : rootSet.sourceOf(holder.candidate.plugin).kind;
@@ -238,7 +241,10 @@ function sourceText(source: Extract<PluginSource, { kind: "admin" }>): string {
  * root set says each plugin and problem came from (their listing root and link), never by a folder's name: an owner's
  * folder of the old link's name supplies nothing of the admin's.
  */
-function adminSourceProblems(snapshot: SelectionSnapshot, rootSet: RequiredPlugins["rootSet"]): string[] {
+function adminSourceProblems(
+	snapshot: Pick<SelectionSnapshot, "discovery" | "verdicts">,
+	rootSet: RequiredPlugins["rootSet"],
+): string[] {
 	const problems: string[] = [];
 	const supplied = new Set<string>();
 	for (const problem of snapshot.discovery.problems) {
@@ -269,7 +275,10 @@ function anyBaseListed(held: Holders, omitted: ReadonlySet<PluginName>): boolean
 }
 
 /** The shipped root lists none of Pi's plugins: its folder, and what discovery found wrong in it. */
-function shippedProblems(snapshot: SelectionSnapshot, rootSet: RequiredPlugins["rootSet"]): string[] {
+function shippedProblems(
+	snapshot: Pick<SelectionSnapshot, "discovery">,
+	rootSet: RequiredPlugins["rootSet"],
+): string[] {
 	const reasons = snapshot.discovery.problems
 		.filter((problem) => rootSet.problemSource(problem)?.kind === "shipped")
 		.map(({ path, error }) => `${path}: ${error}`);
@@ -337,5 +346,5 @@ export function requiredFailed(
 		problems.push(line);
 		lines.push(line);
 	}
-	return new RequiredFailed(problems, `p4: ${lines.join("; ")}`, error);
+	return new RequiredFailed(problems, `pi-roam: ${lines.join("; ")}`, error);
 }

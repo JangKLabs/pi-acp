@@ -9,8 +9,7 @@ const CLOCK: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", 
 const WEEKDAY: Intl.DateTimeFormatOptions = { weekday: "long" };
 const DAY: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
 const DAY_IN_YEAR: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
-// The figures' numbers: tokens short (980, 9.3K, 128K, 1.1M), whole dollars ($12, $1.2K), an exact amount ($12.40,
-// $0.031), a share (99%).
+// The figures' numbers: tokens short (980, 9.3K, 128K, 1.1M), dollars ($0.031, $12.40, $100, $1.2K), a share (99%).
 const TOKENS: Intl.NumberFormatOptions = {
 	notation: "compact",
 	maximumFractionDigits: 1,
@@ -111,6 +110,22 @@ export const messages = transcriptPlugin.messages({
 		arguments: "Arguments",
 		ranScript: "Ran a script",
 		runningScript: "Running a script",
+		questionAsked: "Agent asked a question",
+		questionAsking: "Asking a question",
+		roleAsked: "Agent asked for a role",
+		roleAsking: "Asking for a role",
+		thingRequested: "Agent asked for a thing",
+		thingRequesting: "Asking for a thing",
+		questionReply: "Question reply",
+		questionResolved: "Question answered",
+		questionDeclined: "Question declined",
+		questionExpired: "Question expired",
+		questionClosed: "Question closed",
+		requestReply: "Request update",
+		requestStatusResolved: "Request resolved",
+		requestStatusDeclined: "Declined",
+		requestStatusExpired: "Expired",
+		requestStatusClosed: "Closed",
 		ranScripts: (count: number) => (count === 1 ? "Ran a script" : `Ran ${count} scripts`),
 		scriptCalls: (count: number, failed: number) =>
 			`${count === 1 ? "1 call" : `${count} calls`}${failed === 0 ? "" : `, ${failed} failed`}`,
@@ -139,6 +154,14 @@ export const messages = transcriptPlugin.messages({
 		message: "Message",
 		placeholder: "Message Pi…",
 		placeholderTo: (name: string) => `Message ${name}…`,
+		// The composer's field in chat mode: its messages go to the people here.
+		placeholderChat: "Message the people here… @Pi asks Pi",
+		// Chat mode's switch beside Attach (`chat-toggle.tsx`): its name, and its tooltip on and off.
+		chatMode: "Chat mode",
+		chatModeOn: "Chat mode on: messages go to the people here. Mention @Pi to ask Pi.",
+		chatModeOff: "Chat mode off: messages go to Pi.",
+		// Below a chat message in the transcript: said to the people here, not to Pi.
+		chatMessage: "Chat",
 		// Above the composer's field while some model is offered here and none is chosen.
 		noModelChosen: "No model is chosen",
 		// The action of the notice above the composer while no model answers: it opens the model picker.
@@ -149,10 +172,15 @@ export const messages = transcriptPlugin.messages({
 		// Send's menu: how the message reaches an agent that is working (at its next step, or once its run ended).
 		steer: "Steer",
 		queue: "Queue",
+		// Send's menu with chat mode: the message the other way from the mode's.
+		sendToPi: "Send to Pi",
+		sendToPeople: "Send to people",
 		stop: "Stop",
 		/** The composer's keys as the keys editor lists them (`composer-keys.ts`). */
 		sendCommand: "Send message",
 		queueCommand: "Queue message",
+		sendOtherCommand: "Send to Pi in chat mode, to people otherwise",
+		chatModeCommand: "Turn chat mode on or off",
 		stopCommand: "Stop the agent",
 		// The command menu's commands (`menu-commands.tsx`).
 		stopRun: "Stop run",
@@ -264,6 +292,15 @@ export const messages = transcriptPlugin.messages({
 		pictureActions: "Actions",
 		pictureDownload: "Download",
 		pictureOpen: "Open in tab",
+		/** An answer's path a press found naming nothing: its tooltip. */
+		/** A path's chip pressed: several entries end in it, or none. */
+		pathChoose: "Which one?",
+		pathNotFound: (path: string, folder: string) => `Nothing named ${path} in ${folder} or below.`,
+		pathNotThere: (path: string) => `${path} isn't there.`,
+		pathPartial: "The folder is large: the search may have missed some.",
+		/** A thing's item card (`ThingItem`): its button, and its words for a reader not let in on it. */
+		itemOpen: (name: string) => `Open ${name}`,
+		itemNotAvailable: "Not available",
 		pictureClose: "Close",
 		picturePrevious: "Previous image",
 		pictureNext: "Next image",
@@ -299,11 +336,10 @@ export const messages = transcriptPlugin.messages({
 		cacheMissed: "Not cached",
 		cacheConversation: "This conversation",
 		share: (share: number) => formatNumber(share, PERCENT),
-		/** What the conversation cost, whole dollars: "$0", "<$1", "$12", "$1.2K". */
-		costFigure: (amount: number) =>
-			amount > 0 && amount < 1
-				? `<${formatNumber(1, DOLLARS)}`
-				: formatNumber(amount, amount < 1000 ? DOLLARS : KILODOLLARS),
+		costLessThan: (amount: number) => `<${formatNumber(amount, CENTS)}`,
+		costCents: (amount: number) => formatNumber(amount, CENTS),
+		costDollars: (amount: number) => formatNumber(amount, DOLLARS),
+		costCompact: (amount: number) => formatNumber(amount, KILODOLLARS),
 		costFigureName: (amount: number) => `Cost of this conversation: ${exactDollars(amount)}`,
 		costName: "Cost",
 		costTitle: "Cost, this conversation",
@@ -317,3 +353,11 @@ export const messages = transcriptPlugin.messages({
 		noFigure: "–",
 	},
 });
+
+/** The footer's short cost. Switch to whole dollars when rounding to cents would first show $100.00. */
+export function costFigure(t: ReturnType<typeof messages.in>, amount: number): string {
+	if (amount > 0 && amount < 0.01) return t("costLessThan", 0.01);
+	if (amount < 99.995) return t("costCents", amount);
+	if (amount < 1_000) return t("costDollars", amount);
+	return t("costCompact", amount);
+}
