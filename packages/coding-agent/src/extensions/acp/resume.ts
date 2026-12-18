@@ -21,6 +21,7 @@ function sessionOptionKey(options?: AcpSessionOptions): string[] | undefined {
 		options?.config?.thought_level ?? "",
 		options?.systemPromptAppend ?? "",
 		...(options?.thinkingLevels ?? []),
+		...(options?.images ? ["images"] : []),
 	];
 	return values.some(Boolean) ? values : undefined;
 }

@@ -18,7 +18,9 @@ let count = 0;
 for await (const line of createInterface({input:process.stdin})) {
 	const {id, method, params} = JSON.parse(line);
 	if (method === "initialize") {
-		reply(id, {protocolVersion:2, info:{name:"fixture",version:"1"}, capabilities:{session:{resume:{},mcp:{acp:{}}}}});
+		reply(id, {protocolVersion:2, info:{name:"fixture",version:"1"}, capabilities:{session:{
+			resume:{}, mcp:{acp:{}}, ...(scenario === "images" && {prompt:{image:{}}}),
+		}}});
 	} else if (method === "session/new" || method === "session/resume") {
 		trace({setup:method, meta:params._meta?.antigravity});
 		reply(id, { ...(method === "session/new" && { sessionId }), configOptions: configOptions() });
@@ -31,7 +33,7 @@ for await (const line of createInterface({input:process.stdin})) {
 	} else if (method === "session/prompt") {
 		const messageId = `input-${++count}`;
 		const input = params.prompt[0].text;
-		trace({prompt:input});
+		trace(params.prompt.some((block) => block.type === "image") ? {blocks:params.prompt} : {prompt:input});
 		reply(id, {messageId});
 		update("user_message", {messageId,content:params.prompt});
 		update("state_update", {state:"running"});

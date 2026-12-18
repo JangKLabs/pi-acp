@@ -13,7 +13,10 @@ export interface AcpSessionOptions {
 	config?: { mode?: string; thought_level?: string };
 	systemPromptAppend?: string;
 	thinkingLevels?: readonly ModelThinkingLevel[];
+	images?: boolean;
 }
+
+export type AcpPrompt = Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
 
 export interface Launch {
 	command: string;
@@ -63,10 +66,11 @@ interface AcpClient {
 
 interface AcpSession {
 	readonly resumableId?: string;
+	readonly imagePrompts?: boolean;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
 	configure?(options: SendRequestOptions, thinkingLevel?: ModelThinkingLevel): Promise<void>;
 	prompt(
-		text: string,
+		prompt: AcpPrompt,
 		response: AcpResponse,
 		onLate?: LateAnswer,
 		signal?: AbortSignal,
@@ -147,7 +151,7 @@ export class AcpConnection {
 	}
 
 	async prompt(
-		text: string,
+		prompt: AcpPrompt,
 		response: AcpResponse,
 		onDispatch: () => void,
 		signal?: AbortSignal,
@@ -158,6 +162,8 @@ export class AcpConnection {
 		const session = await raceWithAbortSignal(this.ready, signal);
 		signal?.throwIfAborted();
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
+		if (!session.imagePrompts && prompt.some((block) => block.type === "image"))
+			throw new Error("ACPv2 agent did not advertise image prompts");
 		if (session.configure) {
 			const configuring = session.configure(setupOptions(signal), thinkingLevel);
 			this.pending = configuring;
@@ -170,7 +176,7 @@ export class AcpConnection {
 			}
 		}
 		onDispatch();
-		const done = session.prompt(text, response, onLate, signal);
+		const done = session.prompt(prompt, response, onLate, signal);
 		this.pending = done;
 		const release = () => {
 			if (this.pending === done) this.pending = undefined;

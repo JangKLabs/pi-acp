@@ -31,7 +31,9 @@ async function fixture(options: { loan: boolean; remote?: boolean; native?: bool
 		join(dir, "roger.json"),
 		JSON.stringify({
 			...(options.loan && { piTools: { "acp2/fixture": ["read", "write"] } }),
-			...(options.thinking && { sessionOptions: { "acp2/fixture": { thinkingLevels: ["low", "medium", "high"] } } }),
+			...(options.thinking && {
+				sessionOptions: { "acp2/fixture": { thinkingLevels: ["low", "medium", "high"], images: true } },
+			}),
 			...(options.native && {
 				piNativePermissions: { "acp2/fixture": ["write_file", "call_mcp_tool", "mcp_other_write_file"] },
 			}),
@@ -164,14 +166,19 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
-	it("keeps a parked tool continuation at the dispatched thinking level", async () => {
+	it("keeps a parked tool continuation at the dispatched thinking level without replaying its image", async () => {
 		const f = await fixture({ loan: true, thinking: true });
 		const { session } = f.harness;
+		const image = {
+			type: "image" as const,
+			mimeType: "image/png",
+			data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+		};
 		let pending: Promise<void> | undefined;
 		try {
 			await f.select();
 			session.setThinkingLevel("medium");
-			pending = session.prompt("thinking");
+			pending = session.prompt("thinking", { images: [image] });
 			await f.entered;
 			session.setThinkingLevel("high");
 			f.releasePolicy();
@@ -180,7 +187,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			await session.prompt("allow");
 			expect(f.readWire().filter((entry) => entry.thought || entry.prompt)).toEqual([
 				{ thought: "medium" },
-				{ prompt: "thinking" },
+				{ prompt: "thinking", blocks: [{ type: "text", text: "thinking" }, image] },
 				{ thought: "high" },
 				{ prompt: "allow" },
 			]);

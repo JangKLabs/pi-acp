@@ -88,7 +88,8 @@ async function prompt(id, params) {
 	const text = params.prompt[0].text;
 	cancelled = false;
 	const messageId = `input-${++turn}`;
-	trace({ prompt: text });
+	const blocks = params.prompt.some((block) => block.type === "image") ? params.prompt : undefined;
+	trace({ prompt: text, blocks });
 	send({id, result:{messageId}});
 	update("user_message", {messageId, content:params.prompt});
 	update("state_update", {state:"running"});
@@ -131,7 +132,7 @@ async function prompt(id, params) {
 for await (const line of createInterface({ input: process.stdin })) {
 	const {id, method, params, ...reply} = JSON.parse(line);
 	if (method === "initialize") {
-		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}}}}}});
+		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}},prompt:{image:{}}}}}});
 	} else if (method === "session/new") {
 		server = params.mcpServers.find((s) => s.type === "acp" && s.name === "pi");
 		trace({ setup: true, loan: !!server, eager: params._meta?.antigravity?.eagerMcpServers });

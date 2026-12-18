@@ -106,7 +106,9 @@ export const acpV1: AcpFamily = {
 							return sent;
 						},
 						dispose,
-						async prompt(text, response) {
+						async prompt(prompt, response) {
+							const [block] = prompt;
+							if (prompt.length !== 1 || block?.type !== "text") throw new Error("ACPv1 requires a text prompt");
 							promptForms = elicitation ? new AbortController() : undefined;
 							const write = project(response);
 							receive = (event) => {
@@ -115,7 +117,7 @@ export const acpV1: AcpFamily = {
 							try {
 								const result = await agent.request("session/prompt", {
 									sessionId: id,
-									prompt: [{ type: "text", text }],
+									prompt: [{ type: "text", text: block.text }],
 								});
 								return result.stopReason;
 							} finally {

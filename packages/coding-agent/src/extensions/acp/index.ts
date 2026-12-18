@@ -1,11 +1,16 @@
 /** Only the user's environment supplies ACP launch commands, not project settings. */
 import { isAbsolute } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { contentText, type ModelThinkingLevel, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
+import {
+	contentText,
+	type ModelThinkingLevel,
+	registerSessionResourceCleanup,
+	type UserMessage,
+} from "@earendil-works/pi-ai";
 import * as z from "zod/v4";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
-import { AcpConnection, type AcpFamily, type Launch } from "./connection.ts";
+import { AcpConnection, type AcpFamily, type AcpPrompt, type Launch } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
 import { AcpNativePermissions } from "./native-permissions.ts";
 import { PiToolLoan } from "./pi-tools.ts";
@@ -66,6 +71,29 @@ interface LiveEndpoint {
 // The same session manager is passed to both built-in ACP registration paths (env and Roger).
 const endpoints = new WeakMap<ReadonlySessionManager, LiveEndpoint>();
 const navigated = new WeakSet<ReadonlySessionManager>();
+
+function promptBlocks(messages: readonly UserMessage[], images?: boolean): AcpPrompt {
+	if (
+		images &&
+		messages.some(({ content }) => typeof content !== "string" && content.some((block) => block.type === "image"))
+	) {
+		const prompt: AcpPrompt = [];
+		for (const { content } of messages) {
+			if (typeof content === "string") {
+				if (content) prompt.push({ type: "text", text: content });
+				continue;
+			}
+			for (const block of content) {
+				if (block.type === "image") prompt.push({ type: "image", data: block.data, mimeType: block.mimeType });
+				else if (block.text) prompt.push({ type: "text", text: block.text });
+			}
+		}
+		return prompt;
+	}
+	const text = messages.map((message) => contentText(message.content)).join("\n");
+	if (!text.trim()) throw new Error("ACP agents require a text prompt");
+	return [{ type: "text", text }];
+}
 
 export function registerAgent(
 	pi: ExtensionAPI,
@@ -160,14 +188,14 @@ export function registerAgent(
 		}
 	});
 
-	const levels = launch.sessionOptions?.thinkingLevels;
+	const { thinkingLevels: levels, images } = launch.sessionOptions ?? {};
 	pi.registerVirtualModel({
 		provider: family.provider,
 		id,
 		name,
 		label,
 		explicitOnly: launch.start === "select",
-		input: ["text"],
+		input: images ? ["text", "image"] : ["text"],
 		thinkingLevels: levels,
 		route({ model, reason, signal, thinkingLevel: requestedLevel }, ctx) {
 			const current = endpoints.get(ctx.sessionManager);
@@ -192,11 +220,7 @@ export function registerAgent(
 					.slice(messages.findLastIndex((m) => m.role === "assistant") + 1)
 					.filter((m) => m.role === "user");
 				const count = unsentUserCount(ctx.sessionManager);
-				const text = pending
-					.slice(Math.max(0, pending.length - count))
-					.map((m) => contentText(m.content))
-					.join("\n");
-				if (!text.trim()) throw new Error("ACP agents require a text prompt");
+				const prompt = promptBlocks(pending.slice(Math.max(0, pending.length - count)), images);
 				signal?.throwIfAborted();
 				// Surface post-idle background follow-up answers / corrections into the transcript.
 				const onLate = (text: string) => {
@@ -209,7 +233,7 @@ export function registerAgent(
 				live.loan?.begin(response, signal, () => ctx.abort());
 				try {
 					await live.connection.prompt(
-						text,
+						prompt,
 						response,
 						() => {
 							const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };

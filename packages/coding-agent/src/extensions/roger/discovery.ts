@@ -15,6 +15,7 @@ const sessionOptions = z
 			.strictObject({ mode: z.string().min(1).optional(), thought_level: z.string().min(1).optional() })
 			.optional(),
 		systemPromptAppend: z.string().min(1).optional(),
+		images: z.boolean().optional(),
 		thinkingLevels: z
 			.array(z.enum(THINKING_LEVEL_OPTIONS))
 			.min(1)

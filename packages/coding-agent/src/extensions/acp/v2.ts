@@ -15,7 +15,7 @@ import {
 	StateUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { VERSION } from "../../config.ts";
-import type { AcpFamily, LateAnswer } from "./connection.ts";
+import type { AcpFamily, AcpPrompt, LateAnswer } from "./connection.ts";
 import { sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpNativePermissions } from "./native-permissions.ts";
@@ -68,6 +68,7 @@ export const acpV2: AcpFamily = {
 				if (!result.capabilities?.session) {
 					throw new Error("ACPv2 session/new unsupported: agent did not advertise capabilities.session");
 				}
+				const imagePrompts = !!(target.sessionOptions?.images && result.capabilities.session.prompt?.image);
 				const caps = result.capabilities.session.mcp;
 				if (loan && !caps?.acp) throw new Error("Pi tool lending requires ACP2 MCP-over-ACP");
 				const tools = sessionTools(
@@ -127,6 +128,7 @@ export const acpV2: AcpFamily = {
 					reader = active;
 					return {
 						resumableId: id,
+						imagePrompts,
 						selectModel: (modelId, options) => selectors.selectModel(modelId, options),
 						configure: configured
 							? async (options, thinkingLevel) => {
@@ -140,7 +142,7 @@ export const acpV2: AcpFamily = {
 							: undefined,
 						cancel: () => agent.notify("session/cancel", { sessionId: active.sessionId }),
 						dispose,
-						prompt: (text, response, onLate, signal) => active.prompt(text, response, onLate, signal),
+						prompt: (prompt, response, onLate, signal) => active.prompt(prompt, response, onLate, signal),
 					};
 				} catch (error) {
 					await dispose().catch(() => {});
@@ -259,7 +261,7 @@ class SessionReader {
 	}
 
 	async prompt(
-		text: string,
+		prompt: AcpPrompt,
 		response: AcpResponse,
 		onLate?: LateAnswer,
 		signal?: AbortSignal,
@@ -281,7 +283,7 @@ class SessionReader {
 		const params = {
 			sessionId: this.sessionId,
 			idempotencyKey: randomUUID(),
-			prompt: [{ type: "text" as const, text }],
+			prompt,
 		};
 		const insert = () => this.agent.request("session/prompt", params);
 		void insert()

@@ -17,6 +17,12 @@ const peer = fileURLToPath(new URL("../fixtures/acp-session-options-agent.mjs", 
 const route = "acp2/fixture";
 const selected = { mode: "review", thought_level: "high" };
 const append = "fixture session instructions";
+// A decodable 1×1 PNG, also used by Pi's normalized input tests.
+const image = {
+	type: "image" as const,
+	mimeType: "image/png",
+	data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+};
 const row = {
 	key: `${route}/fixture`,
 	target: "fixture",
@@ -223,6 +229,55 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 				}),
 			);
 			expect(() => readSettings()).toThrow(/thinkingLevels cannot be combined with config.thought_level/);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it("forwards only the current normalized image blocks, in order, including image-only input", async () => {
+		const f = fixture("images");
+		try {
+			const session = await f.open({ images: true });
+			expect(session.model?.input).toEqual(["text", "image"]);
+			const blocks = [{ type: "text" as const, text: "before" }, image, { type: "text" as const, text: "after" }];
+			await session.agent.prompt({ role: "user", content: blocks, timestamp: Date.now() });
+			await session.prompt("", { images: [image] });
+			await session.prompt("next text");
+			expect(f.wire()).toEqual([
+				{ setup: "session/new" },
+				setting("model", "fixture"),
+				{ blocks },
+				{ blocks: [image] },
+				{ prompt: "next text" },
+			]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it("fails explicitly before dispatch if opted-in image support was not negotiated", async () => {
+		const f = fixture();
+		try {
+			const session = await f.open({ images: true });
+			await session.prompt("not text-only", { images: [image] });
+			expect(session.messages.at(-1)).toMatchObject({
+				stopReason: "error",
+				errorMessage: expect.stringMatching(/did not advertise image prompts/),
+			});
+			await session.prompt("plain works");
+			expect(f.wire()).toEqual([{ setup: "session/new" }, setting("model", "fixture"), { prompt: "plain works" }]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it.each([false, true])("does not send images on non-opted-in and remote routes (remote=%s)", async (remote) => {
+		const f = fixture("images", remote);
+		try {
+			const session = await f.open(remote ? { images: true } : {});
+			expect(session.model?.input).toEqual(["text"]);
+			await session.prompt("keep the text", { images: [image] });
+			expect(f.wire()).toEqual([{ setup: "session/new" }, setting("model", "fixture"), { prompt: "keep the text" }]);
 		} finally {
 			await f.cleanup();
 		}
