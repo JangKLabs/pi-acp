@@ -4,17 +4,17 @@ A virtual model can [stream a response itself](#extension-owned-streams) or pick
 
 Register virtual models from an [extension](extensions.md). They appear in `/model`, `--model`, scoped models, and settings like any other model. A virtual model can be listed under any provider, including one with physical models, such as `openai-codex/auto`.
 
-## Pick a local ACP model through Roger
+## Pick a local ACPx model
 
-With `roger` on `PATH`, open `/model` and search for a model or harness, for example `Gemini 4 Hydrogen`, `Grok` or `Muse`. The row shows the model name, harness and `acpx` provider. Local targets need neither Wilco nor a separate `serve` process.
+With `roger` on `PATH`, open `/model` and search for a model or harness, for example `Gemini 4 Hydrogen`, `Grok` or `Muse`. The row shows the model name, harness and `[ACPx]` badge. Local targets need neither Wilco nor a separate `serve` process.
 
 Pi reads pinned and cached rows with `roger acp list --json --no-probe` before resolving saved defaults. Opening the picker runs `roger acp list --json`, which can probe uncached local targets. Roger owns the launch commands, environment and cache. Use `roger acp list --json --refresh` to reprobe, then reopen `/model`.
 
-Use `acpx/claude/sonnet` or `acpx/codex/gpt-6.3-astra` when Roger lists those IDs. Replace `ACP1` or `ACP2` in saved selections and CLI arguments with `acpx`; for discovered models, use the ID shown by the picker. Codex lists base models, not a separate row for each reasoning effort.
+Use `acpx/claude/sonnet` or `acpx/codex/gpt-6.3-astra` when Roger lists those IDs. Replace `roger`, `ACP1` or `ACP2` in saved selections and CLI arguments with `acpx`; for discovered models, use the ID shown by the picker. Codex lists base models, not a separate row for each reasoning effort.
 
 Selecting `acpx/agy/gemini-4-hydrogen`, for example, starts `roger acp open agy/gemini-4-hydrogen`. Pi speaks ACPv2 to Roger even when Roger adapts an ACPv1 agent. Pi checks model selection before prompting. A refusal or protocol mismatch stops the request rather than switching models.
 
-## Discover ACP agents through Roger
+## Discover ACPx agents
 
 With Wilco running, start a discoverable agent:
 
@@ -24,12 +24,12 @@ roger acp serve --discoverable -- agy acp
 
 At startup, `roger acp serve --discoverable` opens one probe session and publishes
 the agent's model names and IDs. Run `/discover` in Pi, then open `/model` and
-search for a model such as `gemini-4-hydrogen` under `acpx`. Pi asks the agent
+search for a model such as `gemini-4-hydrogen` under ACPx. Pi asks the agent
 to select that model before sending your first prompt. When two listeners offer
 the same model, the first keeps the short ID and the other gets a listener ID
 prefix. Advertised IDs containing a slash also get a listener ID prefix.
 
-Agents without a model list appear under `acpx` and use the agent's default.
+Agents without a model list appear under ACPx and use the agent's default.
 Restart the serving process to refresh its advertised list.
 
 Run `/discover` to rescan immediately and list open offers. By default Pi scans
