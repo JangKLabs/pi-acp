@@ -57,7 +57,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			send({ method: "$/cancel_request", params: { requestId: "first" } });
 		} else if (mode === "invalid") {
 			expected = 5;
-			form("url", { mode: "url", url: "https://example.com", elicitationId: "url-id" });
+			form("url", { mode: "url", url: "file:///not-a-web-url", elicitationId: "url-id" });
 			form("invalid", { requestedSchema: { type: "object", properties: { field: { type: "future" } }, required: ["field"] } });
 			form("other", { sessionId: "someone-else" });
 			form("expired", { sessionId: undefined, requestId: id + 9000 });

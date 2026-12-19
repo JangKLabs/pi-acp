@@ -1,7 +1,10 @@
-/** Outer ACP form requests belong to a live session or a pending setup request on this connection. */
+/** Outer ACP elicitation belongs to a live session or a pending setup request on this connection. */
 import type { JsonRpcId, Stream } from "@agentclientprotocol/sdk";
 import { CreateElicitationRequest, RequestError } from "@agentclientprotocol/sdk/unstable";
+import { replaceControlCharacters } from "@earendil-works/pi-tui";
 import type { ExtensionUIContext } from "../../core/extensions/types.ts";
+import { raceWithAbortSignal } from "../../utils/abort.ts";
+import { webUrl } from "../../utils/web-url.ts";
 import { type FormReply, showForm } from "./elicitation-form.ts";
 
 const setupMethods = new Set([
@@ -12,16 +15,22 @@ const setupMethods = new Set([
 	"session/set_model",
 ]);
 
+type UrlReply = { action: "accept" } | { action: "decline" } | { action: "cancel" };
+
 export class AcpElicitation {
-	readonly capabilities = { elicitation: { form: {} } };
+	readonly capabilities: { elicitation: { form: Record<string, never>; url?: Record<string, never> } };
 	private readonly lifetime = new AbortController();
 	private readonly setup = new Map<JsonRpcId, AbortController>();
+	private readonly pendingUrls = new Map<string, AbortController>();
 	private readonly ui: ExtensionUIContext;
 	private readonly name: string;
+	private readonly allowUrl: boolean;
 
-	constructor(ui: ExtensionUIContext, name: string) {
+	constructor(ui: ExtensionUIContext, name: string, allowUrl = true) {
 		this.ui = ui;
 		this.name = name;
+		this.allowUrl = allowUrl;
+		this.capabilities = { elicitation: { form: {}, ...(allowUrl && { url: {} }) } };
 	}
 
 	// SDK request() doesn't expose outgoing IDs. Observe the setup request/response IDs without changing any frames.
@@ -71,9 +80,7 @@ export class AcpElicitation {
 		currentSession: string | undefined,
 		requestSignal: AbortSignal,
 		sessionSignal?: AbortSignal,
-	): Promise<FormReply> {
-		if (!CreateElicitationRequest.isForm(params))
-			throw RequestError.invalidParams(undefined, "Pi supports ACP form elicitation only");
+	): Promise<FormReply | UrlReply> {
 		const signals = [requestSignal, this.lifetime.signal];
 		// The SDK has validated the flattened wire scope. Tool-call scope uses the same session lifetime.
 		if ("sessionId" in params) {
@@ -85,11 +92,61 @@ export class AcpElicitation {
 			if (!setup) throw RequestError.invalidParams(undefined, "Unknown or completed elicitation request scope");
 			signals.push(setup.signal);
 		}
-		return showForm(this.ui, this.name, params.message, params.requestedSchema, AbortSignal.any(signals));
+		const scope = AbortSignal.any(signals);
+		if (CreateElicitationRequest.isForm(params))
+			return showForm(this.ui, this.name, params.message, params.requestedSchema, scope);
+		if (this.allowUrl && CreateElicitationRequest.isUrl(params))
+			return this.url(params.elicitationId, params.url, params.message, scope);
+		throw RequestError.invalidParams(undefined, "Unsupported ACP elicitation mode");
+	}
+
+	private async url(id: string, value: string, message: string, scope: AbortSignal): Promise<UrlReply> {
+		const url = webUrl(value);
+		if (!url) throw RequestError.invalidParams(undefined, "ACP elicitation requires an HTTP(S) URL");
+		if (scope.aborted) return { action: "cancel" };
+		if (this.pendingUrls.has(id)) throw RequestError.invalidParams(undefined, "Duplicate ACP elicitation ID");
+		const controller = new AbortController();
+		this.pendingUrls.set(id, controller);
+		const signal = AbortSignal.any([scope, controller.signal]);
+		const remove = () => {
+			if (this.pendingUrls.get(id) === controller) this.pendingUrls.delete(id);
+		};
+		signal.addEventListener("abort", remove, { once: true });
+		const title = [`ACP URL · ${this.name}`, message, url].map(replaceControlCharacters).join("\n");
+		const accept = "Accept (opened URL)";
+		let accepted = false;
+		try {
+			const selected = await raceWithAbortSignal(
+				this.ui.select(title, [accept, "Decline", "Cancel"], { signal }),
+				signal,
+			);
+			if (signal.aborted) return { action: "cancel" };
+			if (selected === "Decline") return { action: "decline" };
+			accepted = selected === accept;
+			return { action: accepted ? "accept" : "cancel" };
+		} catch (error) {
+			if (signal.aborted) return { action: "cancel" };
+			throw error;
+		} finally {
+			// Accept confirms that the user opened the URL, not that the external interaction finished.
+			if (!accepted) {
+				signal.removeEventListener("abort", remove);
+				remove();
+			}
+		}
+	}
+
+	complete(id: string): void {
+		const controller = this.pendingUrls.get(id);
+		if (!controller) return;
+		this.pendingUrls.delete(id);
+		controller.abort();
+		this.ui.notify(`ACP URL elicitation completed · ${replaceControlCharacters(this.name)}`, "info");
 	}
 
 	close(): void {
 		this.lifetime.abort();
 		this.setup.clear();
+		this.pendingUrls.clear();
 	}
 }

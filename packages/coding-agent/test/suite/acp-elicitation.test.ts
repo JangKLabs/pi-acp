@@ -84,7 +84,7 @@ describe.each([acpV1, acpV2])("$name outer elicitation", (family) => {
 		});
 		try {
 			expect(await client.prompt("fill")).toEqual({
-				advertised: { form: {} },
+				advertised: family === acpV1 ? { form: {} } : { form: {}, url: {} },
 				responses: {
 					form: { action: "accept", content: { seat: "aisle", count: 2, quiet: false, extras: ["tea"] } },
 				},
@@ -115,7 +115,7 @@ describe.each([acpV1, acpV2])("$name outer elicitation", (family) => {
 		);
 		try {
 			expect(await client.prompt("fill")).toMatchObject({
-				advertised: { form: {} },
+				advertised: family === acpV1 ? { form: {} } : { form: {}, url: {} },
 				responses: {
 					form: { action: "accept", content: { seat: "window", count: 2, quiet: false, extras: ["tea"] } },
 				},

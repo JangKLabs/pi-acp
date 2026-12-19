@@ -26,7 +26,7 @@ export default function acp(pi: ExtensionAPI): void {
 	registerFamily(pi, acpV2);
 	registerFamily(pi, acpV1);
 	const cancel = {
-		description: "Cancel a currently cancellable observed action by its displayed row ID",
+		description: "Cancel a currently cancellable ACP tool call or terminal by its displayed ID",
 		handler: async (args, ctx) => {
 			const live = endpoints.get(ctx.sessionManager);
 			const session = live && !live.connection.disconnected ? await live.connection.ready : undefined;
@@ -182,9 +182,11 @@ export function registerAgent(
 		if (prior) await prior.close();
 		const local = manager.getSessionId();
 		const ui = ctx.ui;
-		// RPC controllers answer forms the same way they answer native permission review.
+		// RPC controllers answer elicitation the same way they answer native permission review.
 		const elicitation =
-			(ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI ? new AcpElicitation(ui, name) : undefined;
+			(ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI
+				? new AcpElicitation(ui, name, family !== acpV1)
+				: undefined;
 		// Lending is on for ACP2 routes unless the route narrows it; an explicit empty list lends nothing.
 		const lent = launch.piTools ?? launch.defaultPiTools ?? (family.allowLoan ? DEFAULT_LENT_TOOLS : undefined);
 		// Lending codemode activates it, as --tools codemode would; its scripts see only this route's lent tools.
@@ -211,6 +213,7 @@ export function registerAgent(
 			elicitation,
 			loan,
 			nativePermissions,
+			ctx.hasUI ? ui : undefined,
 		);
 		const live: LiveEndpoint = {
 			key,

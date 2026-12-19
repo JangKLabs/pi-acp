@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { ndJsonStream, type SendRequestOptions, type Stream } from "@agentclientprotocol/sdk";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { ExtensionUIContext } from "../../core/extensions/types.ts";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
 import type { AcpElicitation } from "./elicitation.ts";
 import type { AcpNativePermissions } from "./native-permissions.ts";
@@ -82,6 +83,7 @@ export type LateAnswer = (text: string) => void;
 
 export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp" | "sessionOptions" | "mcpAccess"> {
 	notify?: (message: string) => void;
+	ui?: ExtensionUIContext;
 	resumeId?: string;
 	ephemeral?: boolean;
 }
@@ -160,6 +162,7 @@ export class AcpConnection {
 		elicitation?: AcpElicitation,
 		loan?: PiToolLoan,
 		nativePermissions?: AcpNativePermissions,
+		ui?: ExtensionUIContext,
 	) {
 		this.elicitation = elicitation;
 		this.loan = loan;
@@ -175,6 +178,7 @@ export class AcpConnection {
 					mcpOverAcp: launch.mcpOverAcp,
 					sessionOptions: launch.sessionOptions,
 					notify,
+					ui,
 					resumeId,
 				},
 				{

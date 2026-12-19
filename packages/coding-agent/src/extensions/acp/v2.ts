@@ -1,6 +1,7 @@
 /** ACPv2: correlate the inserted message with an active-to-idle transition. */
 import { randomUUID } from "node:crypto";
 import {
+	type AvailableCommand,
 	type ClientContext,
 	ContentBlock,
 	client,
@@ -14,13 +15,16 @@ import {
 	type SessionConfigOption,
 	SessionUpdate,
 	StateUpdate,
+	type UpdateSessionNotification,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 
 import { VERSION } from "../../config.ts";
-import type { AcpFamily, AcpPrompt, LateAnswer } from "./connection.ts";
+import type { ExtensionUIContext } from "../../core/extensions/types.ts";
+import type { AcpFamily, AcpPrompt, AcpTarget, LateAnswer } from "./connection.ts";
 import { sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpNativePermissions } from "./native-permissions.ts";
+import { ConnectionProjections, compact, SessionProjections } from "./projections.ts";
 import type { AcpResponse } from "./response.ts";
 import { openSession } from "./resume.ts";
 import { AcpSessionSelectors } from "./session-options.ts";
@@ -41,8 +45,10 @@ export const acpV2: AcpFamily = {
 		const provider = new McpOverAcpProvider();
 		let reader: SessionReader | undefined;
 		let notify: ((message: string) => void) | undefined;
+		let statuses: ConnectionProjections | undefined;
 		let reportedHeadless = false;
 		const setupUsage = new Map<string, AcpUsage>();
+		let opening: UpdateSessionNotification[] | undefined;
 		const app = client({ name: "pi" })
 			.onRequest("session/request_permission", ({ params, signal }) => {
 				if (summarizing) return { outcome: { outcome: "cancelled" as const } };
@@ -57,30 +63,64 @@ export const acpV2: AcpFamily = {
 			})
 			.onNotification("session/update", ({ params }) => {
 				if (summary?.sessionId === params.sessionId) summary.receive(params.update);
-				else if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
-				else if (!reader && SessionUpdate.isUsageUpdate(params.update)) {
+				else if (reader?.sessionId === params.sessionId) reader.receive(params.update);
+				else if (reader) reader.receiveChild(params);
+				else if (SessionUpdate.isUsageUpdate(params.update)) {
 					const usage = setupUsage.get(params.sessionId) ?? new AcpUsage();
 					usage.update(params.update);
 					setupUsage.set(params.sessionId, usage);
+				} else if (opening && opening.length < 128) {
+					// Only UI projections are applied from this buffer, after the peer confirms the session ID.
+					opening.push(params);
 				}
+			})
+			.onNotification("auth/status_update", ({ params }) => {
+				if (!summarizing) statuses?.auth(params);
+			})
+			.onNotification("quota/status_update", ({ params }) => {
+				if (!summarizing) statuses?.quota(params);
 			});
-		if (elicitation)
+		if (elicitation) {
 			app.onRequest("elicitation/create", ({ params, signal }) => {
-				if (summarizing) throw RequestError.invalidParams(undefined, "Forms unavailable during summary");
-				return elicitation.create(params, primary, signal);
+				if (summarizing) throw RequestError.invalidParams(undefined, "Elicitation unavailable during summary");
+				return elicitation.create(params, primary, signal, reader?.signal);
 			});
+			app.onNotification("elicitation/complete", ({ params }) => {
+				if (!summarizing) elicitation.complete(params.elicitationId);
+			});
+		}
 		const connection = withMcpOverAcpHandler(app, provider, () => summarizing).connect(stream);
-		// The prompt receipt may have arrived before EOF, leaving no pending RPC to reject.
-		void connection.closed.then(() => summary?.stop());
+		const clearUi = () => {
+			statuses?.close();
+			statuses = undefined;
+			notify = undefined;
+		};
+		const stop = () => {
+			// The prompt receipt may have arrived before EOF, leaving no pending RPC to reject.
+			reader?.stop();
+			summary?.stop();
+			primary = undefined;
+			opening = undefined;
+			setupUsage.clear();
+			elicitation?.close();
+			clearUi();
+		};
+		void connection.closed.then(stop);
 		const { agent } = connection;
 		return {
 			signal: connection.signal,
 			closed: connection.closed,
-			close: (error) => connection.close(error),
+			close: (error) => {
+				stop();
+				connection.close(error);
+			},
 			async start(target, options) {
 				const { cwd, resumeId } = target;
 				let sessionId: string | undefined;
-				if (!target.ephemeral) notify = target.notify;
+				if (!target.ephemeral) {
+					notify = target.notify;
+					statuses = new ConnectionProjections(target.ui, notify);
+				}
 				initialized ??= await agent.request(
 					"initialize",
 					{
@@ -131,7 +171,12 @@ export const acpV2: AcpFamily = {
 					if (target.ephemeral) {
 						summary?.stop();
 						summary = undefined;
-					} else reader?.stop();
+					} else {
+						reader?.stop();
+						reader = undefined;
+						primary = undefined;
+						clearUi();
+					}
 					await tools.dispose();
 					if (sessionId) {
 						await agent.request(
@@ -146,6 +191,7 @@ export const acpV2: AcpFamily = {
 						if (target.ephemeral) summarizing = false;
 					});
 				if (target.ephemeral) summarizing = true;
+				else opening = [];
 				try {
 					const session = await openSession(
 						resumeId,
@@ -172,10 +218,18 @@ export const acpV2: AcpFamily = {
 						target.ephemeral ? undefined : nativePermissions,
 						(updated) => selectors.update(updated),
 						setupUsage.get(id),
+						target.ephemeral ? undefined : { ui: target.ui, notify },
 					);
 					setupUsage.clear();
 					if (target.ephemeral) summary = active;
-					else reader = active;
+					else {
+						reader = active;
+						for (const params of opening ?? []) {
+							if (params.sessionId === id) active.project(params.update);
+							else active.receiveChild(params);
+						}
+						opening = undefined;
+					}
 					return {
 						resumed: session.resumed,
 						resumableId: id,
@@ -195,6 +249,7 @@ export const acpV2: AcpFamily = {
 						prompt: (prompt, response, onLate, signal) => active.prompt(prompt, response, onLate, signal),
 					};
 				} catch (error) {
+					if (!target.ephemeral) opening = undefined;
 					await dispose().catch(() => {});
 					throw error;
 				}
@@ -228,6 +283,10 @@ class SessionReader {
 	private readonly nativePermissions?: AcpNativePermissions;
 	private readonly onConfig?: (options: SessionConfigOption[]) => void;
 	readonly sessionId: string;
+	private readonly lifetime = new AbortController();
+	private readonly projections?: SessionProjections;
+	private readonly ui?: ExtensionUIContext;
+	private availableCommands: AvailableCommand[] = [];
 	private turn?: Turn;
 	private late?: (event: SessionUpdate) => void;
 	private stopped = false;
@@ -238,7 +297,10 @@ class SessionReader {
 		nativePermissions?: AcpNativePermissions,
 		onConfig?: (options: SessionConfigOption[]) => void,
 		usage = new AcpUsage(),
+		projection?: Pick<AcpTarget, "ui" | "notify">,
 	) {
+		this.ui = projection?.ui;
+		if (projection) this.projections = new SessionProjections(projection.ui, projection.notify);
 		this.usage = usage;
 		this.agent = agent;
 		this.sessionId = sessionId;
@@ -246,10 +308,17 @@ class SessionReader {
 		this.onConfig = onConfig;
 	}
 
+	get signal(): AbortSignal {
+		return this.lifetime.signal;
+	}
+
 	async cancelTool(key: string): Promise<void> {
+		if (this.stopped) throw new Error("This call is not cancellable");
 		const toolCallId = this.lastResponse?.observations.cancellable(key);
-		if (!toolCallId || this.stopped) throw new Error("This call is not cancellable");
-		await this.agent.request("tool_call/cancel", { sessionId: this.sessionId, toolCallId });
+		if (toolCallId) await this.agent.request("tool_call/cancel", { sessionId: this.sessionId, toolCallId });
+		else if (this.projections?.cancellableTerminal(key))
+			await this.agent.request("terminal/cancel", { sessionId: this.sessionId, terminalId: key });
+		else throw new Error("This call is not cancellable");
 	}
 	reviewPermission(
 		params: RequestPermissionRequest,
@@ -270,14 +339,40 @@ class SessionReader {
 	}
 
 	stop(): void {
+		if (this.stopped) return;
 		this.stopped = true;
+		this.lifetime.abort();
+		this.projections?.stop();
+		if (this.availableCommands.length) this.ui?.setStatus("acp-commands", undefined);
+		this.availableCommands = [];
 		this.turn?.nativeReview?.abort();
 		this.turn?.reject(new Error("ACP session closed"));
 		this.turn = undefined;
 		this.late = undefined;
 	}
 
+	receiveChild({ sessionId, update }: UpdateSessionNotification): void {
+		// Child updates have their own clock. Their idle/text/usage must not reach the parent's turn reader.
+		if (!this.stopped && SessionUpdate.isStateUpdate(update)) this.projections?.childState(sessionId, update);
+	}
+
+	project(event: SessionUpdate): boolean {
+		if (!this.projections) return false;
+		if (SessionUpdate.isAvailableCommandsUpdate(event)) {
+			this.availableCommands = event.availableCommands;
+			const count = this.availableCommands.length;
+			const names = this.availableCommands
+				.slice(0, 4)
+				.map(({ name }) => `/${name}`)
+				.join(", ");
+			this.ui?.setStatus("acp-commands", count ? compact(`ACP commands (${count}): ${names}`) : undefined);
+			return true;
+		}
+		return this.projections.receive(event);
+	}
+
 	receive(event: SessionUpdate): void {
+		if (this.stopped || this.project(event)) return;
 		if (SessionUpdate.isConfigOptionUpdate(event)) {
 			this.onConfig?.(event.configOptions);
 			return;
