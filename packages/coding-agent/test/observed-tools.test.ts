@@ -24,6 +24,58 @@ function fixture() {
 	return { chat, tools, show, lines };
 }
 
+describe("structured tool output", () => {
+	const previous = getKeybindings();
+	beforeAll(() => {
+		initTheme("dark");
+		setKeybindings(new KeybindingsManager());
+	});
+	afterAll(() => setKeybindings(previous));
+
+	it("renders JSON that carries no text field as pretty-printed lines", () => {
+		const { show, lines } = fixture();
+		const output = { result: { a: [1, { b: "c" }] } };
+		show({ name: "fetch", kind: "other", output });
+		expect(lines()).toEqual([
+			"fetch",
+			...JSON.stringify(output, null, 2)
+				.split("\n")
+				.map((line) => line.trim()),
+		]);
+	});
+
+	it("renders an empty object and scalar results instead of nothing", () => {
+		const first = fixture();
+		first.show({ name: "probe", kind: "other", output: {} });
+		expect(first.lines()).toEqual(["probe", "{}"]);
+		const second = fixture();
+		second.show({ name: "probe", kind: "other", output: true });
+		expect(second.lines()).toEqual(["probe", "true"]);
+	});
+
+	it("keeps a command result shape out of the JSON fallback", () => {
+		const { show, lines } = fixture();
+		show({ name: "run", kind: "execute", title: "true", output: { exit_code: 0, stdout: "" } });
+		expect(lines()).toEqual(["$ true"]);
+	});
+
+	it("collapses a long structured output behind expansion and fits the width", () => {
+		const { tools, show, lines } = fixture();
+		const output = { result: { deep: "z".repeat(4000), note: "end" } };
+		show({ name: "fetch", kind: "other", output });
+		const collapsed = lines();
+		expect(collapsed).toHaveLength(12);
+		expect(collapsed[1]).toMatch(/^\.\.\. \(\d+ earlier lines, ctrl\+o to expand\)$/);
+		tools.setExpanded(true);
+		const expanded = lines();
+		// The long value wraps; expansion shows every wrapped row and drops the hint.
+		const hidden = Number(/\((\d+) earlier lines/.exec(collapsed[1])?.[1]);
+		expect(expanded).toHaveLength(collapsed.length - 1 + hidden);
+		expect(expanded.some((line) => line.includes("end"))).toBe(true);
+		expect(expanded.some((line) => line.includes("earlier lines"))).toBe(false);
+	});
+});
+
 describe("observed tools", () => {
 	const previous = getKeybindings();
 	beforeAll(() => {

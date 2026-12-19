@@ -77,4 +77,27 @@ describe("ACP thinking intervals", () => {
 		expect(events.at(-2)).toMatchObject({ type: "thinking_end", content: "one two" });
 		expect(events.filter((e) => e.type === "thinking_end")).toHaveLength(1);
 	});
+
+	it("leaves no empty thinking block when a snapshot is shorter than the closed prefix", async () => {
+		const turn = response();
+		turn.write("a", "thinking", "one two three", "append");
+		turn.observations.report({ toolCallId: "call", name: "read" });
+		turn.write("a", "thinking", "four", "append");
+		turn.write("a", "thinking", "x", "replace");
+		turn.write("a", "text", "done", "append");
+		turn.finish("end_turn");
+		const events = await collect(turn);
+		expect(events.at(-1)).toMatchObject({
+			type: "done",
+			message: {
+				content: [
+					{ type: "thinking", thinking: "x" },
+					{ type: "text", text: "done" },
+				],
+			},
+		});
+		expect((events.at(-1) as { message: { content: unknown[] } }).message.content).not.toContainEqual(
+			expect.objectContaining({ type: "thinking", thinking: "" }),
+		);
+	});
 });
