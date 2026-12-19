@@ -126,8 +126,8 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			expect(f.readWire()).toContainEqual({ returned: expect.objectContaining({ isError: false }) });
 			// The steer is the donor's next prompt, in order, once.
 			expect(f.readWire().filter((entry) => entry.prompt)).toEqual([
-				{ prompt: "thinking", blocks: [{ type: "text", text: "thinking" }] },
-				{ prompt: "steer-during-loan", blocks: [{ type: "text", text: "steer-during-loan" }] },
+				{ prompt: "thinking" },
+				{ prompt: "steer-during-loan" },
 			]);
 			// It lands in the transcript after the donor's first turn, not between a tool call and its continuation.
 			const boundary = ["assistant", "toolResult"];
