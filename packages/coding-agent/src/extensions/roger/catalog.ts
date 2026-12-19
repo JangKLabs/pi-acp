@@ -45,7 +45,7 @@ export async function registerCatalog(
 		if (!signal) args.push("--no-probe");
 		const result = await pi.exec("roger", args, {
 			signal,
-			timeout: signal ? 15_000 : 1500,
+			timeout: signal ? 25_000 : 1500,
 			maxBuffer: 1024 * 1024,
 		});
 		if (signal?.aborted) return;

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { setKeybindings, type TUI } from "@earendil-works/pi-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
+import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import { findInitialModel } from "../../src/core/model-resolver.ts";
 import roger from "../../src/extensions/roger/index.ts";
@@ -48,6 +49,7 @@ const refused = [
 describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 	let dir: string;
 	let harness: Harness;
+	let execCalls: Parameters<ExtensionAPI["exec"]>[];
 	let selector: ModelSelectorComponent | undefined;
 
 	beforeAll(() => initTheme("dark"));
@@ -74,7 +76,14 @@ case "$*" in
 esac\n`,
 			{ mode: 0o755 },
 		);
-		harness = await createHarness({ extensionFactories: [roger] });
+		harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					execCalls = vi.spyOn(pi, "exec").mock.calls;
+					return roger(pi);
+				},
+			],
+		});
 	});
 
 	afterEach(async () => {
@@ -140,6 +149,25 @@ esac\n`,
 			"acp open acp1/agy/hydrogen",
 		]);
 		expect(harness.eventsOfType("tool_execution_start").map((e) => !!e.observation)).toEqual([true, true, true]);
+	});
+
+	it("allows longer for an interactive probe than for startup's cached catalog", async () => {
+		const { session } = harness;
+		await session.bindExtensions({ uiContext: createTestUiContext() });
+		const { signal } = new AbortController();
+		await session.modelRuntime.refreshPickerModels(signal);
+		expect(execCalls.filter(([command]) => command === "roger")).toEqual([
+			[
+				"roger",
+				["acp", "list", "--json", "--no-probe"],
+				expect.objectContaining({ signal: undefined, timeout: 1500 }),
+			],
+			[
+				"roger",
+				["acp", "list", "--json"],
+				expect.objectContaining({ signal: expect.any(AbortSignal), timeout: 25_000 }),
+			],
+		]);
 	});
 
 	it("accepts a Claude boolean fast selector with no sibling capability fields", async () => {
