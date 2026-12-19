@@ -154,7 +154,7 @@ export default function (pi: ExtensionAPI) {
 - `provider` is the provider the model is listed under. It can be any provider ID. A provider can list several virtual models next to its physical ones. On a physical provider, the virtual model is available when that provider has credentials. Under an ID that no provider uses, it is always available.
 - `id` must not be the ID of a physical model of that provider. If a catalog refresh later adds a physical model with the same ID, the virtual model hides it.
 - `label` adds a searchable source label. The picker shows the model name with that label and the full ID in the detail line.
-- `explicitOnly` excludes a model from automatic startup fallback. A saved default or explicit selection still works.
+- `explicitOnly` excludes a model from automatic startup fallback, the unscoped picker, `--list-models`, RPC `get_available_models` and `ctx.modelRegistry.getAvailable()`. Saved defaults and explicit selections still work. Extensions can use `find()` or `getAll()` to access these routes.
 - `thinkingLevels` lists the levels offered for selection. It defaults to `["off"]`.
 - `contextWindow` and `maxTokens` are shown before the first response. Unset limits are unknown.
 - `input` lists the input types offered for selection. It defaults to text and images; physical models without image support receive placeholders.

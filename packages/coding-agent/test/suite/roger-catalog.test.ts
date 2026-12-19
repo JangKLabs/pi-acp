@@ -362,6 +362,21 @@ esac\n`,
 		expect(routes.filter(([provider]) => /^acp/i.test(provider))).toEqual(ids.map((id) => ["ACPx", id]));
 	});
 
+	it("lists only ACPx in extension pickers before and after refresh but keeps exact lookups", async () => {
+		const { modelRegistry } = harness.session.extensionRunner.createContext();
+		const pickerRows = () =>
+			modelRegistry
+				.getAvailable()
+				.filter((model) => model.id === "agy/hydrogen" || model.id === "direct")
+				.map((model) => `${model.provider}/${model.id}`)
+				.sort();
+		expect(pickerRows()).toEqual(["ACPx/agy/hydrogen", "ACPx/direct"]);
+		await modelRegistry.refresh();
+		expect(pickerRows()).toEqual(["ACPx/agy/hydrogen", "ACPx/direct"]);
+		expect(modelRegistry.find("acpx", "agy/hydrogen")?.provider).toBe("acpx");
+		expect(modelRegistry.find("acp-v1", "direct")?.provider).toBe("acp-v1");
+	});
+
 	it("omits migration aliases from the unscoped picker, model cycle and fallback snapshot", async () => {
 		const { session } = harness;
 		const runtime = session.modelRuntime;

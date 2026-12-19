@@ -40,6 +40,7 @@
 - Fixed a decision model with an API its provider does not implement being sent to the provider's classifier anyway (on llama.cpp, a misspelled API ran `llama-cpp-classify`): it now fails with "has no classifier implementation"
 - Fixed `Ctrl+G` in fullscreen mode leaving only the first line of the conversation visible while the external editor is open. It now clears terminal scrollback and prints the full transcript
 - Fixed duplicate provider prefixes in model names. Direct ACPv1, ACPv2 and Roger models now show `ACPx`, including when restored from older sessions
+- Fixed extension pickers showing both `Acpx` and `ACPx` tabs. `ctx.modelRegistry.getAvailable()` now omits explicit-only routes like the built-in picker
 
 ## [1.10.0] - 2026-12-11
 

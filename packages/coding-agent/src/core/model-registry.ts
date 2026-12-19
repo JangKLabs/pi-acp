@@ -65,8 +65,9 @@ export class ModelRegistry {
 		return [...this.runtime.getModels()];
 	}
 
+	/** Match the built-in picker and RPC list. Explicit-only routes remain accessible via find() and getAll(). */
 	getAvailable(): Model<Api>[] {
-		return [...this.runtime.getAvailableSnapshot()];
+		return [...this.runtime.getAvailableSnapshot("fallback")];
 	}
 
 	find(provider: string, modelId: string): Model<Api> | undefined {
