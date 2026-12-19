@@ -307,7 +307,10 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 				await pi.session.prompt("follow-up");
 				expect(getAssistantTexts(pi).at(-1)).toBe("echo:follow-up");
 				const native = trace();
-				expect(native.filter((frame) => frame.formCap).map((frame) => frame.formCap)).toEqual([{ form: {} }]);
+				// Roger synthesizes the form itself, so the v1 peer never sees the client elicitation capability.
+				expect(native.filter((frame) => frame.formCap).map((frame) => frame.formCap)).toEqual(
+					family === acpV1 ? [{ form: {} }] : [],
+				);
 				expect(native.filter((frame) => frame.method === "session/set_config_option")).toHaveLength(1);
 				expect(native.filter((frame) => frame.method === "session/new")).toHaveLength(1);
 				expect(native.filter((frame) => frame.method === "session/close")).toHaveLength(0);

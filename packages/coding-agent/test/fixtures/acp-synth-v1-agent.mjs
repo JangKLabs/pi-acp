@@ -24,7 +24,8 @@ const reverse = new Map();
 let nextId = 0;
 
 function ask(form) {
-	assert.deepEqual(formCap, { form: {} });
+	// Roger synthesizes forms itself; whether it forwards the client's elicitation capability is its choice.
+	assert.ok(formCap === undefined || formCap.form);
 	const id = `question-${++nextId}`;
 	const pending = Promise.withResolvers();
 	reverse.set(id, pending);
@@ -107,7 +108,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 	const { method, id, params, result, error } = JSON.parse(line);
 	if (method) trace({ method, sessionId: params?.sessionId, protocol: params?.protocolVersion, key: params?.idempotencyKey, input: params?.prompt?.[0]?.text });
 	if (method === "initialize") {
-		assert.equal(params.protocolVersion, 1);
+		// Roger offers v2 first; a v1 agent answers with the version it speaks, as Kimi and Agy do.
+		assert.ok(params.protocolVersion === 1 || params.protocolVersion === 2);
 		formCap = params.clientCapabilities?.elicitation;
 		trace({ formCap });
 		// Matching the existing qualified signature exercises the same HTTP bridge as agy.
