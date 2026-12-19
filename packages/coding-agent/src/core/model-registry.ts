@@ -227,8 +227,8 @@ export class ModelRegistry {
 		return this.runtime.onModelPickerOpen(refresh);
 	}
 
-	registerVirtualModel(definition: VirtualModelDefinition): void {
-		this.runtime.registerVirtualModel(definition);
+	registerVirtualModel(definition: VirtualModelDefinition): () => boolean {
+		return this.runtime.registerVirtualModel(definition);
 	}
 
 	unregisterVirtualModel(providerName: string, id: string): void {

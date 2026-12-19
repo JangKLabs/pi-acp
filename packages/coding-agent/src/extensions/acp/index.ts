@@ -91,13 +91,18 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 		const config = process.env[name];
 		if (config) for (const [id, launch] of Object.entries(parse(name, config))) merged.set(id, launch);
 	}
+	const remove: Array<() => void> = [];
 	for (const [id, launch] of merged) {
-		registerAgent(pi, family, id, launch);
+		remove.push(registerAgent(pi, family, id, launch));
 		for (const provider of family.legacyProviders ?? []) {
 			// Preserve the old family name as part of the legacy route's session key.
-			registerAgent(pi, { ...family, provider, name: "ACP v2", explicitOnly: true }, id, launch);
+			remove.push(registerAgent(pi, { ...family, provider, name: "ACP v2", explicitOnly: true }, id, launch));
 		}
 	}
+	if (remove.length)
+		pi.on("session_shutdown", () => {
+			for (const unregister of remove) unregister();
+		});
 }
 
 interface LiveEndpoint {

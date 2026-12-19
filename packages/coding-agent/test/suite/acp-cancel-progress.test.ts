@@ -122,7 +122,7 @@ describe.each([acpV1, acpV2])("$name cancellation and usage progress", (family) 
 			if (input === "wait for timeout") {
 				// The peer never answers session/cancel in this mode; the checkpoint cannot depend on a late reply.
 				expect(harness.session.messages.at(-1)).toMatchObject({
-					errorMessage: "ACP cancellation is still pending",
+					errorMessage: "Cancelled",
 				});
 			}
 			expect(wire("session/close")).toHaveLength(0);
@@ -151,21 +151,26 @@ describe.each([acpV1, acpV2])("$name cancellation and usage progress", (family) 
 		expect(prompts[2].params.sessionId).not.toBe(prompts[1].params.sessionId);
 	});
 
-	it("does not dispatch a new prompt while cancellation is still pending", async () => {
+	it("resumes on a fresh peer when the next prompt follows a cancellation timeout", async () => {
 		const harness = await start();
 		await abort(harness, "wait for timeout");
-		await harness.session.prompt("not yet");
-		expect(harness.session.messages.at(-1)).toMatchObject({
-			errorMessage: "The previous ACP turn is still settling",
+		await harness.session.prompt("next");
+		const prompts = wire("session/prompt");
+		expect(prompts).toHaveLength(2);
+		const [cancelled, next] = prompts;
+		expect(next.pid).not.toBe(cancelled.pid);
+		expect(next.params).toMatchObject({
+			sessionId: cancelled.params.sessionId,
+			prompt: [{ type: "text", text: "next" }],
 		});
-		expect(wire("session/prompt")).toHaveLength(1);
+		expect(wire("session/resume")).toHaveLength(1);
 		expect(wire("session/close")).toHaveLength(0);
 	});
 
-	it("reuses the live session when a cancellation settles after Pi's wait expires", async () => {
+	it("reuses the live session when a slow cancellation settles before the deadline", async () => {
 		const harness = await start();
 		await abort(harness, "wait for late stop");
-		expect(harness.session.messages.at(-1)).toMatchObject({ errorMessage: "ACP cancellation is still pending" });
+		expect(harness.session.messages.at(-1)).toMatchObject({ errorMessage: "Cancelled" });
 		await vi.waitFor(() => expect(existsSync(join(dir, "settled"))).toBe(true));
 		await harness.session.prompt("next");
 		const [late, next] = wire("session/prompt");

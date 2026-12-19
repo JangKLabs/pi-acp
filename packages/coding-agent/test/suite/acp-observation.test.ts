@@ -71,6 +71,38 @@ describe("ACP observed actions", () => {
 			expect(lines.join("")).not.toMatch(/\/acpx?-cancel/);
 		}
 	});
+	it("carries only nonterminal observations and verified loan candidates in independent maps", () => {
+		const previousReport = vi.fn();
+		const currentReport = vi.fn();
+		const previous = new Observations(previousReport);
+		const current = new Observations(currentReport);
+		const old = { serverId: "s", requestId: "old", name: "write", id: "old-local" };
+		const next = { ...old, requestId: "next", id: "next-local" };
+		const attribution = (requestId: string) => ({
+			"roger/mcp": { scope: "tool", serverId: "s", serverName: "pi", toolName: "write", requestId },
+		});
+		for (const id of ["active", "ambiguous", "failed"]) {
+			previous.link(id, old);
+			previous.report({
+				toolCallId: id,
+				status: id === "failed" ? "failed" : "in_progress",
+				rawOutput: { id },
+				_meta: attribution(old.requestId),
+			});
+		}
+		previous.link("ambiguous", next);
+		current.continueSession(previous);
+		current.report({ toolCallId: "active", title: "second turn" });
+		expect(currentReport.mock.lastCall?.[0]).toMatchObject({ output: { id: "active" }, localCallId: old.id });
+		previous.report({ toolCallId: "active" });
+		expect(previousReport.mock.lastCall?.[0].title).toBeUndefined();
+		for (const id of ["ambiguous", "failed"]) {
+			current.link(id, next);
+			current.report({ toolCallId: id, status: "in_progress", _meta: attribution(next.requestId) });
+			expect(currentReport.mock.lastCall?.[0].localCallId).toBe(next.id);
+		}
+		expect(currentReport.mock.lastCall?.[0].output).toBeUndefined();
+	});
 	it.each(["acpx-cancel", "acp-cancel"])("/%s cancels only the advertised call, not its prompt", async (command) => {
 		const f = await fixture({ loan: true, commands: true });
 		try {
@@ -145,7 +177,10 @@ describe("ACP observed actions", () => {
 			const rows = session.sessionManager
 				.buildSessionContext()
 				.messages.flatMap((m) => (m.role === "assistant" ? (m.observedTools ?? []) : []));
-			expect(rows).toMatchObject([{ name: "write", title: "corrected", status: "failed" }]);
+			expect(rows).toMatchObject([{ name: "write", title: "late", status: "failed" }, { title: "corrected" }]);
+			expect(rows[1].key).not.toBe(rows[0].key);
+			expect(rows[1].output).toBeUndefined();
+			expect(rows[1].status).toBeUndefined();
 			await session.prompt("repeat");
 			expect(session.messages.at(-1)).toMatchObject({ usage: { totalTokens: 0 } });
 			await session.prompt("inspect-fallback");

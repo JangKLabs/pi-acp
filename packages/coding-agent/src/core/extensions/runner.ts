@@ -429,8 +429,7 @@ export class ExtensionRunner {
 			registerProvider?: (name: string, config: ProviderConfig) => void;
 			registerNativeProvider?: (provider: Provider) => void;
 			unregisterProvider?: (name: string) => void;
-			registerVirtualModel?: (definition: VirtualModelDefinition) => void;
-			unregisterVirtualModel?: (provider: string, id: string) => void;
+			registerVirtualModel?: (definition: VirtualModelDefinition) => () => void;
 		},
 	): void {
 		// Copy actions into the shared runtime (all extension APIs reference this)
@@ -517,8 +516,10 @@ export class ExtensionRunner {
 		}
 		this.runtime.pendingNativeProviderRegistrations = [];
 		const registerVirtualModel = (definition: VirtualModelDefinition) => {
-			if (providerActions?.registerVirtualModel) providerActions.registerVirtualModel(definition);
-			else this.modelRegistry.registerVirtualModel(definition);
+			const remove = providerActions?.registerVirtualModel
+				? providerActions.registerVirtualModel(definition)
+				: this.modelRegistry.registerVirtualModel(definition);
+			this.runtime.trackVirtualModel(definition, remove);
 		};
 		for (const { definition, extensionPath } of this.runtime.pendingVirtualModelRegistrations) {
 			try {
@@ -558,10 +559,6 @@ export class ExtensionRunner {
 			this.modelRegistry.unregisterProvider(name);
 		};
 		this.runtime.registerVirtualModel = registerVirtualModel;
-		this.runtime.unregisterVirtualModel = (provider, id) => {
-			if (providerActions?.unregisterVirtualModel) providerActions.unregisterVirtualModel(provider, id);
-			else this.modelRegistry.unregisterVirtualModel(provider, id);
-		};
 	}
 
 	bindCommandContext(actions?: ExtensionCommandContextActions): void {

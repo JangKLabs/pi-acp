@@ -103,29 +103,46 @@ export function resumeId(manager: ReadonlySessionManager, route: string, endpoin
 export function unseenHistory(manager: ReadonlySessionManager, watermark?: string): string {
 	const branch = manager.getBranch();
 	const unseen = new Set<string>();
-	const users: string[] = [];
-	let submitted = false;
-	for (const entry of branch.slice(branch.findIndex((e) => e.id === watermark) + 1)) {
-		// A dispatch marker can survive a crash before the assistant is saved.
-		// Only include prior user input paired with a successful response.
-		if (entry.type === "custom" && entry.customType === ACP_SESSION && !entry.data) submitted = true;
+	const watermarkIdx = branch.findIndex((entry) => entry.id === watermark);
+	const pending: string[] = [];
+	let started = false;
+	let completed = false;
+	for (const entry of branch.slice(watermarkIdx + 1)) {
+		// A dispatch or intermediate tool entry can survive a crash before the reply.
+		if (entry.type === "custom" && entry.customType === ACP_SESSION && !entry.data) started = true;
 		if (entry.type === "message") {
 			const message = entry.message;
 			if (message.role === "user") {
-				if (submitted) users.length = 0;
-				submitted = false;
-				users.push(entry.id);
-				continue;
+				if (started) pending.length = 0;
+				started = false;
+				pending.push(entry.id);
+			} else if (message.role === "toolResult") {
+				started = true;
+				if (pending.length) pending.push(entry.id);
+			} else if (message.role === "assistant") {
+				const { stopReason } = message;
+				if (stopReason !== "error" && stopReason !== "aborted") {
+					// The agent loop executes tool-call blocks even if the provider reports `stop`.
+					if (
+						(stopReason !== "stop" && stopReason !== "length") ||
+						message.content.some((block) => block.type === "toolCall")
+					) {
+						started = true;
+						if (pending.length) pending.push(entry.id);
+						continue;
+					}
+					if (pending.length) {
+						for (const id of pending) unseen.add(id);
+						unseen.add(entry.id);
+						completed = true;
+					}
+				}
+				pending.length = 0;
+				started = false;
 			}
-			if (message.role === "assistant") {
-				const completed = message.stopReason !== "error" && message.stopReason !== "aborted";
-				if (completed) for (const id of users) unseen.add(id);
-				users.length = 0;
-				submitted = false;
-				if (!completed) continue;
-			}
-		} else if (entry.type !== "branch_summary" && entry.type !== "compaction") continue;
-		unseen.add(entry.id);
+		} else if (entry.type === "branch_summary" || (entry.type === "compaction" && (watermarkIdx < 0 || completed))) {
+			unseen.add(entry.id);
+		}
 	}
 	const messages = manager
 		.buildSessionProjection()

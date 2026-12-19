@@ -37,6 +37,8 @@ interface Turn {
 	abort: () => void;
 	onAbort: () => void;
 	pending?: Parked;
+	tail: Promise<void>;
+	queuedCancels: Set<() => void>;
 }
 
 /** A loan is scoped to one connection, the selected Pi session, and its foreground turn. */
@@ -82,7 +84,12 @@ export class PiToolLoan {
 			response,
 			signal,
 			abort,
-			onAbort: () => turn.pending?.settle(),
+			tail: Promise.resolve(),
+			queuedCancels: new Set(),
+			onAbort: () => {
+				for (const cancel of turn.queuedCancels) cancel();
+				turn.pending?.settle();
+			},
 		};
 		this.turn = turn;
 		signal?.addEventListener("abort", turn.onAbort, { once: true });
@@ -230,51 +237,84 @@ export class PiToolLoan {
 				if (!input.success || !this.activeTools().some((tool) => tool.name === input.data.name)) {
 					return { error: { code: -32602, message: "Tool is not active in this Pi loan" } };
 				}
-				if (turn.pending) return { error: { code: -32004, message: "A Pi tool call is already in progress" } };
-				signal.throwIfAborted();
-				const id = randomUUID();
-				const { promise, resolve, reject } = Promise.withResolvers<McpOutcome>();
-				const clear = () => {
-					if (turn.pending !== parked) return;
-					turn.pending = undefined;
-					signal.removeEventListener("abort", cancel);
-				};
-				const parked: Parked = {
-					id,
-					settle: (result) => {
-						if (turn.pending !== parked) return;
-						clear();
-						if (result) resolve(result);
-						else reject(RequestError.requestCancelled());
-					},
-				};
-				const cancel = () => {
-					parked.settle();
-					if (!turn.signal?.aborted) turn.abort();
-				};
-				turn.pending = parked;
-				signal.addEventListener("abort", cancel, { once: true });
+				if (signal.aborted) throw RequestError.requestCancelled();
+				const previous = turn.tail;
+				const slot = Promise.withResolvers<void>();
+				turn.tail = slot.promise;
+				const waiting = Promise.withResolvers<never>();
+				const cancelWaiting = () => waiting.reject(RequestError.requestCancelled());
+				turn.queuedCancels.add(cancelWaiting);
+				signal.addEventListener("abort", cancelWaiting, { once: true });
 				try {
-					this.scopeNested(id, input.data.name);
-					if (toolCallId && sessionId === this.sessionId && serverId === this.serverId)
-						turn.response.observations.link(toolCallId, { serverId, requestId, name: input.data.name, id });
-					turn.response.yieldTool({
-						type: "toolCall",
-						id,
-						name: input.data.name,
-						arguments: input.data.arguments ?? {},
-					});
-					this.yielded = { signal: turn.signal, response: turn.response };
-					return await promise;
+					try {
+						await Promise.race([previous, waiting.promise]);
+						if (signal.aborted || turn.signal?.aborted || this.turn !== turn)
+							throw RequestError.requestCancelled();
+					} finally {
+						turn.queuedCancels.delete(cancelWaiting);
+						signal.removeEventListener("abort", cancelWaiting);
+					}
+					return await this.yieldCall(turn, input.data, { signal, toolCallId, sessionId, serverId, requestId });
 				} finally {
-					clear();
-					this.pi.setToolCallScope?.(id, undefined);
+					// A cancelled waiter cannot let its successor overtake the active call.
+					void previous.then(slot.resolve);
 				}
 			}
 			default:
 				return { error: { code: -32601, message: "Method not supported by the Pi tool loan" } };
 		}
 	};
+
+	private async yieldCall(
+		turn: Turn,
+		input: z.infer<typeof callParams>,
+		{
+			signal,
+			toolCallId,
+			sessionId,
+			serverId,
+			requestId,
+		}: Pick<Parameters<McpRequestHandler>[0], "signal" | "toolCallId" | "sessionId" | "serverId" | "requestId">,
+	): Promise<McpOutcome> {
+		const id = randomUUID();
+		const { promise, resolve, reject } = Promise.withResolvers<McpOutcome>();
+		const clear = () => {
+			if (turn.pending !== parked) return;
+			turn.pending = undefined;
+			signal.removeEventListener("abort", cancel);
+		};
+		const parked: Parked = {
+			id,
+			settle: (result) => {
+				if (turn.pending !== parked) return;
+				clear();
+				if (result) resolve(result);
+				else reject(RequestError.requestCancelled());
+			},
+		};
+		const cancel = () => {
+			parked.settle();
+			if (!turn.signal?.aborted) turn.abort();
+		};
+		turn.pending = parked;
+		signal.addEventListener("abort", cancel, { once: true });
+		try {
+			this.scopeNested(id, input.name);
+			if (toolCallId && sessionId === this.sessionId && serverId === this.serverId)
+				turn.response.observations.link(toolCallId, { serverId, requestId, name: input.name, id });
+			turn.response.yieldTool({
+				type: "toolCall",
+				id,
+				name: input.name,
+				arguments: input.arguments ?? {},
+			});
+			this.yielded = { signal: turn.signal, response: turn.response };
+			return await promise;
+		} finally {
+			clear();
+			this.pi.setToolCallScope?.(id, undefined);
+		}
+	}
 
 	private activeTools() {
 		const active = new Set(this.pi.getActiveTools());

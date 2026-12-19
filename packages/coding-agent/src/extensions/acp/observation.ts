@@ -34,6 +34,10 @@ interface Link {
 	id: string;
 }
 
+function terminal(status?: string): boolean {
+	return status === "completed" || status === "failed" || status === "cancelled";
+}
+
 export class Observations {
 	private calls = new Map<string, ObservedToolCall>();
 	private loans = new Map<string, Link | null>();
@@ -45,8 +49,8 @@ export class Observations {
 
 	/** Carry the session's row state without retaining the previous response and its UI. */
 	continueSession(previous: Observations): void {
-		this.calls = previous.calls;
-		this.loans = previous.loans;
+		this.calls = new Map([...previous.calls].filter(([, tool]) => !terminal(tool.status)));
+		this.loans = new Map([...previous.loans].filter(([id, loan]) => loan !== null && this.calls.has(id)));
 	}
 
 	link(toolCallId: string, link: Link): void {
@@ -73,7 +77,7 @@ export class Observations {
 		if (update.locations !== undefined) tool.locations = update.locations ?? undefined;
 		if (update.content !== undefined) tool.content = update.content ?? undefined;
 		if (update.capabilities !== undefined) tool.cancellable = !!update.capabilities?.cancel;
-		if (["completed", "failed", "cancelled"].includes(tool.status ?? "")) tool.cancellable = false;
+		if (terminal(tool.status)) tool.cancellable = false;
 		const claim = update._meta?.["roger/mcp"];
 		if (update._meta === null || claim !== undefined) tool.mcp = attribution.safeParse(claim).data;
 		const link = this.loans.get(id);

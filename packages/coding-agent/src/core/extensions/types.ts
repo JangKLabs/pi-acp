@@ -2266,6 +2266,7 @@ export interface ExtensionRuntimeState {
 	/** Namespaces declared with `pi.registerPendingNamespace()` that are still pending, by name. */
 	pendingNamespaces: Map<string, PendingNamespace>;
 	registerVirtualModel: (definition: VirtualModelDefinition, extensionPath?: string) => void;
+	trackVirtualModel: (definition: VirtualModelDefinition, remove: () => void) => void;
 	unregisterVirtualModel: (provider: string, id: string) => void;
 }
 

@@ -1050,7 +1050,7 @@ export class ModelRuntime implements Models {
 	 * several virtual models. Re-registering the same provider and id replaces the virtual model.
 	 * Throws when the id belongs to a physical model of that provider.
 	 */
-	registerVirtualModel(definition: VirtualModelDefinition): void {
+	registerVirtualModel(definition: VirtualModelDefinition): () => boolean {
 		const { provider: providerId, id } = definition;
 		if (!providerId.trim() || !id.trim()) throw new Error("Virtual model provider and id must not be empty.");
 		const existing = this.models.getModel(providerId, id);
@@ -1058,11 +1058,12 @@ export class ModelRuntime implements Models {
 			throw new Error(`Virtual model ${providerId}/${id} conflicts with a physical model.`);
 		}
 		const models = this.virtualModels.get(providerId) ?? new Map<string, RegisteredVirtualModel>();
-		models.set(id, {
+		const registration: RegisteredVirtualModel = {
 			model: createVirtualModel(definition),
 			route: (request) => definition.route(request),
 			explicitOnly: definition.explicitOnly,
-		});
+		};
+		models.set(id, registration);
 		this.virtualModels.set(providerId, models);
 		if (!this.recomposeProvider(providerId) && !this.snapshot.configuredProviders.has(providerId)) {
 			// A provider of only virtual models needs no credentials. Mark it configured now: session
@@ -1073,6 +1074,12 @@ export class ModelRuntime implements Models {
 		}
 		this.updateModelSnapshot();
 		void this.refresh({ allowNetwork: false });
+		return () => {
+			// The registration object is the owner token. A newer runner may already own the key.
+			if (this.virtualModels.get(providerId)?.get(id) !== registration) return false;
+			this.unregisterVirtualModel(providerId, id);
+			return true;
+		};
 	}
 
 	unregisterVirtualModel(providerId: string, id: string): void {

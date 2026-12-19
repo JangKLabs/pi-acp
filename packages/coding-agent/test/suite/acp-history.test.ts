@@ -2,7 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { registerAgent } from "../../src/extensions/acp/index.ts";
 import { sessionLedgerFile, sessionLedgerRoot } from "../../src/extensions/acp/session-ledger.ts";
@@ -17,6 +18,18 @@ beforeEach(async () => {
 	notify.mockClear();
 	h = await createHarness({
 		settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 10 } },
+		tools: [
+			{
+				name: "echo",
+				label: "Echo",
+				description: "Return the history marker",
+				parameters: Type.Object({}),
+				async execute() {
+					return { content: [{ type: "text", text: `${".".repeat(2096)}result-marker` }], details: undefined };
+				},
+			},
+		],
+		initialActiveToolNames: ["echo"],
 		extensionFactories: [
 			(pi) =>
 				void registerAgent(pi, acpV2, "history", {
@@ -54,20 +67,16 @@ it("seeds only the intervening native work, tool results and current attachments
 	};
 	const worker = h.session.modelRuntime.getModel("acpx", "history")!;
 	h.session.setScopedModels([{ model: h.getModel() }, { model: worker }]);
-	h.setResponses([fauxAssistantMessage("first-native"), fauxAssistantMessage("second-native")]);
+	h.setResponses([
+		fauxAssistantMessage("first-native"),
+		fauxAssistantMessage([fauxToolCall("echo", {})]),
+		fauxAssistantMessage("second-native"),
+	]);
 	await h.session.prompt("before", { images: [image] });
 	expect((await h.session.cycleModel())?.model.id).toBe(worker.id);
 	await h.session.prompt("now");
 	expect((await h.session.cycleModel())?.model.id).toBe(h.getModel().id);
 	await h.session.prompt("between");
-	h.sessionManager.appendMessage({
-		role: "toolResult",
-		toolName: "echo",
-		toolCallId: "t",
-		content: [{ type: "text", text: `${".".repeat(2096)}result-marker` }],
-		isError: false,
-		timestamp: Date.now(),
-	});
 	expect((await h.session.cycleModel())?.model.id).toBe(worker.id);
 	await h.session.prompt("current", { images: [image] });
 	await h.session.prompt("last");
@@ -90,7 +99,7 @@ async function ready() {
 	await h.session.prompt("archived");
 	await h.session.prompt("retained");
 }
-it("compacts on the existing transport in an isolated tool-free session, then seeds the summary once", async () => {
+it("compacts on the existing transport in a tool-free session without reseeding the live conversation", async () => {
 	await ready();
 	const saved = readFileSync(ledger(), "utf8"),
 		before = checkpoints();
@@ -114,9 +123,7 @@ it("compacts on the existing transport in an isolated tool-free session, then se
 	await h.session.prompt("after");
 	await h.session.prompt("after-again");
 	expect(prompts()[3].sessionId).toBe(one.sessionId);
-	expect(JSON.stringify(prompts()[3].prompt)).toContain("SHORT-CHECKPOINT");
-	expect(JSON.stringify(prompts()[3].prompt)).not.toContain("archived");
-	expect(JSON.stringify(prompts()[3].prompt)).not.toContain("retained");
+	expect(prompts()[3].prompt).toEqual([{ type: "text", text: "after" }]);
 	expect(prompts()[4].prompt).toEqual([{ type: "text", text: "after-again" }]);
 });
 it("summarizes even before the selected ACP endpoint has been opened, without writing a ledger", async () => {

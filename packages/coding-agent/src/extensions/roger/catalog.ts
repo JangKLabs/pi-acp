@@ -77,6 +77,7 @@ export async function registerCatalog(
 			remove: () => void;
 		}
 	>();
+	let stopped = false;
 
 	async function list(signal?: AbortSignal) {
 		const args = ["acp", "list", "--json"];
@@ -86,7 +87,7 @@ export async function registerCatalog(
 			timeout: signal ? 25_000 : 1500,
 			maxBuffer: 1024 * 1024,
 		});
-		if (signal?.aborted) return;
+		if (stopped || signal?.aborted) return;
 		// Roger is optional. Older installations may only implement connect/serve.
 		if (result.code !== 0) return;
 		let models: z.infer<typeof row>[];
@@ -172,5 +173,10 @@ export async function registerCatalog(
 		unsubscribe?.();
 		unsubscribe = ctx.modelRegistry.onModelPickerOpen(list);
 	});
-	pi.on("session_shutdown", () => unsubscribe?.());
+	pi.on("session_shutdown", () => {
+		stopped = true;
+		unsubscribe?.();
+		for (const entry of registered.values()) entry.remove();
+		registered.clear();
+	});
 }

@@ -3820,12 +3820,11 @@ export class AgentSession {
 					this._refreshCurrentModelFromRegistry();
 				},
 				registerVirtualModel: (definition) => {
-					this._modelRuntime.registerVirtualModel(definition);
+					const remove = this._modelRuntime.registerVirtualModel(definition);
 					this._refreshCurrentModelFromRegistry();
-				},
-				unregisterVirtualModel: (provider, id) => {
-					this._modelRuntime.unregisterVirtualModel(provider, id);
-					this._refreshCurrentModelFromRegistry();
+					return () => {
+						if (remove()) this._refreshCurrentModelFromRegistry();
+					};
 				},
 			},
 		);

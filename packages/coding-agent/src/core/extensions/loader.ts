@@ -176,6 +176,7 @@ export function createExtensionRuntime(): ExtensionRuntime {
 	};
 	const state: { staleMessage?: string } = {};
 	const eventBusUnsubscribers = new Set<() => void>();
+	const virtualModels = new Map<string, Map<string, () => void>>();
 	const assertActive = () => {
 		if (state.staleMessage) {
 			throw new Error(state.staleMessage);
@@ -210,6 +211,9 @@ export function createExtensionRuntime(): ExtensionRuntime {
 		assertActive,
 		invalidate: (message) => {
 			if (state.staleMessage) return;
+			for (const models of virtualModels.values()) for (const remove of models.values()) remove();
+			virtualModels.clear();
+			runtime.pendingVirtualModelRegistrations = [];
 			state.staleMessage =
 				message ??
 				"This extension ctx is stale after session replacement or reload. Do not use a captured pi or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().";
@@ -246,7 +250,16 @@ export function createExtensionRuntime(): ExtensionRuntime {
 		registerVirtualModel: (definition, extensionPath = "<unknown>") => {
 			runtime.pendingVirtualModelRegistrations.push({ definition, extensionPath });
 		},
+		trackVirtualModel: ({ provider, id }, remove) => {
+			const models = virtualModels.get(provider) ?? new Map<string, () => void>();
+			models.set(id, remove);
+			virtualModels.set(provider, models);
+		},
 		unregisterVirtualModel: (provider, id) => {
+			const models = virtualModels.get(provider);
+			models?.get(id)?.();
+			models?.delete(id);
+			if (models?.size === 0) virtualModels.delete(provider);
 			runtime.pendingVirtualModelRegistrations = runtime.pendingVirtualModelRegistrations.filter(
 				({ definition }) => definition.provider !== provider || definition.id !== id,
 			);

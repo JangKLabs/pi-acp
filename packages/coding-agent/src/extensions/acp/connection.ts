@@ -239,26 +239,29 @@ export class AcpConnection {
 		};
 		void done.then(release, release);
 		let cancelDeadline: NodeJS.Timeout | undefined;
-		const deadline = Promise.withResolvers<never>();
+		const timedOut = Symbol("ACP cancel deadline");
+		const deadline = Promise.withResolvers<typeof timedOut>();
 		const cancel = () => {
 			void session.cancel().catch(deadline.reject);
-			// Stop waiting locally, not the peer. Save its identity before the aborted turn is persisted;
-			// a later Pi process can resume it without waiting for a terminal reply on this connection.
-			cancelDeadline = setTimeout(() => {
-				if (session.resumableId && !this.disconnected) {
-					this.checkpoint = { remote: session.resumableId, outcome: "aborted" };
-				}
-				deadline.reject(new Error("ACP cancellation is still pending"));
-			}, 1500);
+			cancelDeadline = setTimeout(() => deadline.resolve(timedOut), 5000);
 		};
 		signal?.addEventListener("abort", cancel, { once: true });
 		if (signal?.aborted) cancel();
-		let stopReason: string | null | undefined;
+		let stopReason: string | null | undefined | typeof timedOut;
 		try {
 			stopReason = await Promise.race([done, deadline.promise]);
 		} finally {
 			clearTimeout(cancelDeadline);
 			signal?.removeEventListener("abort", cancel);
+		}
+		if (stopReason === timedOut) {
+			// Save the resumable binding for turn_end before retiring this wedged connection.
+			if (session.resumableId && !this.disconnected)
+				this.checkpoint = { remote: session.resumableId, outcome: "aborted" };
+			this.stopTransport();
+			void this.close();
+			response.finish("cancelled");
+			return;
 		}
 		if (this.closed) throw new Error("ACP session closed before the turn settled");
 		// The peer has already stopped. Abort the local tool without echoing session/cancel.
@@ -284,14 +287,27 @@ export class AcpConnection {
 		signal?.throwIfAborted();
 		if (live) await raceWithAbortSignal(live.ready, signal);
 		if (live?.pending) throw new Error("The previous ACP request is still settling");
-		const temporary = live ? undefined : connect(family, launch);
-		const client = live?.client ?? temporary!.client;
-		const run = async () => {
+		let temporary: ReturnType<typeof connect> | undefined;
+		const start = (client: AcpClient) =>
 			// Once session/new is sent, get its ID even on cancellation so we can close it.
-			const session = await client.start(
+			client.start(
 				{ cwd: launch.cwd, ephemeral: true, sessionOptions: { config: launch.sessionOptions?.config } },
 				setupOptions(),
 			);
+		const startSummary = async () => {
+			if (live) {
+				try {
+					return await start(live.client);
+				} catch {
+					// A single-session peer may reject a second session on a healthy transport.
+					signal?.throwIfAborted();
+				}
+			}
+			temporary = connect(family, launch);
+			return start(temporary.client);
+		};
+		const run = async () => {
+			const session = await startSummary();
 			try {
 				signal?.throwIfAborted();
 				if (launch.modelId) await session.selectModel(launch.modelId, setupOptions(signal));

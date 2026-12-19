@@ -181,7 +181,8 @@ export async function createAgentSessionServices(
 	extensionsResult.runtime.pendingNativeProviderRegistrations = [];
 	for (const { definition, extensionPath } of extensionsResult.runtime.pendingVirtualModelRegistrations) {
 		try {
-			modelRuntime.registerVirtualModel(definition);
+			const remove = modelRuntime.registerVirtualModel(definition);
+			extensionsResult.runtime.trackVirtualModel(definition, remove);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			diagnostics.push({
