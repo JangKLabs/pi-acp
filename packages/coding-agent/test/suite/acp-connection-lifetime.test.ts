@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,10 +49,17 @@ describe.each([acpV1, acpV2])("$name connection lifetime", (family) => {
 					.map((line) => JSON.parse(line))
 					.filter((frame) => frame.method === method);
 			},
-			async close() {
-				await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-				harness.cleanup();
-				rmSync(dir, { recursive: true, force: true });
+			closedOnEof(pid: number) {
+				return existsSync(join(dir, `eof-${pid}`));
+			},
+			async close(check?: () => void) {
+				try {
+					await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+					check?.();
+				} finally {
+					harness.cleanup();
+					rmSync(dir, { recursive: true, force: true });
+				}
 			},
 		};
 	}
@@ -97,6 +104,13 @@ describe.each([acpV1, acpV2])("$name connection lifetime", (family) => {
 		} finally {
 			await client.close();
 		}
+	});
+
+	it("keeps stdout open while the ACP peer handles stdin EOF", async () => {
+		const client = await open("cleanup");
+		await client.prompt("before shutdown");
+		const [{ pid }] = client.wire("session/prompt");
+		await client.close(() => expect(client.closedOnEof(pid)).toBe(true));
 	});
 
 	it("resumes after actual transport loss without repeating the ambiguous input", async () => {

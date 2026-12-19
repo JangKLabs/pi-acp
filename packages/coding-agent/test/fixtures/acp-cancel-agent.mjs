@@ -110,3 +110,13 @@ for await (const line of createInterface({ input: process.stdin })) {
 		send({ id, result: {} });
 	}
 }
+if (process.argv[3] === "cleanup") {
+	// Finish a final stdout write during cleanup. Destroying the pipe before EOF causes EPIPE.
+	await new Promise((resolve, reject) => {
+		process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "fixture/closing" })}\n`, (error) => {
+			if (error) reject(error);
+			else resolve();
+		});
+	});
+	writeFileSync(join(dir, `eof-${process.pid}`), "clean shutdown\n");
+}

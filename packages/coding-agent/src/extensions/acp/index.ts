@@ -130,7 +130,7 @@ function advertisedLevels(advertised?: ModelCapabilities): ModelThinkingLevel[] 
 	return levels?.length ? levels : undefined;
 }
 
-function promptBlocks(messages: readonly UserMessage[], images?: boolean): AcpPrompt {
+function promptBlocks(messages: readonly Pick<UserMessage, "content">[], images?: boolean): AcpPrompt {
 	if (
 		images &&
 		messages.some(({ content }) => typeof content !== "string" && content.some((block) => block.type === "image"))
@@ -393,15 +393,24 @@ export function registerAgent(
 						return response.stream;
 					},
 				};
-			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
 			const { ui } = ctx;
 
 			async function run(response: AcpResponse, messages: readonly AgentMessage[], signal?: AbortSignal) {
-				const pending = messages
-					.slice(messages.findLastIndex((m) => m.role === "assistant") + 1)
-					.filter((m) => m.role === "user");
-				const count = unsentUserCount(ctx.sessionManager);
-				const prompt = promptBlocks(pending.slice(Math.max(0, pending.length - count)), images ?? family.allowLoan);
+				const last = messages.at(-1);
+				let prompt: AcpPrompt;
+				if (reason === "user") {
+					const pending = messages
+						.slice(messages.findLastIndex((m) => m.role === "assistant") + 1)
+						.filter((m) => m.role === "user");
+					const count = unsentUserCount(ctx.sessionManager);
+					prompt = promptBlocks(pending.slice(Math.max(0, pending.length - count)), images ?? family.allowLoan);
+				} else if (reason === "continuation" && last?.role === "custom" && last.display) {
+					// A visible extension message can start its own turn (worker inbox, background result).
+					// Do not replay earlier status messages or forward context attached to a user prompt.
+					prompt = promptBlocks([last], images ?? family.allowLoan);
+				} else {
+					throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
+				}
 				signal?.throwIfAborted();
 				// Surface post-idle background follow-up answers / corrections into the transcript.
 				const onLate = (text: string) => {

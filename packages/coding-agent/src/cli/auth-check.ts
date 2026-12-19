@@ -1,12 +1,19 @@
 import type { CredentialStore } from "@earendil-works/pi-ai";
+import { createEventBus } from "../core/event-bus.ts";
+import { createExtensionRuntime, loadExtensionFromFactory } from "../core/extensions/loader.ts";
 import { resolveCliModel } from "../core/model-resolver.ts";
 import { ModelRuntime } from "../core/model-runtime.ts";
 import { InMemoryCodingAgentModelsStore } from "../core/models-store.ts";
+import acp from "../extensions/acp/index.ts";
+import { acpV1 } from "../extensions/acp/v1.ts";
+import { acpV2 } from "../extensions/acp/v2.ts";
+import roger from "../extensions/roger/index.ts";
 import type { Args } from "./args.ts";
 import { AuthCommandError, getAuthCredential, validateAuthCommandArgs } from "./auth-command.ts";
 
 export type AuthCheckStatus = "ready" | "not_ready" | "invalid";
 export type AuthCheckReason =
+	| "model_not_found"
 	| "provider_not_found"
 	| "credentials_not_configured"
 	| "credential_not_available"
@@ -19,6 +26,18 @@ export interface AuthCheckResult {
 	authType?: "api_key" | "oauth";
 }
 
+/** Check exact startup routes, not fuzzy matches or the CLI's custom model fallback.
+ * Only the built-in factories run: no project extensions, session start, probes or donor login. */
+async function checkAcpModel(provider: string, id: string): Promise<AuthCheckResult> {
+	const runtime = createExtensionRuntime();
+	// Direct agent IDs cannot contain a slash; Roger keys start with <target>/.
+	await loadExtensionFromFactory(id.includes("/") ? roger : acp, process.cwd(), createEventBus(), runtime);
+	const found = runtime.pendingVirtualModelRegistrations.some(
+		({ definition }) => definition.provider === provider && definition.id === id,
+	);
+	return found ? { status: "ready", provider } : { status: "not_ready", provider, reason: "model_not_found" };
+}
+
 export async function checkProviderAuth(
 	args: Args,
 	modelRuntime: ModelRuntime,
@@ -27,6 +46,15 @@ export async function checkProviderAuth(
 	const { provider: cliProvider, model: cliModel } = validateAuthCommandArgs(args, "check");
 	let provider = cliProvider;
 	if (cliModel) {
+		const prefix = cliProvider ?? cliModel.split("/", 1)[0];
+		if (
+			(cliProvider || cliModel.includes("/")) &&
+			(prefix === acpV2.provider || acpV2.legacyProviders?.includes(prefix) || prefix === acpV1.provider) &&
+			!modelRuntime.getProvider(prefix)
+		) {
+			const id = cliModel.startsWith(`${prefix}/`) ? cliModel.slice(prefix.length + 1) : cliModel;
+			return checkAcpModel(prefix, id);
+		}
 		const resolved = resolveCliModel({ cliProvider, cliModel, modelRuntime });
 		if (resolved.error || !resolved.model) {
 			throw new AuthCommandError(resolved.error ?? `Unable to resolve model "${cliModel}"`);
@@ -58,6 +86,8 @@ export async function getProviderCredential(
 	credentials: CredentialStore,
 	options: { refresh: boolean },
 ): Promise<string | undefined> {
+	// A keyless ACP route has no Pi provider credential, even if an old entry remains on disk.
+	if (!modelRuntime.getProvider(providerId)) return undefined;
 	const credential = await credentials.read(providerId);
 	if (!options.refresh && credential?.type === "oauth") return credential.access;
 	return getAuthCredential(await modelRuntime.getAuth(providerId));

@@ -41,6 +41,10 @@
 - Fixed `Ctrl+G` in fullscreen mode leaving only the first line of the conversation visible while the external editor is open. It now clears terminal scrollback and prints the full transcript
 - Fixed duplicate provider prefixes in model names. Direct ACPv1, ACPv2 and Roger models now show `ACPx`, including when restored from older sessions
 - Fixed extension pickers showing both `Acpx` and `ACPx` tabs. `ctx.modelRegistry.getAvailable()` now omits explicit-only routes like the built-in picker
+- Fixed `pi auth check` rejecting exact ACPx models from `--list-models`. It checks route availability without starting the agent
+- Fixed Pi cutting off ACP agents before they could clean up temporary files on quit or model change. Pi closes their input and gives them time to exit before sending a signal
+- Fixed steering interrupting ACPx while the agent waits on a lent tool. Pi delivers the steering message after the current ACP reply finishes
+- Fixed ACPx dropping standalone visible extension messages, including ADD worker kickoffs and background results
 
 ## [1.10.0] - 2026-12-11
 

@@ -129,22 +129,38 @@ function connect(
 	child.on("error", (error) => client.close(error));
 	child.stdin.on("error", (error) => client.close(error));
 
+	let closing: Promise<void> | undefined;
 	return {
 		client,
-		close() {
-			client.close();
-			if (child.killed || child.exitCode !== null || !child.pid) return;
-			child.kill();
-			const timeout = setTimeout(() => child.kill("SIGKILL"), 1500);
-			timeout.unref();
-			child.once("exit", () => clearTimeout(timeout));
+		close(mode: "graceful" | "cancel-timeout" = "graceful") {
+			if (closing) return closing;
+			if (!child.pid || child.exitCode !== null || child.signalCode !== null) {
+				client.close();
+				return Promise.resolve();
+			}
+			closing = new Promise<void>((resolve) => {
+				// Keep reading until exit: client.close() destroys stdout, and a peer writing
+				// during its EOF cleanup would get EPIPE.
+				const graceful = mode === "graceful";
+				const terminate = graceful ? setTimeout(() => child.kill(), 1500) : undefined;
+				const kill = setTimeout(() => child.kill("SIGKILL"), graceful ? 3000 : 1500);
+				child.once("exit", () => {
+					clearTimeout(terminate);
+					clearTimeout(kill);
+					client.close();
+					resolve();
+				});
+				if (!graceful) child.kill();
+				child.stdin.end();
+			});
+			return closing;
 		},
 	};
 }
 
 export class AcpConnection {
 	private readonly client: AcpClient;
-	private readonly stopTransport: () => void;
+	private readonly stopTransport: (mode?: "graceful" | "cancel-timeout") => Promise<void>;
 	private readonly elicitation?: AcpElicitation;
 	private readonly loan?: PiToolLoan;
 	private session?: AcpSession;
@@ -262,7 +278,7 @@ export class AcpConnection {
 			// Save the resumable binding for turn_end before retiring this wedged connection.
 			if (session.resumableId && !this.disconnected)
 				this.checkpoint = { remote: session.resumableId, outcome: "aborted" };
-			this.stopTransport();
+			void this.stopTransport("cancel-timeout");
 			void this.close();
 			response.finish("cancelled");
 			return;
@@ -334,7 +350,7 @@ export class AcpConnection {
 			response.finish(signal?.aborted ? "cancelled" : reason);
 		} finally {
 			if (live?.pending === done) live.pending = undefined;
-			temporary?.close();
+			await temporary?.close();
 		}
 	}
 
@@ -347,7 +363,7 @@ export class AcpConnection {
 		} catch {
 			// A disconnected or unresponsive peer cannot acknowledge session/close.
 		}
-		this.stopTransport();
+		await this.stopTransport();
 	}
 }
 
