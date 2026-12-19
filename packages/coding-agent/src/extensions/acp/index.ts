@@ -119,7 +119,9 @@ export function registerAgent(
 		if (prior) await prior.close();
 		const local = manager.getSessionId();
 		const ui = ctx.ui;
-		const elicitation = ctx.mode === "tui" && ctx.hasUI ? new AcpElicitation(ui, name) : undefined;
+		// RPC controllers answer forms the same way they answer native permission review.
+		const elicitation =
+			(ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI ? new AcpElicitation(ui, name) : undefined;
 		const loan = launch.piTools?.length ? new PiToolLoan(pi, launch.piTools) : undefined;
 		const reviewNative = (ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI;
 		const nativePermissions =

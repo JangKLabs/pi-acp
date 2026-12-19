@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,8 @@ const setting = (set: string, value: string) => ({ set, type: "id", value });
 
 function fixture(scenario = "normal", remote = false) {
 	const dir = mkdtempSync(join(tmpdir(), "pi-acp-options-"));
+	// A route whose only model is "default" needs no selector from the peer.
+	const modelId = scenario === "nomodel" ? "default" : "fixture";
 	vi.stubEnv(ENV_AGENT_DIR, dir);
 	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
 	vi.stubEnv("PI_OPTIONS_FIXTURE", peer);
@@ -44,7 +46,10 @@ function fixture(scenario = "normal", remote = false) {
 	vi.stubEnv("PI_OPTIONS_SCENARIO", scenario);
 	writeFileSync(
 		join(dir, "catalog"),
-		JSON.stringify({ version: 1, models: [{ ...row, transport: remote ? "remote" : "local" }] }),
+		JSON.stringify({
+			version: 1,
+			models: [{ ...row, key: `${route}/${modelId}`, model_id: modelId, transport: remote ? "remote" : "local" }],
+		}),
 	);
 	writeFileSync(
 		join(dir, "roger"),
@@ -52,7 +57,7 @@ function fixture(scenario = "normal", remote = false) {
 D="$PI_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') exec cat "$D/catalog" ;;
-  'acp open acp2/fixture/fixture') exec "$PI_OPTIONS_NODE" "$PI_OPTIONS_FIXTURE" "$D/wire" "$PI_OPTIONS_SCENARIO" ;;
+  'acp open acp2/fixture/'*) exec "$PI_OPTIONS_NODE" "$PI_OPTIONS_FIXTURE" "$D/wire" "$PI_OPTIONS_SCENARIO" ;;
   *) exit 1 ;;
 esac
 `,
@@ -92,15 +97,15 @@ esac
 			});
 			active = session;
 			await session.bindExtensions({ mode: "print" });
-			const model = session.modelRuntime.getModel("ACP2", "fixture/fixture");
+			const model = session.modelRuntime.getModel("ACP2", `fixture/${modelId}`);
 			expect(model).toBeDefined();
 			await session.setModel(model!);
 			return session;
 		},
+		// A refused session never reaches the peer, so there is no wire to read.
 		wire: () =>
-			readFileSync(join(dir, "wire"), "utf8")
-				.trim()
-				.split("\n")
+			(existsSync(join(dir, "wire")) ? readFileSync(join(dir, "wire"), "utf8").trim().split("\n") : [])
+				.filter(Boolean)
 				.map((line) => JSON.parse(line)),
 		async cleanup() {
 			await close();
@@ -271,10 +276,119 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 		}
 	});
 
-	it.each([false, true])("does not send images on non-opted-in and remote routes (remote=%s)", async (remote) => {
-		const f = fixture("images", remote);
+	it("sends a standard append and the extra directories when the peer advertises them", async () => {
+		const f = fixture("systemprompt");
+		const dirs = [f.dir];
+		const standard = {
+			mode: "append",
+			content: [{ type: "text", text: append }],
+		};
 		try {
-			const session = await f.open(remote ? { images: true } : {});
+			const first = await f.open(
+				{ config: selected, systemPromptAppend: append, additionalDirectories: dirs },
+				true,
+			);
+			await first.prompt("one");
+			expect(f.wire()[0]).toEqual({
+				setup: "session/new",
+				systemPrompt: standard,
+				dirs,
+				meta: { eagerMcpServers: ["pi"] },
+			});
+			// The same route resumes; other directories are a different endpoint and open a new session.
+			const same = await f.open({ config: selected, systemPromptAppend: append, additionalDirectories: dirs }, true);
+			await same.prompt("two");
+			const other = await f.open(
+				{ config: selected, systemPromptAppend: append, additionalDirectories: [tmpdir()] },
+				true,
+			);
+			await other.prompt("three");
+			expect(f.wire().filter((entry) => entry.setup)).toEqual([
+				{ setup: "session/new", systemPrompt: standard, dirs, meta: { eagerMcpServers: ["pi"] } },
+				{ setup: "session/resume", systemPrompt: standard, dirs, meta: { eagerMcpServers: ["pi"] } },
+				{ setup: "session/new", systemPrompt: standard, dirs: [tmpdir()], meta: { eagerMcpServers: ["pi"] } },
+			]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it("sends only the standard append when no loan or Agy metadata applies", async () => {
+		const f = fixture("systemprompt");
+		try {
+			const session = await f.open({ systemPromptAppend: append });
+			await session.prompt("no metadata");
+			expect(f.wire().filter((entry) => entry.setup)).toEqual([
+				{ setup: "session/new", systemPrompt: { mode: "append", content: [{ type: "text", text: append }] } },
+			]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it("does not open a session with extra directories the peer did not advertise", async () => {
+		const f = fixture("normal");
+		try {
+			const session = await f.open({ additionalDirectories: [f.dir] });
+			await session.prompt("do not dispatch");
+			expect(session.messages.at(-1)).toMatchObject({
+				stopReason: "error",
+				errorMessage: expect.stringMatching(/did not advertise capabilities\.session\.additionalDirectories/),
+			});
+			expect(f.wire()).toEqual([]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it("applies speed after mode and thought level and keeps them confirmed", async () => {
+		const f = fixture("speed");
+		try {
+			const session = await f.open({ config: { ...selected, speed: "fast" } });
+			await session.prompt("sped up");
+			expect(f.wire()).toEqual([
+				{ setup: "session/new" },
+				setting("model", "fixture"),
+				setting("mode", "review"),
+				setting("thought_level", "high"),
+				setting("speed", "fast"),
+				{ prompt: "sped up" },
+			]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it("does not dispatch when applying speed resets the mode", async () => {
+		const f = fixture("speed-clobber");
+		try {
+			const session = await f.open({ config: { ...selected, speed: "fast" } });
+			await session.prompt("do not dispatch");
+			expect(session.messages.at(-1)).toMatchObject({
+				stopReason: "error",
+				errorMessage: expect.stringMatching(/mode.*did not confirm/),
+			});
+			expect(f.wire().filter((entry) => entry.prompt)).toEqual([]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it("needs no model selector for a route whose only model is the default", async () => {
+		const f = fixture("nomodel");
+		try {
+			const session = await f.open({});
+			await session.prompt("plain");
+			expect(f.wire()).toEqual([{ setup: "session/new" }, { prompt: "plain" }]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it("does not send images without the opt-in", async () => {
+		const f = fixture("images");
+		try {
+			const session = await f.open({});
 			expect(session.model?.input).toEqual(["text"]);
 			await session.prompt("keep the text", { images: [image] });
 			expect(f.wire()).toEqual([{ setup: "session/new" }, setting("model", "fixture"), { prompt: "keep the text" }]);
@@ -283,10 +397,10 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 		}
 	});
 
-	it.each([false, true])("preserves defaults and ignores controls on remote routes (remote=%s)", async (remote) => {
-		const f = fixture("normal", remote);
+	it("preserves defaults when no control is configured", async () => {
+		const f = fixture("normal");
 		try {
-			const session = await f.open(remote ? { config: selected, systemPromptAppend: append } : {});
+			const session = await f.open({});
 			await session.prompt("unchanged");
 			expect(f.wire()).toEqual([{ setup: "session/new" }, setting("model", "fixture"), { prompt: "unchanged" }]);
 		} finally {

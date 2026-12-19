@@ -10,8 +10,10 @@ import type { PiToolLoan } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
 
 export interface AcpSessionOptions {
-	config?: { mode?: string; thought_level?: string };
+	config?: { mode?: string; thought_level?: string; speed?: string };
 	systemPromptAppend?: string;
+	/** Extra workspace roots the guest must accept before the session opens. */
+	additionalDirectories?: string[];
 	thinkingLevels?: readonly ModelThinkingLevel[];
 	images?: boolean;
 }

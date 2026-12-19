@@ -19,7 +19,9 @@ function sessionOptionKey(options?: AcpSessionOptions): string[] | undefined {
 	const values = [
 		options?.config?.mode ?? "",
 		options?.config?.thought_level ?? "",
+		options?.config?.speed ?? "",
 		options?.systemPromptAppend ?? "",
+		...(options?.additionalDirectories ?? []),
 		...(options?.thinkingLevels ?? []),
 		...(options?.images ? ["images"] : []),
 	];

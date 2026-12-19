@@ -104,7 +104,29 @@ describe.each([acpV1, acpV2])("$name outer elicitation", (family) => {
 		}
 	});
 
-	it.each(["print", "json", "rpc"] as const)("does not expose forms in %s mode", async (mode) => {
+	it("answers forms in rpc mode with the same typed content as the TUI", async () => {
+		const actions = ["Seat", "Window", "Passengers", "Quiet carriage", "No", "Extras", "tea", "Done", "Submit"];
+		const client = await start(
+			{
+				select: async (_title, options) => choose(options, actions.shift()!),
+				input: async () => "2",
+			},
+			"rpc",
+		);
+		try {
+			expect(await client.prompt("fill")).toMatchObject({
+				advertised: { form: {} },
+				responses: {
+					form: { action: "accept", content: { seat: "window", count: 2, quiet: false, extras: ["tea"] } },
+				},
+			});
+			expect(actions).toEqual([]);
+		} finally {
+			await client.close();
+		}
+	});
+
+	it.each(["print", "json"] as const)("does not expose forms in %s mode", async (mode) => {
 		const select = vi.fn(async () => undefined);
 		const client = await start({ select }, mode);
 		try {

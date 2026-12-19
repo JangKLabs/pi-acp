@@ -60,7 +60,9 @@ export async function registerCatalog(
 		for (const model of models) {
 			const { key, target, model_id: modelId, display_name: name, acp_version: version } = model;
 			const local = model.transport === "local";
-			const localV2 = local && version === 2;
+			// Remote ACP2 routes honor the same explicit opt-ins as local ones; the loan and review
+			// code decides per connection what the peer and UI support.
+			const isV2 = version === 2;
 			const route = `acp${version}/${target}`;
 			const label = model.target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
 			const current = registered.get(key);
@@ -80,9 +82,9 @@ export async function registerCatalog(
 					start: "select",
 					mcp: config.mcp?.[route],
 					mcpOverAcp: config.mcpOverAcp?.[route],
-					piTools: localV2 ? config.piTools?.[route] : undefined,
-					piNativePermissions: localV2 ? config.piNativePermissions?.[route] : undefined,
-					sessionOptions: localV2 ? config.sessionOptions?.[route] : undefined,
+					piTools: isV2 ? config.piTools?.[route] : undefined,
+					piNativePermissions: isV2 ? config.piNativePermissions?.[route] : undefined,
+					sessionOptions: isV2 ? config.sessionOptions?.[route] : undefined,
 				},
 				name,
 				label,

@@ -23,7 +23,11 @@ export class AcpSessionSelectors {
 
 	async selectModel(id: string, options: SendRequestOptions): Promise<void> {
 		const model = this.selector("model");
-		if (!model) throw new Error("ACPv2 agent did not provide a model selector");
+		// A route may pin no model while the guest offers none to choose from.
+		if (!model) {
+			if (id === "default") return;
+			throw new Error("ACPv2 agent did not provide a model selector");
+		}
 		if (model.currentValue !== id) {
 			await this.set(model.configId, id, options);
 			if (
@@ -39,7 +43,7 @@ export class AcpSessionSelectors {
 	async configure(config: NonNullable<AcpSessionOptions["config"]>, options: SendRequestOptions): Promise<void> {
 		this.checkModel();
 		// A mode change can reset reasoning defaults or replace the available levels.
-		for (const key of ["mode", "thought_level"] as const) {
+		for (const key of ["mode", "thought_level", "speed"] as const) {
 			const value = config[key];
 			if (value === undefined) continue;
 			const selector = this.selector(key);
@@ -57,8 +61,9 @@ export class AcpSessionSelectors {
 			this.confirm(key, value);
 			this.checkModel();
 		}
-		// The last reply can also replace a choice we already applied.
+		// The last reply can also replace a choice we already applied, speed after the others included.
 		if (config.mode !== undefined) this.confirm("mode", config.mode);
+		if (config.thought_level !== undefined) this.confirm("thought_level", config.thought_level);
 	}
 
 	private selector(category: string) {

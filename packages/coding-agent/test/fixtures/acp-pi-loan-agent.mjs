@@ -49,13 +49,35 @@ const nativeRequest = (name, { whichSession = sessionId, rawInput = nativeArgs, 
 	});
 
 async function nativePrompt(text) {
+	if (text === "native-correlate") {
+		const ask = async (label, toolCall, requestMeta) => {
+			const reply = await request("session/request_permission", {
+				sessionId, title: label, options: nativeOptions,
+				...(requestMeta && { _meta: requestMeta }),
+				subject: {type:"tool_call", toolCall},
+			});
+			trace({ nativeCorrelate: label, outcome: reply.result?.outcome?.outcome });
+		};
+		update("tool_call_update", { toolCallId: "n1", name: "write_file" });
+		update("tool_call_update", { toolCallId: "n1", rawInput: { Path: "a.txt" } });
+		await ask("id-only", { toolCallId: "n1" });
+		await ask("no-args", { toolCallId: "n2", name: "write_file" });
+		await ask("mcp-name", { toolCallId: "n3", name: "mcp__pi__write" });
+		await ask("claude-mcp", { toolCallId: "n4", _meta: { claudeCode: { toolName: "write_file", mcpServer: "pi" } } });
+		await ask("claude-native", { toolCallId: "n5", _meta: { claudeCode: { toolName: "write_file" } } });
+		await ask("codex-approval", { toolCallId: "n6", name: "write_file" }, { is_mcp_tool_approval: true });
+		await ask("call-wrapper", { toolCallId: "n7", name: "call_mcp_tool" });
+		await ask("not-reviewed", { toolCallId: "n8", name: "run_command" });
+		textReply("native correlated", `answer-${turn}`);
+		return;
+	}
 	if (text === "native-review") {
 		const invalid = [
 			await nativeRequest("write_file", {whichSession: "wrong-session"}),
 			await nativeRequest("write_file_extra"),
 			await nativeRequest("call_mcp_tool"),
 			await nativeRequest("mcp_other_write_file"),
-			await nativeRequest("write_file", {rawInput: null}),
+			await nativeRequest("write_file", {rawInput: "not an object"}),
 			await nativeRequest("write_file", {options: nativeOptions.slice(0, 1)}),
 		];
 		trace({ nativeInvalid: invalid.map((reply) => reply.result?.outcome?.outcome) });
@@ -83,7 +105,7 @@ async function nativePrompt(text) {
 	}
 	const result = await decision;
 	trace({ nativeCancelled: result.error?.code ?? result.result?.outcome?.outcome });
-	if (!["native-local", "native-idle", "native-cancel-withdraw", "native-close-withdraw"].includes(text))
+	if (!["native-local", "native-idle", "native-cancel-withdraw", "native-close-withdraw", "native-correlate"].includes(text))
 		textReply("native finished", `answer-${turn}`);
 }
 
@@ -106,8 +128,11 @@ async function prompt(id, params) {
 	trace({ unrelated: unrelated.result?.outcome });
 	if (!server) return textReply("no loan", `answer-${turn}`);
 	const discovery = (await mcp("server/discover", {})).result?.result;
-	const inventory = (await mcp("tools/list", {})).result?.result?.tools;
+	const listing = (await mcp("tools/list", {})).result?.result;
+	const inventory = listing?.tools;
 	trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inventory?.[0]?.inputSchema?.properties?.path?.type === "string", toolsCapability: !!discovery?.capabilities?.tools });
+	// Strict MCP 2026-07-28 clients need an explicit cache scope on both replies.
+	trace({ cache: { discover: [discovery?.cacheScope, discovery?.ttlMs], list: [listing?.cacheScope, listing?.ttlMs] } });
 	const wrongSession = await permission("mcp_pi_write", args, "wrong-session");
 	trace({ wrongSession: wrongSession.result?.outcome });
 	const lazy = await permission("call_mcp_tool", {ServerName:"pi",ToolName:"write",Arguments:args});
@@ -119,6 +144,46 @@ async function prompt(id, params) {
 	const invalid = await mcp("tools/call", {name:"write", arguments:{}});
 	trace({ invalidRejected: !!invalid.result?.result?.isError });
 	const call = mcp("tools/call", {name:"write", arguments:args});
+	if (text === "correlate" || text === "correlate-clear") {
+		const ask = async (label, toolCall, requestMeta) => {
+			const reply = await request("session/request_permission", {
+				sessionId, title: label, options: [{optionId:"allow", name:"Allow", kind:"allow_once"}],
+				...(requestMeta && { _meta: requestMeta }),
+				subject: {type:"tool_call", toolCall},
+			});
+			trace({ correlate: label, outcome: reply.result?.outcome?.outcome });
+		};
+		if (text === "correlate") {
+			// Incremental trackers: name and arguments arrive in separate updates for one call ID.
+			update("tool_call_update", { toolCallId: "c1", name: "mcp__pi__write" });
+			update("tool_call_update", { toolCallId: "c1", rawInput: { path: "corr.txt", content: "from Pi" } });
+			await ask("id-only", { toolCallId: "c1" });
+			update("tool_call_update", { toolCallId: "c2", title: "mcp__pi__write" });
+			await ask("claude-meta", { toolCallId: "c2", _meta: { claudeCode: { toolName: "mcp__pi__write" } } });
+			update("tool_call_update", { toolCallId: "c3", rawInput: { serverName: "pi" } });
+			await ask("codex-server", { toolCallId: "c3" }, { is_mcp_tool_approval: true });
+			await ask("codex-named", { toolCallId: "c3", rawInput: { serverName: "pi", toolName: "write" } }, { is_mcp_tool_approval: true });
+			await ask("codex-unlent", { toolCallId: "c3", rawInput: { serverName: "pi", toolName: "read" } }, { is_mcp_tool_approval: true });
+			await ask("codex-other-server", { toolCallId: "c3", rawInput: { serverName: "other" } }, { is_mcp_tool_approval: true });
+			await ask("codex-no-flag", { toolCallId: "c3", rawInput: { serverName: "pi" } });
+			await ask("slash", { toolCallId: "c4", name: "pi/write" });
+			await ask("colon-title", { toolCallId: "c5", title: "pi:write" });
+			await ask("bare-read", { toolCallId: "c6", name: "read" });
+			await ask("bare-native", { toolCallId: "c7", name: "write_file" });
+			await ask("other-server", { toolCallId: "c8", name: "mcp_other_write" });
+			await ask("unknown-id", { toolCallId: "missing" });
+			const result = await mcp("tools/call", { name: "write", arguments: args });
+			trace({ returned: result.result?.result });
+			textReply("correlated", `answer-${turn}`);
+			return;
+		}
+		// A new turn forgets the previous turn's calls.
+		await ask("stale-id", { toolCallId: "c1" });
+		// A server-scoped approval names its server itself, so it needs no remembered call.
+		await ask("live-codex", { toolCallId: "c3", rawInput: { serverName: "pi" } }, { is_mcp_tool_approval: true });
+		textReply("cleared", `answer-${turn}`);
+		return;
+	}
 	if (text === "remote-cancel" || text === "reverse-cancel" || text === "cancel-withdraw" || text === "close-withdraw") {
 		const requestId = `peer-${next}`;
 		watched.add(requestId);

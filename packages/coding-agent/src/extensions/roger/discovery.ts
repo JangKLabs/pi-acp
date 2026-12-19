@@ -12,9 +12,14 @@ const localAcp2Route = z.string().regex(/^acp2\/[\w.-]+$/);
 const sessionOptions = z
 	.strictObject({
 		config: z
-			.strictObject({ mode: z.string().min(1).optional(), thought_level: z.string().min(1).optional() })
+			.strictObject({
+				mode: z.string().min(1).optional(),
+				thought_level: z.string().min(1).optional(),
+				speed: z.string().min(1).optional(),
+			})
 			.optional(),
 		systemPromptAppend: z.string().min(1).optional(),
+		additionalDirectories: z.array(z.string().refine(isAbsolute, "Expected an absolute path")).optional(),
 		images: z.boolean().optional(),
 		thinkingLevels: z
 			.array(z.enum(THINKING_LEVEL_OPTIONS))

@@ -8,6 +8,7 @@ import {
 	type RequestPermissionRequest,
 	type RequestPermissionResponse,
 	RequestPermissionSubject,
+	type ToolCallUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import * as z from "zod/v4";
@@ -85,14 +86,16 @@ export class PiToolLoan {
 		return this.turn?.pending !== undefined;
 	}
 
-	/** Permission only lets the guest reach tools/call; Pi's real policy runs after that. */
+	/**
+	 * Permission only lets the guest reach tools/call; Pi's real policy runs after that.
+	 * A bare tool name never matches: a guest-native tool called "read" is not a lent Pi tool.
+	 */
 	permission(params: RequestPermissionRequest): RequestPermissionResponse {
 		if (this.turn && !this.turn.signal?.aborted && params.sessionId === this.sessionId && params.subject) {
 			const subject = params.subject;
 			if (RequestPermissionSubject.isToolCall(subject)) {
-				// Agy eagerly imports this server as mcp_pi_<export>. Bare names can be native tools.
-				const name = subject.toolCall.name;
-				if (this.tools().some((tool) => name === `mcp_${PI_TOOL_SERVER}_${tool.name}`)) {
+				const names = new Set(this.tools().map((tool) => tool.name));
+				if (lentToolName(subject.toolCall, params._meta, names)) {
 					const option = params.options.find((choice) => choice.kind === "allow_once");
 					if (option) return { outcome: { outcome: "selected", optionId: option.optionId } };
 				}
@@ -118,13 +121,16 @@ export class PiToolLoan {
 				return {
 					result: {
 						resultType: "complete",
+						// Strict MCP 2026-07-28 clients (Codex) reject a listing without explicit cache scope.
+						cacheScope: "private",
+						ttlMs: 0,
 						supportedVersions: [MCP_PROTOCOL_VERSION],
 						capabilities: { tools: {} },
 						_meta: { "io.modelcontextprotocol/serverInfo": { name: PI_TOOL_SERVER, version: "1" } },
 					},
 				};
 			case "tools/list":
-				return { result: { resultType: "complete", tools: this.tools() } };
+				return { result: { resultType: "complete", cacheScope: "private", ttlMs: 0, tools: this.tools() } };
 			case "tools/call": {
 				const input = callParams.safeParse(params);
 				const turn = this.turn;
@@ -185,4 +191,45 @@ export class PiToolLoan {
 			.filter((tool) => this.names.has(tool.name) && active.has(tool.name) && !tool.reachesTools)
 			.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters }));
 	}
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+	return value !== null && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: undefined;
+}
+
+/**
+ * The lent tool a permission request names, under every harness convention for an MCP tool:
+ * eager `mcp_pi_<tool>` (Agy), `mcp__pi__<tool>` (Claude, in name, `_meta.claudeCode.toolName` or title),
+ * `pi/<tool>` and `pi:<tool>`, and Codex's server-scoped MCP approval. Only a server-qualified name counts.
+ */
+export function lentToolName(
+	call: ToolCallUpdate,
+	requestMeta: unknown,
+	names: ReadonlySet<string>,
+): string | undefined {
+	const meta = record(call._meta);
+	const claude = record(meta?.claudeCode);
+	const candidates = [call.name, claude?.toolName, call.title].filter((c): c is string => typeof c === "string");
+	for (const candidate of candidates) {
+		for (const name of names) {
+			if (
+				candidate === `mcp_${PI_TOOL_SERVER}_${name}` ||
+				candidate === `mcp__${PI_TOOL_SERVER}__${name}` ||
+				candidate === `${PI_TOOL_SERVER}/${name}` ||
+				candidate === `${PI_TOOL_SERVER}:${name}`
+			)
+				return name;
+		}
+	}
+	const request = record(requestMeta);
+	if (request?.is_mcp_tool_approval !== true) return;
+	const input = record(call.rawInput);
+	if (input?.serverName !== PI_TOOL_SERVER) return;
+	// Scoped to this server: a named tool must itself be lent; only an approval that names no tool
+	// covers whatever is lent. handle() still checks each tools/call against the active allowlist.
+	if (input.toolName !== undefined)
+		return typeof input.toolName === "string" && names.has(input.toolName) ? input.toolName : undefined;
+	return names.values().next().value;
 }

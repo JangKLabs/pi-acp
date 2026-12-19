@@ -1,141 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { ENV_AGENT_DIR } from "../../src/config.ts";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
-import { createTool } from "../../src/core/tools/index.ts";
-import roger from "../../src/extensions/roger/index.ts";
-import { createHarness, createTestUiContext, getAssistantTexts, getToolResult } from "./harness.ts";
-
-const peer = fileURLToPath(new URL("../fixtures/acp-pi-loan-agent.mjs", import.meta.url));
-const row = {
-	key: "acp2/fixture/fixture",
-	target: "fixture",
-	harness: "fixture",
-	harness_label: "Fixture",
-	acp_version: 2,
-	model_id: "fixture",
-	display_name: "Fixture",
-	transport: "local",
-};
-
-async function fixture(options: { loan: boolean; remote?: boolean; native?: boolean; thinking?: boolean }) {
-	const dir = mkdtempSync(join(tmpdir(), "pi-acp-loan-"));
-	vi.stubEnv(ENV_AGENT_DIR, dir);
-	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
-	vi.stubEnv("PI_LOAN_FIXTURE", peer);
-	vi.stubEnv("PI_LOAN_NODE", process.execPath);
-	writeFileSync(
-		join(dir, "roger.json"),
-		JSON.stringify({
-			...(options.loan && { piTools: { "acp2/fixture": ["read", "write"] } }),
-			...(options.thinking && {
-				sessionOptions: { "acp2/fixture": { thinkingLevels: ["low", "medium", "high"], images: true } },
-			}),
-			...(options.native && {
-				piNativePermissions: { "acp2/fixture": ["write_file", "call_mcp_tool", "mcp_other_write_file"] },
-			}),
-		}),
-	);
-	writeFileSync(
-		join(dir, "catalog"),
-		JSON.stringify({ version: 1, models: [{ ...row, transport: options.remote ? "remote" : "local" }] }),
-	);
-	writeFileSync(
-		join(dir, "roger"),
-		`#!/bin/sh
-D="$PI_CODING_AGENT_DIR"
-case "$*" in
-  'acp list --json --no-probe') exec cat "$D/catalog" ;;
-  'acp open acp2/fixture/fixture') exec "$PI_LOAN_NODE" "$PI_LOAN_FIXTURE" "$D/wire" ;;
-  *) exit 1 ;;
-esac
-`,
-		{ mode: 0o755 },
-	);
-	const hook = vi.fn();
-	const entered = Promise.withResolvers<void>();
-	const releasePolicy = Promise.withResolvers<void>();
-	const policyAborted = vi.fn();
-	const harness = await createHarness({
-		tools: [createTool("read", dir), createTool("write", dir)],
-		initialActiveToolNames: ["write"],
-		extensionFactories: [
-			roger,
-			(pi) => {
-				pi.on("tool_call", async (event, ctx) => {
-					hook(event.toolName);
-					if (event.toolName === "write" && event.input.path === "veto.txt")
-						return { block: true, reason: "Pi policy veto" };
-					if (
-						event.toolName === "write" &&
-						(event.input.path === "remote-cancel.txt" ||
-							event.input.path === "reverse-cancel.txt" ||
-							event.input.path === "cancel-withdraw.txt" ||
-							event.input.path === "close-withdraw.txt" ||
-							event.input.path === "thinking.txt")
-					) {
-						const signal = ctx.signal;
-						if (!signal) throw new Error("Missing Pi tool policy signal");
-						signal.addEventListener("abort", policyAborted, { once: true });
-						entered.resolve();
-						try {
-							await releasePolicy.promise;
-						} finally {
-							signal.removeEventListener("abort", policyAborted);
-						}
-					}
-					if (event.toolName === "write" && event.input.path === "cancel.txt") {
-						const signal = ctx.signal;
-						if (!signal) throw new Error("Missing Pi tool policy signal");
-						entered.resolve();
-						if (!signal.aborted)
-							await new Promise<void>((resolve) =>
-								signal.addEventListener("abort", () => resolve(), { once: true }),
-							);
-						return { block: true, reason: "Pi abort reached the tool policy" };
-					}
-				});
-				pi.on("tool_result", (event) => ({
-					content: [...event.content, { type: "text", text: "Pi result hook" }],
-				}));
-			},
-		],
-	});
-	return {
-		dir,
-		harness,
-		hook,
-		entered: entered.promise,
-		releasePolicy: releasePolicy.resolve,
-		policyAborted,
-		readWire: () =>
-			readFileSync(join(dir, "wire"), "utf8")
-				.trim()
-				.split("\n")
-				.map((line) => JSON.parse(line)),
-		async select(ui: Partial<ExtensionUIContext> | false = {}, mode: "tui" | "rpc" = "tui") {
-			await harness.session.bindExtensions(
-				ui === false ? { mode: "print" } : { mode, uiContext: createTestUiContext(ui) },
-			);
-			const model = harness.session.modelRuntime.getModel("ACP2", "fixture/fixture");
-			expect(model).toBeDefined();
-			await harness.session.setModel(model!);
-		},
-		async close() {
-			await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-			const wire = readFileSync(join(dir, "wire"), "utf8")
-				.trim()
-				.split("\n")
-				.map((line) => JSON.parse(line));
-			harness.cleanup();
-			rmSync(dir, { recursive: true, force: true });
-			return wire;
-		},
-	};
-}
+import { createLoanFixture as fixture } from "./acp-loan-fixture.ts";
+import { getAssistantTexts, getToolResult } from "./harness.ts";
 
 describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending", () => {
 	it("runs only the active scoped loan through the same Pi tool hooks and one ACP prompt per turn", async () => {
@@ -304,9 +172,40 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
+	it("lends tools and reviews native calls on a remote ACP2 route like a local one", async () => {
+		const f = await fixture({ loan: true, remote: true });
+		try {
+			await f.select();
+			await f.harness.session.prompt("allow");
+			expect(f.readWire()).toContainEqual({ setup: true, loan: true, eager: ["pi"] });
+			expect(getAssistantTexts(f.harness).filter(Boolean)).toEqual(["Pi accepted"]);
+			expect(readFileSync(join(f.dir, "allow.txt"), "utf8")).toBe("from Pi");
+		} finally {
+			await f.close();
+		}
+		const native = await fixture({ loan: false, native: true, remote: true });
+		try {
+			const select = vi
+				.fn<ExtensionUIContext["select"]>()
+				.mockResolvedValueOnce("Allow once")
+				.mockResolvedValue("Reject once");
+			await native.select({ select });
+			await native.harness.session.prompt("native-review");
+			await vi.waitFor(() =>
+				expect(native.readWire()).toContainEqual({
+					nativeDecisions: [
+						{ outcome: "selected", optionId: "guest-once" },
+						{ outcome: "selected", optionId: "guest-deny" },
+					],
+				}),
+			);
+		} finally {
+			await native.close();
+		}
+	});
+
 	it.each([
 		{ native: true, remote: false, hasUI: false },
-		{ native: true, remote: true, hasUI: true },
 		{ native: false, remote: false, hasUI: true },
 	])("keeps native permissions closed on ineligible routes (%j)", async ({ hasUI, ...route }) => {
 		const f = await fixture({ loan: false, ...route });
@@ -423,20 +322,17 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
-	it.each([{ loan: false }, { loan: true, remote: true }])(
-		"does not lend on non-opted-in or remote routes (%j)",
-		async (options) => {
-			const f = await fixture(options);
-			try {
-				await f.select();
-				await f.harness.session.prompt("allow");
-				expect(f.readWire()).toContainEqual({ setup: true, loan: false });
-				expect(f.readWire()).toContainEqual({ unrelated: { outcome: "cancelled" } });
-				expect(getAssistantTexts(f.harness)).toEqual(["no loan"]);
-				expect(f.hook).not.toHaveBeenCalled();
-			} finally {
-				await f.close();
-			}
-		},
-	);
+	it.each([{ loan: false }])("does not lend on non-opted-in routes (%j)", async (options) => {
+		const f = await fixture(options);
+		try {
+			await f.select();
+			await f.harness.session.prompt("allow");
+			expect(f.readWire()).toContainEqual({ setup: true, loan: false });
+			expect(f.readWire()).toContainEqual({ unrelated: { outcome: "cancelled" } });
+			expect(getAssistantTexts(f.harness)).toEqual(["no loan"]);
+			expect(f.hook).not.toHaveBeenCalled();
+		} finally {
+			await f.close();
+		}
+	});
 });
