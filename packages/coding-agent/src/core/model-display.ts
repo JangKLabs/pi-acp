@@ -2,6 +2,7 @@
 export const MODEL_PROVIDER_LABELS: ReadonlyMap<string, string> = new Map([
 	["acp", "ACPx"],
 	["acpx", "ACPx"],
+	["acp-v1", "ACPx"],
 ]);
 
 /** Display only: keep registered provider IDs for selection, settings and session keys. */

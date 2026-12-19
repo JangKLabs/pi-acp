@@ -137,12 +137,15 @@ describe("FooterComponent width handling", () => {
 		}
 	});
 
-	it.each(["ACPx", "acpx", "acp"])("shows the ACPx badge for %s without changing the provider ID", (provider) => {
-		const session = createSession({ sessionName: "", provider, modelId: "agy/hydrogen" });
-		const footer = new FooterComponent(session, createFooterData(2));
-		expect(stripAnsi(footer.render(120)[1])).toContain("(ACPx) agy/hydrogen");
-		expect(session.state.model?.provider).toBe(provider);
-	});
+	it.each(["ACPx", "acpx", "acp", "acp-v1"])(
+		"shows the ACPx badge for %s without changing the provider ID",
+		(provider) => {
+			const session = createSession({ sessionName: "", provider, modelId: "agy/hydrogen" });
+			const footer = new FooterComponent(session, createFooterData(2));
+			expect(stripAnsi(footer.render(120)[1])).toContain("(ACPx) agy/hydrogen");
+			expect(session.state.model?.provider).toBe(provider);
+		},
+	);
 
 	it("keeps unrelated provider names intact", () => {
 		expect(getModelProviderLabel("other-acp")).toBe("other-acp");

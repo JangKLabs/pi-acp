@@ -60,7 +60,7 @@ valid there. Use `roger acp serve --discover-group` to advertise to a custom gro
 
 ## Use an ACP agent as a model
 
-Set either or both environment variables before starting Pi. Each ACPv2 key appears in `/model` as `<name> [ACPx]`. Direct ACPv1 agents require an explicit selection. Neither protocol needs a provider API key or backing model in Pi.
+Set either or both environment variables before starting Pi. Pi displays both protocols as `<name> [ACPx]`. Direct ACPv1 agents require an explicit selection and do not add rows to `/model` or `--list-models`. Neither protocol needs a provider API key or backing model in Pi.
 
 | Protocol | Environment variable | Selection | Turn ends when |
 |---|---|---|---|

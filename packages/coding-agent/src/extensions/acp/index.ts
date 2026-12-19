@@ -158,7 +158,7 @@ export function registerAgent(
 	family: AcpFamily,
 	id: string,
 	launch: Omit<Launch, "cwd"> & { cwd?: string; start?: "select" | "prompt" },
-	name = family === acpV1 ? `${family.name} · ${id}` : id,
+	name = id,
 	label?: string,
 ): () => void {
 	async function open(ctx: ExtensionContext): Promise<LiveEndpoint> {

@@ -68,7 +68,8 @@ describe("ACP virtual model families", () => {
 		harness = await createHarness({ extensionFactories: [acp] });
 		const { modelRuntime } = harness.session;
 		for (const provider of ["acp-v1", "acp", "acpx", "ACPx"]) {
-			expect(modelRuntime.getModel(provider, "worker")).toBeDefined();
+			expect(modelRuntime.getModel(provider, "worker")).toMatchObject({ provider, name: "worker" });
+			expect(modelRuntime.getProvider(provider)).toMatchObject({ id: provider, name: "ACPx" });
 		}
 		expect(modelRuntime.getAvailableSnapshot("fallback").filter((model) => model.id === "worker")).toMatchObject([
 			{ provider: "ACPx", id: "worker" },
