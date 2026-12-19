@@ -192,6 +192,8 @@ For a conversational request, a router may return `{ model: request.model, think
 
 Return an `AssistantMessageEventStream` and use the selected model's `api`, `provider` and `id` on the assistant message. End with a `done` or `error` event. Set `retryable: false` on errors when resubmission could duplicate work. Pi executes `toolCall` blocks locally, so report tools already running elsewhere through the UI instead. See the [ACP extension](../src/extensions/acp/index.ts).
 
+When the peer behind the stream owns its own tool loop, a local tool boundary is not a place where new user input can join the request in flight. Return `deferSteering: true` to keep queued steering messages in the queue across the tool calls of that request. They are delivered as the next request after a reply ends without a tool call, or when the run ends.
+
 ## Commit while idle
 
 Any extension can call `ctx.commitIdleBoundary?.(drafts)` with the same `SessionBoundaryDraft[]` used at turn boundaries. Pi appends the entries, refreshes the context and emits `entry_appended` without starting a run. A busy session, prompt preflight or compaction returns `false` without writing. A host without this method returns `undefined` through optional chaining.
