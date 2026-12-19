@@ -28,6 +28,8 @@ Each cell ends with a verification stamp. File paths start in the directory in t
 | [R6] | `539cb9a` | 2026-12-19 | Roger · `crates/roger-acp/src/` · Wave 3 source trace and offline Pi stdio tests with a staged binary and controlled peers |
 | [R7] | `ce068f5` | 2026-12-19 | Roger · `crates/roger-acp/src/` · MCP wrapper attribution on native v2 and synthesized v1, controlled stdio peers and 146 relay checks |
 | [P5] | `e2041417a` | 2026-12-19 | Pi-ACP · `packages/coding-agent/src/extensions/acp/` (core paths from `packages/coding-agent/src/`) · Wave 3 source trace, 280 offline tests and built CLI RPC compaction against [R6] |
+| [R8] | `cf95255` | 2026-12-19 | Roger · `crates/roger-acp/src/` · Wave 4 versionless catalog and default ACP2 discovery; staged binary for the controlled ACP conformance tests in [P6] |
+| [P6] | `1a47c708b` | 2026-12-19 | Pi-ACP · `packages/coding-agent/src/extensions/roger/` · unified model picker and migration aliases; 285 tests across 21 files with [R8] configured for the Roger conformance tests |
 | [C1] | `7f31bcf` | 2026-12-17 | Cellar · `crates/cellar-daemon/src/runtime/` · daemon and Rust SDK 5.9.0 source trace |
 
 [R1]: https://github.com/JangMan-J/roger-wilco/tree/309629706fa238aac88d0d2cdb7c2f9d490520b8/crates/roger-acp/src
@@ -42,11 +44,13 @@ Each cell ends with a verification stamp. File paths start in the directory in t
 [R6]: https://github.com/JangMan-J/roger-wilco/tree/539cb9a6bd7b16801a7c504b26060e7234966857/crates/roger-acp/src
 [R7]: https://github.com/JangMan-J/roger-wilco/tree/ce068f5598b228093cb3d2219cfe13909e8a9d9e/crates/roger-acp/src
 [P5]: https://github.com/JangKLabs/pi-acp/tree/e2041417af14fc0de65a422814dd6387f1769d52/packages/coding-agent/src/extensions/acp
+[R8]: https://github.com/JangMan-J/roger-wilco/tree/cf9525584e653c672bbf74f6c892b45e81f18f57/crates/roger-acp/src
+[P6]: https://github.com/JangKLabs/pi-acp/tree/1a47c708baa5dd9d649015d7a55a92e869a74b57/packages/coding-agent/src/extensions/roger
 [C1]: https://github.com/JangMan-J/cellar/tree/7f31bcf3133bcd17249ee6ae611d8f6ea68b9bff/crates/cellar-daemon/src/runtime
 
 **Roger routes.** The original relay trace [R1] covers local `roger acp open` and Wilco `serve` / `connect` (`lib.rs:297,437,462,473`; QUIC stream in `crates/wilco/src/peer/acp.rs:48`). The Wilco check used a private `connect --local` stream, not a second host. Relay means the payload reaches the peer, not that outer IDs stay byte-identical.
 
-**Pi's Roger face (Wave 4 migration).** Pi registers one `roger/<target>/<model>` entry and uses ACP2 on the Pi side, including for targets that Roger adapts from ACP1. It reads versionless catalogs and older `acp1/` and `acp2/` catalogs, preferring the ACP2 row when both describe the same model. Discovery still accepts both signed group versions. This Pi change goes out before Roger starts publishing versionless keys. For one release, saved `ACP2/<target>/<model>` defaults and legacy `ACP1/<target>/<model>` defaults with a matching ACP1 row can resolve to the same normalized launch. The same names work with `--model` and `--models`. Direct `PI_ACP_V1_AGENTS` endpoints keep using Pi's ACP1 client.
+**Pi's Roger face (Wave 4 migration, [R8] + [P6]).** Pi registers one `roger/<target>/<model>` entry and uses ACP2 on the Pi side, including for targets that Roger adapts from ACP1. It reads versionless catalogs and older `acp1/` and `acp2/` catalogs, preferring the ACP2 row when both describe the same model. Discovery still accepts both signed group versions. This Pi change goes out before Roger starts publishing versionless keys. For one release, saved `ACP2/<target>/<model>` defaults and legacy `ACP1/<target>/<model>` defaults with a matching ACP1 row can resolve to the same normalized launch. The same names work with `--model` and `--models`. Direct `PI_ACP_V1_AGENTS` endpoints keep using Pi's ACP1 client.
 
 **Reading the Roger column.** In v2 rows, the first statement describes a native route. **Over v1** describes a local v1-only target opened through `acp2/<target>/<model>` [R3]. An explicit native v2 route takes priority. Forwarding an optional method to a v1 peer does not establish that it implements the method. Synthesis does not apply to remote routes. [R2] and the synthesis branch ([R3], then [R4]) are separate work branches, also checked together in a temporary build, not a release.
 
