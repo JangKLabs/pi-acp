@@ -208,11 +208,13 @@ async function prompt(id, params) {
 for await (const line of createInterface({ input: process.stdin })) {
 	const {id, method, params, ...reply} = JSON.parse(line);
 	if (method === "initialize") {
-		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}},prompt:{image:{}}}}}});
+		// A synthesized v1 peer and an in-place native v2 upgrade differ only by this marker (NC-CAP-01).
+		const marker = process.env.PI_LOAN_SYNTH ? { "roger.synthesis": { from: 1 } } : {};
+		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}},prompt:{image:{}}}}, _meta: marker}});
 	} else if (method === "session/new") {
 		server = params.mcpServers.find((s) => s.type === "acp" && s.name === "pi");
 		trace({ setup: true, loan: !!server, eager: params._meta?.antigravity?.eagerMcpServers });
-		send({id,result:{sessionId,configOptions:[model,thought]}});
+		send({id,result:{sessionId,configOptions:[model,thought], _meta: process.env.PI_LOAN_SYNTH ? { "roger.synthesis": { from: 1 } } : undefined}});
 	} else if (method === "session/set_config_option") {
 		if (params.configId !== "thought_level") throw new Error("Unexpected fixture option");
 		thought.currentValue = params.value;

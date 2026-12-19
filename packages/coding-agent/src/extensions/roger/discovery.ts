@@ -15,7 +15,7 @@ const sessionOptions = z
 			.strictObject({
 				mode: z.string().min(1).optional(),
 				thought_level: z.string().min(1).optional(),
-				speed: z.string().min(1).optional(),
+				speed: z.union([z.string().min(1), z.boolean()]).optional(),
 			})
 			.optional(),
 		systemPromptAppend: z.string().min(1).optional(),

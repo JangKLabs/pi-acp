@@ -341,6 +341,51 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 		}
 	});
 
+	it.each([
+		{ scenario: "speed", set: { set: "speed", type: "id", value: "fast" }, skip: false },
+		{ scenario: "speed-codex", set: { set: "fast-mode", type: "id", value: "fast" }, skip: false },
+		{ scenario: "speed-grok", set: { set: "fast-mode", type: "id", value: "true" }, skip: false },
+		{ scenario: "speed-claude", set: { set: "fast", type: "boolean", value: true }, skip: false },
+		// Already at the requested value: nothing is sent and nothing is rejected.
+		{ scenario: "speed-claude", set: undefined, skip: true },
+	])("applies fast mode to a $scenario peer and reads it back (skip=%s)", async ({ scenario, set, skip }) => {
+		const f = fixture(scenario);
+		try {
+			const session = await f.open({ config: skip ? { speed: false } : { speed: true } });
+			await session.prompt("fast");
+			expect(f.wire()).toEqual([
+				{ setup: "session/new" },
+				setting("model", "fixture"),
+				...(set ? [set] : []),
+				{ prompt: "fast" },
+			]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+	it.each([
+		{ scenario: "speed", speed: "turbo" },
+		{ scenario: "speed-codex", speed: "turbo" },
+		{ scenario: "speed-grok", speed: "maybe" },
+		{ scenario: "speed-claude", speed: "on-demand" },
+	])("does not dispatch an unrecognized fast-mode value ($scenario, %s)", async ({ scenario, speed }) => {
+		const error = /speed.*not a fast-mode value/;
+		const f = fixture(scenario);
+		try {
+			const session = await f.open({ config: { speed } });
+			await session.prompt("do not dispatch");
+			expect(session.messages.at(-1)).toMatchObject({
+				stopReason: "error",
+				errorMessage: expect.stringMatching(error),
+			});
+			expect(f.wire().filter((entry) => entry.prompt)).toEqual([]);
+			expect(f.wire().filter((entry) => entry.set && entry.set !== "model")).toEqual([]);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
 	it("applies speed after mode and thought level and keeps them confirmed", async () => {
 		const f = fixture("speed");
 		try {

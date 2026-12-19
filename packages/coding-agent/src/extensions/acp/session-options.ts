@@ -3,6 +3,9 @@ import { type ClientContext, SessionConfigOption } from "@agentclientprotocol/sd
 import type { AcpSessionOptions } from "./connection.ts";
 
 type ConfigOptions = SessionConfigOption[] | null | undefined;
+type ConfigValue = { type: "id"; value: string } | { type: "boolean"; value: boolean };
+/** Ring-1 spellings of fast mode: Claude's boolean, Codex's off/fast, Grok's false/true. */
+const fastValues: Record<string, boolean> = { true: true, fast: true, on: true, false: false, off: false };
 
 /** Keep the peer's advertised choices and readbacks together for one ACP session. */
 export class AcpSessionSelectors {
@@ -29,7 +32,7 @@ export class AcpSessionSelectors {
 			throw new Error("ACPv2 agent did not provide a model selector");
 		}
 		if (model.currentValue !== id) {
-			await this.set(model.configId, id, options);
+			await this.set(model.configId, { type: "id", value: id }, options);
 			if (
 				!this.options?.some(
 					(o) => o.configId === model.configId && SessionConfigOption.isSelect(o) && o.currentValue === id,
@@ -43,7 +46,7 @@ export class AcpSessionSelectors {
 	async configure(config: NonNullable<AcpSessionOptions["config"]>, options: SendRequestOptions): Promise<void> {
 		this.checkModel();
 		// A mode change can reset reasoning defaults or replace the available levels.
-		for (const key of ["mode", "thought_level", "speed"] as const) {
+		for (const key of ["mode", "thought_level"] as const) {
 			const value = config[key];
 			if (value === undefined) continue;
 			const selector = this.selector(key);
@@ -57,13 +60,38 @@ export class AcpSessionSelectors {
 			)
 				throw new Error(`ACPv2 ${key}: ${JSON.stringify(value)} is not offered`);
 			if (selector.currentValue === value) continue;
-			await this.set(selector.configId, value, options);
+			await this.set(selector.configId, { type: "id", value }, options);
 			this.confirm(key, value);
 			this.checkModel();
 		}
+		if (config.speed !== undefined) await this.setSpeed(config.speed, options);
 		// The last reply can also replace a choice we already applied, speed after the others included.
 		if (config.mode !== undefined) this.confirm("mode", config.mode);
 		if (config.thought_level !== undefined) this.confirm("thought_level", config.thought_level);
+	}
+
+	/** Fast mode is a boolean on some peers and a two-value select on others; either way read the value back. */
+	private async setSpeed(speed: string | boolean, options: SendRequestOptions): Promise<void> {
+		const selector =
+			this.options?.find((entry) => (entry.category ?? entry.configId) === "speed") ??
+			this.options?.find((entry) => entry.configId === "speed");
+		if (!selector) throw new Error("ACPv2 speed is not offered");
+		const wanted = typeof speed === "boolean" ? speed : fastValues[speed.toLowerCase()];
+		if (wanted === undefined) throw new Error(`ACPv2 speed: ${JSON.stringify(speed)} is not a fast-mode value`);
+		if (SessionConfigOption.isBoolean(selector)) {
+			if (selector.currentValue === wanted) return;
+			await this.set(selector.configId, { type: "boolean", value: wanted }, options);
+			const current = this.options?.find((entry) => entry.configId === selector.configId);
+			if (!current || !SessionConfigOption.isBoolean(current) || current.currentValue !== wanted)
+				throw new Error(`ACPv2 speed: peer did not confirm ${wanted}`);
+			return;
+		}
+		if (!SessionConfigOption.isSelect(selector)) throw new Error("ACPv2 speed is not a choice");
+		const value = selector.options.find((entry) => "value" in entry && fastValues[entry.value] === wanted);
+		if (!value || !("value" in value)) throw new Error(`ACPv2 speed: ${JSON.stringify(speed)} is not offered`);
+		if (selector.currentValue === value.value) return;
+		await this.set(selector.configId, { type: "id", value: value.value }, options);
+		this.confirm("speed", value.value);
 	}
 
 	private selector(category: string) {
@@ -71,10 +99,10 @@ export class AcpSessionSelectors {
 		return option && SessionConfigOption.isSelect(option) ? option : undefined;
 	}
 
-	private async set(configId: string, value: string, options: SendRequestOptions): Promise<void> {
+	private async set(configId: string, value: ConfigValue, options: SendRequestOptions): Promise<void> {
 		const result = await this.agent.request(
 			"session/set_config_option",
-			{ sessionId: this.sessionId, configId, type: "id", value },
+			{ sessionId: this.sessionId, configId, ...value },
 			options,
 		);
 		this.options = result.configOptions;

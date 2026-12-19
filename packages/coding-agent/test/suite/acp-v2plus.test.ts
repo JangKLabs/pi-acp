@@ -117,6 +117,32 @@ describe.skipIf(process.platform === "win32")("ACP2+ lent tools and native revie
 		}
 	});
 
+	it("behaves identically whether the peer is marked as synthesized v1 or upgraded to native v2", async () => {
+		// NC-CAP-01: the only wire difference is the peer's _meta["roger.synthesis"] marker.
+		const run = async (synth: boolean) => {
+			const f = await fixture({ loan: true, synth });
+			try {
+				await f.select();
+				await f.harness.session.prompt("allow");
+				await f.harness.session.prompt("veto");
+				await f.harness.session.prompt("correlate");
+				return {
+					wire: f.readWire(),
+					texts: getAssistantTexts(f.harness).filter(Boolean),
+					allow: readFileSync(join(f.dir, "allow.txt"), "utf8"),
+					correlate: readFileSync(join(f.dir, "correlate.txt"), "utf8"),
+				};
+			} finally {
+				await f.close();
+			}
+		};
+		const synthesized = await run(true);
+		const native = await run(false);
+		expect(native).toEqual(synthesized);
+		expect(synthesized.wire).toContainEqual({ setup: true, loan: true, eager: ["pi"] });
+		expect(synthesized.texts).toEqual(["Pi accepted", "Pi veto", "correlated"]);
+	});
+
 	it("lends on a remote ACP2 route only through the same opt-in", async () => {
 		const f = await fixture({ loan: true, remote: true });
 		try {

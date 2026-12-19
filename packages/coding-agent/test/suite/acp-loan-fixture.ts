@@ -27,12 +27,15 @@ export async function createLoanFixture(options: {
 	remote?: boolean;
 	native?: boolean;
 	thinking?: boolean;
+	/** Marks the peer as a synthesized v1 target (NC-CAP-01); Pi must behave the same either way. */
+	synth?: boolean;
 }) {
 	const dir = mkdtempSync(join(tmpdir(), "pi-acp-loan-"));
 	vi.stubEnv(ENV_AGENT_DIR, dir);
 	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
 	vi.stubEnv("PI_LOAN_FIXTURE", peer);
 	vi.stubEnv("PI_LOAN_NODE", process.execPath);
+	if (options.synth) vi.stubEnv("PI_LOAN_SYNTH", "1");
 	writeFileSync(
 		join(dir, "roger.json"),
 		JSON.stringify({

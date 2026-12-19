@@ -10,7 +10,8 @@ import type { PiToolLoan } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
 
 export interface AcpSessionOptions {
-	config?: { mode?: string; thought_level?: string; speed?: string };
+	/** `speed` is the fast-mode control: a boolean or the peer's own select value ("fast", "off", ...). */
+	config?: { mode?: string; thought_level?: string; speed?: string | boolean };
 	systemPromptAppend?: string;
 	/** Extra workspace roots the guest must accept before the session opens. */
 	additionalDirectories?: string[];

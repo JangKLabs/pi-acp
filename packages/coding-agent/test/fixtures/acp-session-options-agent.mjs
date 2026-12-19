@@ -8,11 +8,19 @@ const send = (frame) => console.log(JSON.stringify({jsonrpc:"2.0", ...frame}));
 const sessionId = "fixture-options";
 const values = {model:"other", mode:"default", thought_level:"low"};
 const allowed = {model:["other","fixture"], mode:["default","review"], thought_level:["low","medium","high"]};
-if (scenario.startsWith("speed")) { values.speed = "slow"; allowed.speed = ["slow", "fast"]; }
-const configOptions = () => Object.entries(values).filter(([key]) => scenario !== "nomodel" || key !== "model").map(([key, currentValue]) => ({
-	configId:key, category:key, name:key, type:"select", currentValue,
-	options: allowed[key].map((value) => ({value, name:value})),
-}));
+// Ring-1 fast-mode shapes: Pi's generic select, Codex's off/fast, Grok's false/true, Claude's boolean.
+if (scenario === "speed" || scenario === "speed-clobber") { values.speed = "slow"; allowed.speed = ["slow", "fast"]; }
+if (scenario === "speed-codex") { values["fast-mode"] = "off"; allowed["fast-mode"] = ["off", "fast"]; }
+if (scenario === "speed-grok") { values["fast-mode"] = "false"; allowed["fast-mode"] = ["false", "true"]; }
+const booleans = scenario === "speed-claude" ? { fast: false } : {};
+const configOptions = () => [
+	...Object.entries(values).filter(([key]) => scenario !== "nomodel" || key !== "model").map(([key, currentValue]) => ({
+		// Codex names the selector fast-mode under the speed category.
+		configId:key, category:key === "fast-mode" ? "speed" : key, name:key, type:"select", currentValue,
+		options: allowed[key].map((value) => ({value, name:value})),
+	})),
+	...Object.entries(booleans).map(([key, currentValue]) => ({ configId:key, category:"speed", name:key, type:"boolean", currentValue })),
+];
 const reply = (id, result) => send({id, result});
 const update = (sessionUpdate, fields) => send({method:"session/update", params:{sessionId, update:{sessionUpdate, ...fields}}});
 let count = 0;
@@ -30,7 +38,8 @@ for await (const line of createInterface({input:process.stdin})) {
 	} else if (method === "session/set_config_option") {
 		const {configId, type, value} = params;
 		trace({set:configId, type, value});
-		if (scenario !== "mismatch" || configId !== "thought_level") values[configId] = value;
+		if (type === "boolean") booleans[configId] = value;
+		else if (scenario !== "mismatch" || configId !== "thought_level") values[configId] = value;
 		if (configId === "mode") values.thought_level = "low";
 		if (configId === "speed" && scenario === "speed-clobber") values.mode = "default";
 		reply(id, {configOptions:configOptions()});
