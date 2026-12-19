@@ -184,6 +184,11 @@ export class AcpResponse {
 		}
 		this.answers.clear();
 		this.closedThoughts.clear();
+		// A snapshot shorter than a closed prefix blanks that segment. The
+		// message that remains holds only the thought the peer still stands behind.
+		this.message.content = this.message.content.filter(
+			(block) => !(block.type === "thinking" && block.thinking === ""),
+		) as typeof this.message.content;
 	}
 
 	finish(stopReason: string | null | undefined): void {

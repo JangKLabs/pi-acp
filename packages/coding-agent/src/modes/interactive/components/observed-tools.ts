@@ -113,7 +113,14 @@ function report(tool: ObservedToolCall, live: boolean) {
 	}
 	if (!hasDiff && !seen.size) {
 		// These are alternative representations of the same command result.
-		append(plain(tool.output) || plain(output.output) || plain(output.stdout) || plain(output.text));
+		const text = plain(tool.output) || plain(output.output) || plain(output.stdout) || plain(output.text);
+		if (text) append(text);
+		// A structured result without a text field is still the tool's answer.
+		else if (tool.output !== null && typeof tool.output === "object" && !COMMAND_KEYS.some((k) => k in output)) {
+			append(JSON.stringify(tool.output, null, 2));
+		} else if (typeof tool.output === "boolean" || typeof tool.output === "number") {
+			append(JSON.stringify(tool.output));
+		}
 	}
 	const stderr = plain(output.stderr).trimEnd();
 	if (stderr && !duplicate(stderr)) append(stderr);
@@ -131,6 +138,8 @@ function report(tool: ObservedToolCall, live: boolean) {
 }
 
 const previewLines = 10;
+// Keys of the command result shape, whose fields are rendered one by one.
+const COMMAND_KEYS = ["output", "stdout", "stderr", "text", "error", "exit_code", "exitCode"] as const;
 
 class ReportView {
 	private readonly header = new Text("", 1, 0);
