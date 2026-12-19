@@ -74,6 +74,34 @@ describe("structured tool output", () => {
 		expect(expanded.some((line) => line.includes("end"))).toBe(true);
 		expect(expanded.some((line) => line.includes("earlier lines"))).toBe(false);
 	});
+
+	it("handles unserializable objects safely and strips format characters from JSON output", () => {
+		const circular: Record<string, unknown> = {};
+		circular.self = circular;
+		const nullProto = Object.create(null) as Record<string, unknown>;
+		nullProto.self = nullProto;
+
+		for (const output of [
+			circular,
+			{ count: 42n },
+			{
+				toJSON() {
+					throw new Error("boom");
+				},
+			},
+			nullProto,
+		]) {
+			const { show, lines } = fixture();
+			expect(() => show({ name: "inspect", kind: "other", output })).not.toThrow();
+			expect(lines().length).toBeGreaterThan(1);
+		}
+
+		const { show, lines } = fixture();
+		show({ name: "inspect", kind: "other", output: { note: "safe\u202etext" } });
+		const rendered = lines();
+		expect(rendered.join("\n")).not.toContain("\u202e");
+		expect(rendered.join("\n")).toContain('"note": "safetext"');
+	});
 });
 
 describe("observed tools", () => {

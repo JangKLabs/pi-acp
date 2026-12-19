@@ -23,6 +23,18 @@ function label(value: unknown): string {
 	return plain(value).replaceAll("\n", " ").trim();
 }
 
+function serialize(value: unknown): string {
+	try {
+		return plain(JSON.stringify(value, null, 2));
+	} catch {
+		try {
+			return plain(String(value)) || "[unserializable output]";
+		} catch {
+			return "[unserializable output]";
+		}
+	}
+}
+
 function action(tool: ObservedToolCall, input: Record<string, unknown>, path: string): string {
 	const command = label(input.CommandLine) || label(input.command) || label(input.cmd);
 	const title = label(tool.title) || label(tool.name) || label(tool.kind) || "tool";
@@ -117,7 +129,7 @@ function report(tool: ObservedToolCall, live: boolean) {
 		if (text) append(text);
 		// A structured result without a text field is still the tool's answer.
 		else if (tool.output !== null && typeof tool.output === "object" && !COMMAND_KEYS.some((k) => k in output)) {
-			append(JSON.stringify(tool.output, null, 2));
+			append(serialize(tool.output));
 		} else if (typeof tool.output === "boolean" || typeof tool.output === "number") {
 			append(JSON.stringify(tool.output));
 		}
