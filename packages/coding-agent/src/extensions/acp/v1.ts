@@ -22,6 +22,7 @@ export const acpV1: AcpFamily = {
 	provider: "acp-v1",
 	name: "ACP v1",
 	env: "PI_ACP_V1_AGENTS",
+	explicitOnly: true,
 	connect(stream, elicitation) {
 		let initialized: InitializeResponse | undefined;
 		let primary: string | undefined;

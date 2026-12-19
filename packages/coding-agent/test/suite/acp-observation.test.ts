@@ -50,7 +50,7 @@ describe("ACP observed actions", () => {
 		});
 		expect(reports.cancellable(key)).toBe("a");
 		expect(chat.render(80).join("")).not.toContain("\x1b[2J");
-		expect(chat.render(80).join("")).toContain("/acp-cancel");
+		expect(chat.render(80).join("")).toContain(`/acpx-cancel ${key}`);
 		reports.link("a", { serverId: "s", requestId: "r", name: "write", id: "local" });
 		view.attach("local", local);
 		expect(chat.render(80)).toHaveLength(0);
@@ -68,10 +68,10 @@ describe("ACP observed actions", () => {
 			const lines = chat.render(width);
 			expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
 			expect(lines.join("")).toContain("denied");
-			expect(lines.join("")).not.toContain("/acp-cancel");
+			expect(lines.join("")).not.toMatch(/\/acpx?-cancel/);
 		}
 	});
-	it("cancels only the advertised call, without cancelling its prompt", async () => {
+	it.each(["acpx-cancel", "acp-cancel"])("/%s cancels only the advertised call, not its prompt", async (command) => {
 		const f = await fixture({ loan: true, commands: true });
 		try {
 			await f.select();
@@ -81,9 +81,9 @@ describe("ACP observed actions", () => {
 				expect(f.harness.eventsOfType("tool_execution_start")[0]?.observation?.cancellable).toBe(true),
 			);
 			const key = f.harness.eventsOfType("tool_execution_start")[0].observation?.key;
-			await session.prompt(`/acp-cancel ${key}`);
+			await session.prompt(`/${command} ${key}`);
 			await prompt;
-			await session.prompt(`/acp-cancel ${key}`);
+			await session.prompt(`/${command} ${key}`);
 			expect(f.readWire().filter((e) => e.cancelTool)).toEqual([
 				{ cancelTool: { sessionId: "loan-fixture", toolCallId: "active" } },
 			]);

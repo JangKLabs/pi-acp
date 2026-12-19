@@ -24,10 +24,13 @@ const row = z
 		transport: z.enum(["local", "remote"]),
 		...modelCapabilities.shape,
 	})
-	.refine((r) => r.key === `${r.target}/${r.model_id}` || r.key === `acp${r.acp_version}/${r.target}/${r.model_id}`);
+	.refine((r) => {
+		const id = `${r.target}/${r.model_id}`;
+		return r.key === id || r.key === `acpx/${id}` || r.key === `acp${r.acp_version}/${id}`;
+	});
 const listing = z.object({ version: z.literal(1), models: z.array(row) });
 
-export type LegacyAlias = { provider: "ACP1" | "ACP2"; id: string };
+export type LegacyAlias = { provider: "roger" | "ACP1" | "ACP2"; id: string };
 
 /** Register one visible model and its explicit legacy names with the same normalized launch. */
 export function registerRogerAgent(
@@ -38,16 +41,12 @@ export function registerRogerAgent(
 	aliases: LegacyAlias[],
 	label?: string,
 ): () => void {
-	const remove = [registerAgent(pi, { ...acpV2, provider: "roger" }, id, launch, name, label)];
-	if (aliases.length > 0) {
-		// The shared ACP registrar supplies the model behavior; only its visibility changes here.
-		const explicit: ExtensionAPI = {
-			...pi,
-			registerVirtualModel: (model) => pi.registerVirtualModel({ ...model, explicitOnly: true }),
-		};
-		for (const alias of aliases) {
-			remove.push(registerAgent(explicit, { ...acpV2, provider: alias.provider }, alias.id, launch, name, label));
-		}
+	const remove = [registerAgent(pi, acpV2, id, launch, name, label)];
+	const legacy = { ...acpV2, name: "ACP v2", explicitOnly: true };
+	remove.push(registerAgent(pi, { ...legacy, provider: "roger" }, id, launch, name, label));
+	for (const alias of aliases) {
+		if (alias.provider === "roger" && alias.id === id) continue;
+		remove.push(registerAgent(pi, { ...legacy, provider: alias.provider }, alias.id, launch, name, label));
 	}
 	return () => {
 		for (const unregister of remove) unregister();
@@ -119,8 +118,9 @@ export async function registerCatalog(
 			const legacyV1 = legacyV1s.has(id);
 			// Wave 3 open synthesizes local v1 via acp2/. For a legacy remote v1
 			// entry its open path is a passthrough, so adapt that stream here.
-			const legacyRemote = key !== id && version === 1 && !local;
-			const route = key === id ? target : `acp${legacyRemote ? 1 : 2}/${target}`;
+			const normalized = key === id || key === `acpx/${id}`;
+			const legacyRemote = !normalized && version === 1 && !local;
+			const route = normalized ? target : `acp${legacyRemote ? 1 : 2}/${target}`;
 			const label = target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
 			const current = registered.get(id);
 			if (

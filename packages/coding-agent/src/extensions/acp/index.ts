@@ -25,7 +25,7 @@ import { acpV2 } from "./v2.ts";
 export default function acp(pi: ExtensionAPI): void {
 	registerFamily(pi, acpV2);
 	registerFamily(pi, acpV1);
-	pi.registerCommand("acp-cancel", {
+	const cancel = {
 		description: "Cancel a currently cancellable observed action by its displayed row ID",
 		handler: async (args, ctx) => {
 			const live = endpoints.get(ctx.sessionManager);
@@ -33,7 +33,9 @@ export default function acp(pi: ExtensionAPI): void {
 			if (!session?.cancelTool) throw new Error("No cancellable ACP session");
 			await session.cancelTool(args.trim());
 		},
-	});
+	} satisfies Parameters<ExtensionAPI["registerCommand"]>[1];
+	pi.registerCommand("acpx-cancel", cancel);
+	pi.registerCommand("acp-cancel", cancel);
 }
 
 function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
@@ -82,11 +84,20 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 		if (!parsed.success) throw new Error(`Invalid ${name}: ${z.prettifyError(parsed.error)}`);
 		return parsed.data;
 	};
-	// Each variable is read on its own so a malformed one is named; the alias wins on shared IDs.
-	const configs = [family.env, ...(family.envAlias ? [family.envAlias] : [])].filter((name) => process.env[name]);
-	if (!configs.length) return;
-	const merged: Record<string, Launch> = Object.assign({}, ...configs.map((name) => parse(name, process.env[name]!)));
-	for (const [id, launch] of Object.entries(merged)) registerAgent(pi, family, id, launch);
+	// Parse each variable separately to name malformed inputs. Later aliases win on shared IDs.
+	const configs = new Set([family.env, ...(family.envAlias ? [family.envAlias] : []), ...(family.envAliases ?? [])]);
+	const merged = new Map<string, Launch>();
+	for (const name of configs) {
+		const config = process.env[name];
+		if (config) for (const [id, launch] of Object.entries(parse(name, config))) merged.set(id, launch);
+	}
+	for (const [id, launch] of merged) {
+		registerAgent(pi, family, id, launch);
+		for (const provider of family.legacyProviders ?? []) {
+			// Preserve the old family name as part of the legacy route's session key.
+			registerAgent(pi, { ...family, provider, name: "ACP v2", explicitOnly: true }, id, launch);
+		}
+	}
 }
 
 interface LiveEndpoint {
@@ -303,7 +314,7 @@ export function registerAgent(
 		name,
 		label,
 		// Catalogue models take part in fallback and cycling like any other model.
-		explicitOnly: false,
+		explicitOnly: family.explicitOnly ?? false,
 		input: imageCapable(launch.capabilities) ? ["text", "image"] : ["text"],
 		thinkingLevels: levels,
 		contextWindow: launch.capabilities?.contextWindow,

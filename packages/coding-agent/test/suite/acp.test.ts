@@ -38,7 +38,9 @@ describe("extension-controlled agent execution", () => {
 			],
 		});
 		const { session } = harness;
-		await session.setModel(session.modelRuntime.getModel("acp", "test")!);
+		const model = session.modelRuntime.getModel("acpx", "test");
+		expect(model).toMatchObject({ provider: "acpx", name: "ACPx · test" });
+		await session.setModel(model!);
 		return session;
 	}
 
@@ -72,6 +74,15 @@ describe("extension-controlled agent execution", () => {
 			],
 		});
 	});
+
+	it.each(["PI_ACP_AGENTS", "PI_ACP2_AGENTS", "PI_ACPX_AGENTS"])(
+		"names the malformed variable %s",
+		async (variable) => {
+			vi.stubEnv(variable, "{");
+			const load = createHarness({ extensionFactories: [acp] }).then((loaded) => loaded.cleanup());
+			await expect(load).rejects.toThrow(`Invalid ${variable}: not valid JSON`);
+		},
+	);
 
 	it("applies late replacements before ending their content blocks", async () => {
 		const session = await connect();
@@ -111,7 +122,7 @@ describe("extension-controlled agent execution", () => {
 	it.each(["v1", "missing"])("reports setup failure without a fallback provider: %s", async (mode) => {
 		const session = await connect(mode);
 		await session.prompt("hello");
-		expect(session.messages.at(-1)).toMatchObject({ stopReason: "error", provider: "acp" });
+		expect(session.messages.at(-1)).toMatchObject({ stopReason: "error", provider: "acpx" });
 		expect(harness.eventsOfType("auto_retry_start")).toHaveLength(0);
 	});
 

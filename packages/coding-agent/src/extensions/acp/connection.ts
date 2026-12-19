@@ -64,6 +64,9 @@ export interface AcpFamily {
 	env: string;
 	/** A second environment variable naming the same agents; its entries override `env`'s on shared IDs. */
 	envAlias?: string;
+	envAliases?: readonly string[];
+	explicitOnly?: boolean;
+	legacyProviders?: readonly string[];
 	/** Whether this family's direct endpoints may lend Pi tools (`piTools`). */
 	allowLoan?: boolean;
 	connect(

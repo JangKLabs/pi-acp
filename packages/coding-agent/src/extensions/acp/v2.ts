@@ -27,10 +27,11 @@ import { AcpSessionSelectors } from "./session-options.ts";
 import { AcpUsage } from "./usage.ts";
 
 export const acpV2: AcpFamily = {
-	provider: "acp",
-	name: "ACP v2",
+	provider: "acpx",
+	name: "ACPx",
 	env: "PI_ACP_AGENTS",
-	envAlias: "PI_ACP2_AGENTS",
+	envAliases: ["PI_ACP2_AGENTS", "PI_ACPX_AGENTS"],
+	legacyProviders: ["acp"],
 	allowLoan: true,
 	connect(stream, elicitation, loan, nativePermissions) {
 		let primary: string | undefined;

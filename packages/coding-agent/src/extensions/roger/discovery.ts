@@ -11,11 +11,11 @@ const address = z.string().regex(/^[a-f0-9]{64}$/);
 const group = z.string().regex(/^(?:\*\.)?[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/);
 function routeOverrides<T extends z.ZodType>(value: T) {
 	return z
-		.record(z.string().regex(/^(?:acp[12]\/)?[\w.-]+$/), value)
+		.record(z.string().regex(/^(?:(?:acpx|acp[12])\/)?[\w.-]+$/), value)
 		.transform((entries) => {
 			const routes: Record<string, z.output<T>> = Object.create(null);
-			// A bare target wins over ACP2, which wins over ACP1, regardless of file order.
-			for (const prefix of ["acp1/", "acp2/", ""]) {
+			// Bare > ACPx > ACP2 > ACP1, regardless of file order.
+			for (const prefix of ["acp1/", "acp2/", "acpx/", ""]) {
 				for (const [route, setting] of Object.entries(entries)) {
 					if (prefix ? route.startsWith(prefix) : !route.includes("/"))
 						routes[route.slice(prefix.length)] = setting;
@@ -50,7 +50,13 @@ const sessionOptions = z
 const settings = z.strictObject({
 	identity: z.union([z.literal("session"), z.literal("shared"), address]).default("session"),
 	nick: z.string().min(1).max(128).default("pi"),
-	groups: z.strictObject({ acp1: group, acp2: group }).default({ acp1: "*.lfg.acp1", acp2: "*.lfg.acp2" }),
+	groups: z
+		.strictObject({
+			acpx: group.default("*.lfg.acpx"),
+			acp2: group.default("*.lfg.acp2"),
+			acp1: group.default("*.lfg.acp1"),
+		})
+		.default({ acpx: "*.lfg.acpx", acp2: "*.lfg.acp2", acp1: "*.lfg.acp1" }),
 	autoDiscover: z.boolean().default(false),
 	refreshSeconds: z.number().int().min(0).default(30),
 	cwd: z.string().refine(isAbsolute).optional(),
@@ -253,12 +259,13 @@ export class Discovery {
 		live.add(peers.self);
 		const servers = new Map<string, Server>();
 		const offers: string[] = [];
+		const { acp1, acp2, acpx } = this.config.groups;
+		const patterns = [[acp1, 1], ...Array.from(new Set([acpx, acp2]), (pattern) => [pattern, 2] as const)] as const;
 		for (const peer of live) {
 			const members = peers.boards.find((b) => b.peer === peer)?.board.addresses ?? [];
 			const local = peer === peers.self;
 			const where = local ? "local" : peer.slice(0, 12);
-			for (const version of [1, 2] as const) {
-				const group = this.config.groups[`acp${version}`];
+			for (const [group, version] of patterns) {
 				const [owner] = group.split(".");
 				const qualified = address.safeParse(owner).success;
 				if (qualified && owner !== peer) continue;
@@ -312,7 +319,7 @@ export class Discovery {
 							target: item.from,
 							version,
 							local,
-							name: `Roger ACP · ${label}`,
+							name: `Roger ACPx · ${label}`,
 							expires: found.ad.expires_ms,
 							models: found.ad.models,
 						});

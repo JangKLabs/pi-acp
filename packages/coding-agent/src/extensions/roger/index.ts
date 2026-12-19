@@ -19,20 +19,20 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 	for (const server of servers) {
 		if (!server.models?.length) {
 			const { id, name } = server;
-			live.set(`roger/${id}`, { server, id, name, aliases: [] });
+			live.set(`acpx/${id}`, { server, id, name, aliases: [{ provider: "roger", id }] });
 			continue;
 		}
 		const provider = `ACP${server.version}` as const;
 		for (const model of server.models) {
-			const shortKey = `roger/${model.id}`;
+			const shortKey = `acpx/${model.id}`;
 			if (!owners.has(shortKey)) owners.set(shortKey, server.target);
 			const id =
 				model.id.includes("/") || owners.get(shortKey) !== server.target
 					? `${server.target}/${model.id}`
 					: model.id;
-			const key = `roger/${id}`;
+			const key = `acpx/${id}`;
 			const prior = live.get(key);
-			const aliases = prior?.aliases ?? [];
+			const aliases: LegacyAlias[] = prior?.aliases ?? [{ provider: "roger", id }];
 			// Saved discovery IDs used a separate short-ID owner per wire version.
 			const legacyKey = `${provider}/${model.id}`;
 			if (!owners.has(legacyKey)) owners.set(legacyKey, server.target);
@@ -170,7 +170,7 @@ export default async function roger(pi: ExtensionAPI) {
 				}
 				if (notify) {
 					ctx.ui.notify(
-						[`${live.size} Roger ACP model(s) in /model`, ...live.keys(), ...offers].join("\n"),
+						[`${live.size} Roger ACPx model(s) in /model`, ...live.keys(), ...offers].join("\n"),
 						"info",
 					);
 				}

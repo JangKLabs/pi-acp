@@ -66,9 +66,13 @@ describe("ACP virtual model families", () => {
 		vi.stubEnv("PI_ACP_V1_AGENTS", config);
 		vi.stubEnv("PI_ACP_AGENTS", config);
 		harness = await createHarness({ extensionFactories: [acp] });
-		for (const provider of ["acp-v1", "acp"]) {
-			expect(harness.session.modelRuntime.getModel(provider, "worker")).toBeDefined();
+		const { modelRuntime } = harness.session;
+		for (const provider of ["acp-v1", "acp", "acpx"]) {
+			expect(modelRuntime.getModel(provider, "worker")).toBeDefined();
 		}
+		expect(modelRuntime.getAvailableSnapshot("fallback").filter((model) => model.id === "worker")).toMatchObject([
+			{ provider: "acpx", id: "worker" },
+		]);
 	});
 
 	it("runs the same alias in independent v1 and v2 sessions, without re-executing tools", async () => {
@@ -84,9 +88,9 @@ describe("ACP virtual model families", () => {
 			],
 		});
 		await session.prompt("again");
-		await session.setModel(session.modelRuntime.getModel("acp", "worker")!);
+		await session.setModel(session.modelRuntime.getModel("acpx", "worker")!);
 		await session.prompt("second");
-		expect(session.messages.at(-1)).toMatchObject({ provider: "acp", model: "worker" });
+		expect(session.messages.at(-1)).toMatchObject({ provider: "acpx", model: "worker" });
 		await session.setModel(session.modelRuntime.getModel("acp-v1", "worker")!);
 		await session.prompt("back");
 		expect(getAssistantTexts(harness)).toEqual([

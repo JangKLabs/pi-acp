@@ -49,7 +49,7 @@ export class ObservedTools {
 			if (value === undefined) continue;
 			lines.push(theme.fg("muted", `${label}  `) + plain(JSON.stringify(value)));
 		}
-		if (live && tool.cancellable) lines.push(theme.fg("dim", `/acp-cancel ${tool.key}`));
+		if (live && tool.cancellable) lines.push(theme.fg("dim", `/acpx-cancel ${tool.key}`));
 		view.setText(lines.join("\n"));
 	}
 }
