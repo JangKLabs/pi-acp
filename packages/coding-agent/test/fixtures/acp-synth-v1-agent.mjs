@@ -1,11 +1,13 @@
 // Controlled ACP1 agent for Roger synthesis; the fixture calls MCP over native HTTP.
 import assert from "node:assert/strict";
+import { execSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const dir = process.argv[2];
+const hookMode = process.argv[3] === "--hook-collapse";
 const trace = (entry) => appendFileSync(join(dir, "native.jsonl"), `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
 const content = (text) => ({ type: "text", text });
@@ -62,6 +64,37 @@ async function mcp(method, params, capabilities = {}) {
 	return response.result;
 }
 
+function hook(event, payload = {}) {
+	const groups = JSON.parse(readFileSync(join(process.env.PI_HOOK_FIXTURE_HOME, "hooks.json"), "utf8"))["roger-acpx"];
+	const [binding] = groups[event];
+	const handler = binding.hooks?.[0] ?? binding;
+	assert.equal(handler.type, "command");
+	assert.match(handler.command, / acpx hook --endpoint /);
+	const reply = JSON.parse(execSync(handler.command, {
+		input: JSON.stringify({ event, conversationId: sessionId, ...payload }), encoding: "utf8", timeout: 5000,
+	}));
+	trace({ hook: event, reply });
+	return reply;
+}
+
+async function collapse(order) {
+	const name = "read";
+	const args = { path: join(dir, "marker.txt") };
+	const id = "collapse-call";
+	const report = (sessionUpdate, status) => {
+		trace({ report: status });
+		update({ sessionUpdate, toolCallId: id, title: "pi__read", kind: "read", status, rawInput: args });
+	};
+	assert((await mcp("tools/list", {})).tools.some((tool) => tool.name === name));
+	if (order === "report-first") report("tool_call", "in_progress");
+	if (order !== "no-hook") assert.deepEqual(hook("PreToolUse", { toolCall: { id, name: "pi__read", args } }), {});
+	const result = await mcp("tools/call", { name, arguments: args });
+	assert.equal(result.resultType, "complete");
+	assert.equal(result.isError ?? false, false);
+	report("tool_call_update", "completed");
+	chunk(result.content[0].text);
+}
+
 function finish(stopReason) {
 	const id = active;
 	active = undefined;
@@ -88,6 +121,8 @@ async function prompt(text) {
 			return;
 		}
 		chunk(`${reply.action} ${reply.content?.seat ?? ""} ${reply.content?.count ?? ""}`);
+	} else if (hookMode) {
+		await collapse(text);
 	} else if (text === "bridge") {
 		assert.deepEqual((await mcp("tools/list", {})).tools.map((tool) => tool.name), ["read_marker"]);
 		const params = { name: "read_marker", arguments: {} };
@@ -114,7 +149,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		trace({ formCap });
 		// Matching the existing qualified signature exercises the same HTTP bridge as agy.
 		send({ id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.32" },
-			agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, list: {}, close: {} } } } });
+			agentCapabilities: { mcpCapabilities: { http: true, ...(hookMode && { acp: false }) }, sessionCapabilities: { resume: {}, list: {}, close: {} } } } });
 	} else if (method === "session/new" || method === "session/resume") {
 		server = params.mcpServers[0];
 		if (method === "session/new") {
@@ -123,6 +158,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 		} else {
 			sessionId = readFileSync(join(dir, "session"), "utf8");
 			assert.equal(params.sessionId, sessionId);
+		}
+		if (hookMode) {
+			assert.equal(params.systemPrompt, undefined, "unsupported append must not leak into ACP1 setup");
+			assert.deepEqual(hook("SessionStart"), { injectSteps: [{ systemMessage: { systemMessage: "Pi hook append marker" } }] });
+			assert.deepEqual(hook("SessionStart"), {});
 		}
 		send({ id, result: { sessionId, configOptions } });
 	} else if (method === "session/set_config_option") {
