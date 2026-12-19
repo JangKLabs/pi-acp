@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setKeybindings, type TUI } from "@earendil-works/pi-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { listModels } from "../../src/cli/list-models.ts";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
 import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
@@ -454,6 +455,19 @@ esac\n`,
 		const scoped = await resolveModelScopeWithDiagnostics(["agy/hydrogen"], modelRuntime);
 		expect(scoped.diagnostics).toEqual([]);
 		expect(scoped.scopedModels.map((entry) => entry.model)).toEqual([primary]);
+
+		const lines: string[] = [];
+		const logSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+			lines.push(args.map(String).join(" "));
+		});
+		try {
+			await listModels(modelRuntime);
+		} finally {
+			logSpy.mockRestore();
+		}
+		const output = lines.join("\n");
+		expect(output).toContain("ACPx");
+		expect(output).not.toMatch(/^(?:acpx|acp)\b/m);
 
 		const unregisterOther = modelRuntime.registerVirtualModel({
 			provider: "other-acp",

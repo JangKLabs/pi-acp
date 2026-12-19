@@ -30,7 +30,9 @@ export async function listModels(
 	searchPattern?: string,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const models = [...(await modelRuntime.getAvailable(undefined, { signal }))];
+	const models = (await modelRuntime.getAvailable(undefined, { signal })).filter(
+		(m) => !modelRuntime.isExplicitOnly(m),
+	);
 
 	if (models.length === 0) {
 		console.log(formatNoModelsAvailableMessage());

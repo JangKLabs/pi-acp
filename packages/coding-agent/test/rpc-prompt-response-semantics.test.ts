@@ -15,6 +15,7 @@ import { AuthStorage } from "../src/core/auth-storage.ts";
 import type { LoadExtensionsResult } from "../src/core/extensions/index.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
+import { registerRogerAgent } from "../src/extensions/roger/catalog.ts";
 import { runRpcMode } from "../src/modes/rpc/rpc-mode.ts";
 import type * as Shell from "../src/utils/shell.ts";
 import { killTrackedDetachedChildren } from "../src/utils/shell.ts";
@@ -277,6 +278,53 @@ describe("RPC prompt response semantics", () => {
 				});
 			}
 			expect(parseOutputLines(rpcIo.outputLines).filter((line) => line.type === "agent_start")).toHaveLength(0);
+		} finally {
+			await cleanup();
+		}
+	});
+
+	it("omits explicitOnly aliases from get_available_models while keeping set_model functional", async () => {
+		const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
+			withAuth: false,
+			responseDelayMs: 0,
+			extensionsResult: await createTestExtensionsResult([
+				(pi) => {
+					registerRogerAgent(
+						pi,
+						"agy/hydrogen",
+						{ cwd: process.cwd(), command: process.execPath, args: [] },
+						"Gemini 4 Hydrogen",
+					);
+				},
+			]),
+		});
+
+		try {
+			const modelRuntime = runtimeHost.session.modelRuntime;
+			const { provider } = modelRuntime.getAvailableSnapshot()[0]!;
+			modelRuntime.unregisterProvider(provider);
+			await modelRuntime.refresh({ allowNetwork: false });
+
+			rpcIo.outputLines = [];
+			lineHandler(JSON.stringify({ id: "list", type: "get_available_models" }));
+			await vi.waitFor(() => {
+				expect(parseOutputLines(rpcIo.outputLines).some((record) => record.id === "list")).toBe(true);
+			});
+			const listResponse = parseOutputLines(rpcIo.outputLines).find((record) => record.id === "list") as {
+				data: { models: Array<{ provider: string; id: string }> };
+			};
+			expect(listResponse.data.models.map((m) => `${m.provider}/${m.id}`)).toEqual(["ACPx/agy/hydrogen"]);
+
+			lineHandler(JSON.stringify({ id: "switch", type: "set_model", provider: "acpx", modelId: "agy/hydrogen" }));
+			await vi.waitFor(() => {
+				expect(parseOutputLines(rpcIo.outputLines).some((record) => record.id === "switch")).toBe(true);
+			});
+			const switchResponse = parseOutputLines(rpcIo.outputLines).find((record) => record.id === "switch") as {
+				success: boolean;
+				data: { provider: string; id: string };
+			};
+			expect(switchResponse.success).toBe(true);
+			expect(switchResponse.data).toMatchObject({ provider: "acpx", id: "agy/hydrogen" });
 		} finally {
 			await cleanup();
 		}

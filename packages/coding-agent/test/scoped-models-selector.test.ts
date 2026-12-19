@@ -1,10 +1,14 @@
-import { setKeybindings } from "@earendil-works/pi-tui";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import { type AutocompleteProvider, setKeybindings } from "@earendil-works/pi-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "../src/core/extensions/types.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { resolveCliModel, type ScopedModel } from "../src/core/model-resolver.ts";
+import { resolveCliModel, resolveModelScopeWithDiagnostics, type ScopedModel } from "../src/core/model-resolver.ts";
+import { registerAgent } from "../src/extensions/acp/index.ts";
+import { acpV2 } from "../src/extensions/acp/v2.ts";
 import { registerRogerAgent } from "../src/extensions/roger/catalog.ts";
 import { ScopedModelsSelectorComponent } from "../src/modes/interactive/components/scoped-models-selector.ts";
+import { SettingsSelectorComponent } from "../src/modes/interactive/components/settings-selector.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
@@ -261,6 +265,7 @@ describe("scoped models selector", () => {
 		let activeSelector: ScopedModelsSelectorComponent | undefined;
 		let disposeSelector: (() => void) | undefined;
 		const proto = InteractiveMode.prototype as unknown as {
+			getCanonicalScopedModels(this: typeof context): ScopedModel[];
 			updateAvailableProviderCount(this: typeof context): void;
 			showModelsSelector(this: typeof context): void;
 		};
@@ -280,6 +285,9 @@ describe("scoped models selector", () => {
 				setAvailableProviderCount: (count: number) => providerCounts.push(count),
 			},
 			ui: { requestRender: vi.fn() },
+			getCanonicalScopedModels() {
+				return proto.getCanonicalScopedModels.call(this);
+			},
 			updateAvailableProviderCount() {
 				return proto.updateAvailableProviderCount.call(this);
 			},
@@ -343,6 +351,71 @@ describe("scoped models selector", () => {
 			]);
 			expect(providerCounts.at(-1)).toBe(1);
 
+			const settingsProto = InteractiveMode.prototype as unknown as {
+				createBaseAutocompleteProvider(this: typeof completionContext): AutocompleteProvider;
+				showSettingsSelector(this: typeof settingsContext): void;
+			};
+			const completionContext = {
+				session: {
+					modelRuntime,
+					scopedModels: [] as ScopedModel[],
+					promptTemplates: [],
+					extensionRunner: { getRegisteredCommands: () => [] },
+					resourceLoader: { getSkills: () => ({ skills: [] }) },
+				},
+				settingsManager: { getEnableSkillCommands: () => false },
+				sessionManager: { getCwd: () => process.cwd() },
+				skillCommands: new Map<string, string>(),
+				fdPath: undefined,
+			};
+			const providerAutocomplete = settingsProto.createBaseAutocompleteProvider.call(completionContext);
+			const modelCompletions =
+				(
+					await providerAutocomplete.getSuggestions(["/model "], 0, 7, {
+						signal: new AbortController().signal,
+						force: false,
+					})
+				)?.items ?? [];
+			expect(modelCompletions.map((item) => item.value)).toEqual(["ACPx/agy/hydrogen", "ACPx/codex/gpt-6.3-astra"]);
+
+			let openedSettings: SettingsSelectorComponent | undefined;
+			let openedFocus: { handleInput?(data: string): void } | undefined;
+			const settingsContext = {
+				session: {
+					modelRuntime,
+					model: primary,
+					autoCompactionEnabled: true,
+					steeringMode: "one-at-a-time",
+					followUpMode: "one-at-a-time",
+					thinkingLevel: "off",
+					getAvailableThinkingLevels: () => ["off"],
+				},
+				settingsManager: harness.session.settingsManager,
+				themeController: {
+					getThemeSelection: () => undefined,
+					getTerminalTheme: () => undefined,
+				},
+				hideThinkingBlock: false,
+				ui: { mode: "regular", requestRender: vi.fn() },
+				showSelector(
+					build: (done: () => void) => {
+						component: SettingsSelectorComponent;
+						focus: { handleInput?(data: string): void };
+					},
+				) {
+					const view = build(() => {});
+					openedSettings = view.component;
+					openedFocus = view.focus;
+				},
+			};
+			settingsProto.showSettingsSelector.call(settingsContext);
+			expect(openedSettings).toBeInstanceOf(SettingsSelectorComponent);
+			for (const ch of "Default model") openedFocus!.handleInput!(ch);
+			openedFocus!.handleInput!("\r");
+			const defaultModelText = stripAnsi(openedSettings!.render(120).join("\n"));
+			expect(defaultModelText.split("\n").filter((line) => line.includes("agy/hydrogen"))).toHaveLength(1);
+			expect(defaultModelText).not.toContain("acpx/");
+
 			// Also verify legacy session.scopedModels starting on explicitOnly acpx canonicalizes in showModelsSelector.
 			disposeSelector?.();
 			context.session.scopedModels = [{ model: legacy }];
@@ -360,6 +433,147 @@ describe("scoped models selector", () => {
 		} finally {
 			disposeSelector?.();
 			unregisterSecond?.();
+		}
+	});
+
+	it("canonicalizes active legacy or mixed scopes in /model completions, footer count, and exact selection without widening scope", async () => {
+		harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					const launch = { cwd: process.cwd(), command: process.execPath, args: [] };
+					registerRogerAgent(pi, "agy/hydrogen", launch, "Gemini 4 Hydrogen");
+					registerRogerAgent(pi, "agy/out-of-scope", launch, "Out Of Scope");
+					// Direct ACP registration matching acp/index.ts (primary ACPx + legacy acp & acpx aliases).
+					registerAgent(pi, acpV2, "w7bk", launch, "Direct W7BK");
+					for (const legacyProvider of acpV2.legacyProviders ?? []) {
+						const legacyName = legacyProvider === "acp" ? "ACP v2" : acpV2.name;
+						registerAgent(
+							pi,
+							{ ...acpV2, provider: legacyProvider, name: legacyName, explicitOnly: true },
+							"w7bk",
+							launch,
+							"Direct W7BK",
+						);
+					}
+				},
+			],
+		});
+		const modelRuntime = harness.session.modelRuntime;
+		const { provider } = harness.getModel();
+		modelRuntime.unregisterProvider(provider);
+		await modelRuntime.refresh({ allowNetwork: false });
+
+		const proto = InteractiveMode.prototype as unknown as {
+			createBaseAutocompleteProvider(this: typeof modeContext): AutocompleteProvider;
+			getCanonicalScopedModels(this: typeof modeContext): ScopedModel[];
+			findExactModelMatch(this: typeof modeContext, searchTerm: string): Promise<Model<Api> | undefined>;
+			handleModelCommand(this: typeof modeContext, searchTerm?: string): Promise<void>;
+			updateAvailableProviderCount(this: typeof modeContext): void;
+		};
+		const providerCounts: number[] = [];
+		const selectedModels: Array<{ provider: string; id: string }> = [];
+		const modeContext = {
+			session: {
+				modelRuntime,
+				scopedModels: [] as ScopedModel[],
+				promptTemplates: [],
+				extensionRunner: { getRegisteredCommands: () => [] },
+				resourceLoader: { getSkills: () => ({ skills: [] }) },
+				setModel: async (model: Model<Api>) => {
+					selectedModels.push({ provider: model.provider, id: model.id });
+				},
+			},
+			settingsManager: { getEnableSkillCommands: () => false },
+			sessionManager: { getCwd: () => process.cwd() },
+			footerDataProvider: {
+				setAvailableProviderCount: (count: number) => providerCounts.push(count),
+			},
+			footer: { invalidate: vi.fn() },
+			updateEditorBorderColor: vi.fn(),
+			showStatus: vi.fn(),
+			showError: vi.fn(),
+			showWarning: vi.fn(),
+			maybeWarnAboutAnthropicSubscriptionAuth: vi.fn(async () => {}),
+			showModelSelector: vi.fn(),
+			skillCommands: new Map<string, string>(),
+			fdPath: undefined,
+			getCanonicalScopedModels() {
+				return proto.getCanonicalScopedModels.call(this);
+			},
+			findExactModelMatch(searchTerm: string) {
+				return proto.findExactModelMatch.call(this, searchTerm);
+			},
+		};
+
+		const cases = [
+			{
+				patterns: ["acpx/agy/hydrogen"],
+				expectedCompletion: ["ACPx/agy/hydrogen"],
+				acceptTerm: "ACPx/agy/hydrogen",
+				bareTerm: "agy/hydrogen",
+				legacyTerm: "acpx/agy/hydrogen",
+				expectedPrimary: { provider: "ACPx", id: "agy/hydrogen" },
+				expectedLegacy: { provider: "acpx", id: "agy/hydrogen" },
+			},
+			{
+				patterns: ["agy/hydrogen", "acpx/agy/hydrogen"],
+				expectedCompletion: ["ACPx/agy/hydrogen"],
+				acceptTerm: "ACPx/agy/hydrogen",
+				bareTerm: "agy/hydrogen",
+				legacyTerm: "acpx/agy/hydrogen",
+				expectedPrimary: { provider: "ACPx", id: "agy/hydrogen" },
+				expectedLegacy: { provider: "acpx", id: "agy/hydrogen" },
+			},
+			{
+				patterns: ["ACPx/agy/hydrogen", "acpx/agy/hydrogen"],
+				expectedCompletion: ["ACPx/agy/hydrogen"],
+				acceptTerm: "ACPx/agy/hydrogen",
+				bareTerm: "agy/hydrogen",
+				legacyTerm: "acpx/agy/hydrogen",
+				expectedPrimary: { provider: "ACPx", id: "agy/hydrogen" },
+				expectedLegacy: { provider: "acpx", id: "agy/hydrogen" },
+			},
+			{
+				patterns: ["acp/w7bk"],
+				expectedCompletion: ["ACPx/w7bk"],
+				acceptTerm: "ACPx/w7bk",
+				bareTerm: "w7bk",
+				legacyTerm: "acp/w7bk",
+				expectedPrimary: { provider: "ACPx", id: "w7bk" },
+				expectedLegacy: { provider: "acp", id: "w7bk" },
+			},
+		];
+
+		for (const testCase of cases) {
+			const { scopedModels, diagnostics } = await resolveModelScopeWithDiagnostics(testCase.patterns, modelRuntime);
+			expect(diagnostics).toEqual([]);
+			modeContext.session.scopedModels = scopedModels;
+
+			const autocomplete = proto.createBaseAutocompleteProvider.call(modeContext);
+			const items =
+				(
+					await autocomplete.getSuggestions(["/model "], 0, 7, {
+						signal: new AbortController().signal,
+						force: false,
+					})
+				)?.items ?? [];
+			expect(items.map((item) => item.value)).toEqual(testCase.expectedCompletion);
+
+			providerCounts.length = 0;
+			proto.updateAvailableProviderCount.call(modeContext);
+			expect(providerCounts).toEqual([1]);
+
+			selectedModels.length = 0;
+			modeContext.showModelSelector.mockClear();
+			await proto.handleModelCommand.call(modeContext, testCase.acceptTerm);
+			await proto.handleModelCommand.call(modeContext, testCase.bareTerm);
+			await proto.handleModelCommand.call(modeContext, testCase.legacyTerm);
+			expect(selectedModels).toEqual([testCase.expectedPrimary, testCase.expectedPrimary, testCase.expectedLegacy]);
+			expect(modeContext.showModelSelector).not.toHaveBeenCalled();
+
+			// Out-of-scope models must never resolve or widen the active scope.
+			expect(await proto.findExactModelMatch.call(modeContext, "ACPx/agy/out-of-scope")).toBeUndefined();
+			expect(await proto.findExactModelMatch.call(modeContext, "agy/out-of-scope")).toBeUndefined();
 		}
 	});
 });

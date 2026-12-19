@@ -505,7 +505,7 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 			}
 
 			case "get_available_models": {
-				const models = session.modelRuntime.getAvailableSnapshot();
+				const models = session.modelRuntime.getAvailableSnapshot("fallback");
 				return success(id, "get_available_models", { models });
 			}
 

@@ -890,8 +890,8 @@ export class InteractiveMode {
 			modelCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null => {
 				const models =
 					this.session.scopedModels.length > 0
-						? this.session.scopedModels.map((s) => s.model)
-						: this.session.modelRuntime.getAvailableSnapshot();
+						? this.getCanonicalScopedModels().map((s) => s.model)
+						: this.session.modelRuntime.getAvailableSnapshot("fallback");
 
 				return createFuzzyAutocompleteItems(
 					[...models],
@@ -5286,7 +5286,7 @@ export class InteractiveMode {
 					autoCompact: this.session.autoCompactionEnabled,
 					defaultModel,
 					currentModel: this.session.model,
-					availableDefaultModels: this.session.modelRuntime.getAvailableSnapshot(),
+					availableDefaultModels: this.session.modelRuntime.getAvailableSnapshot("fallback"),
 					showImages: this.settingsManager.getShowImages(),
 					imageWidthCells: this.settingsManager.getImageWidthCells(),
 					autoResizeImages: this.settingsManager.getImageAutoResize(),
@@ -5590,12 +5590,46 @@ export class InteractiveMode {
 		this.showModelSelector(searchTerm);
 	}
 
+	private getCanonicalScopedModels(): ScopedModel[] {
+		if (this.session.scopedModels.length === 0) return [];
+		const fallback = this.session.modelRuntime.getAvailableSnapshot("fallback");
+		const result: ScopedModel[] = [];
+		const seen = new Set<string>();
+		for (const entry of this.session.scopedModels) {
+			let model = entry.model;
+			if (this.session.modelRuntime.isExplicitOnly(model)) {
+				const primary = fallback.find(
+					(candidate) =>
+						candidate.id === model.id &&
+						(candidate.provider.toLowerCase() === model.provider.toLowerCase() ||
+							((model.provider === "acp" || model.provider === "acpx") && candidate.provider === "ACPx")),
+				);
+				if (primary) model = primary;
+			}
+			const key = `${model.provider}\0${model.id}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			result.push({ model, thinkingLevel: entry.thinkingLevel });
+		}
+		return result;
+	}
+
 	private async findExactModelMatch(searchTerm: string): Promise<Model<any> | undefined> {
 		const isExplicitOnly = (model: Model<any>) => this.session.modelRuntime.isExplicitOnly(model);
-		const cachedModels =
-			this.session.scopedModels.length > 0
-				? this.session.scopedModels.map((scoped) => scoped.model)
-				: [...this.session.modelRuntime.getAvailableSnapshot()];
+		let cachedModels: Model<any>[];
+		if (this.session.scopedModels.length > 0) {
+			const merged = new Map<string, Model<any>>();
+			for (const model of [
+				...this.getCanonicalScopedModels().map((s) => s.model),
+				...this.session.scopedModels.map((s) => s.model),
+			]) {
+				const key = `${model.provider}\0${model.id}`;
+				if (!merged.has(key)) merged.set(key, model);
+			}
+			cachedModels = [...merged.values()];
+		} else {
+			cachedModels = [...this.session.modelRuntime.getAvailableSnapshot()];
+		}
 		const cachedMatch = findExactModelReferenceMatch(searchTerm, cachedModels, { isExplicitOnly });
 		if (cachedMatch || this.session.scopedModels.length > 0) return cachedMatch;
 
@@ -5631,7 +5665,7 @@ export class InteractiveMode {
 	private updateAvailableProviderCount(): void {
 		const models =
 			this.session.scopedModels.length > 0
-				? this.session.scopedModels.map((scoped) => scoped.model)
+				? this.getCanonicalScopedModels().map((scoped) => scoped.model)
 				: this.session.modelRuntime.getAvailableSnapshot("fallback");
 		const uniqueProviders = new Set(models.map((model) => model.provider));
 		this.footerDataProvider.setAvailableProviderCount(uniqueProviders.size);
@@ -5740,7 +5774,7 @@ export class InteractiveMode {
 				this.ui,
 				this.session.model,
 				this.session.modelRuntime,
-				this.session.scopedModels,
+				this.getCanonicalScopedModels(),
 				(model) => selectModel(model, false),
 				() => {
 					done();
