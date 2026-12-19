@@ -387,6 +387,7 @@ export class ExtensionRunner {
 		normalizeBuildSystemPromptOptions({ cwd: this.cwd });
 	private executeToolFn: ExtensionContextActions["executeTool"];
 	private getCallableToolsFn: () => readonly AgentTool[] = () => [];
+	private toolCallScope: ExtensionActions["getToolCallScope"];
 	/** Registered MCP servers already reported as unhandled. */
 	private readonly reportedMcpServers = new Set<string>();
 	private newSessionHandler: NewSessionHandler = async () => ({ cancelled: false });
@@ -443,6 +444,9 @@ export class ExtensionRunner {
 		this.runtime.getAllTools = actions.getAllTools;
 		this.runtime.getSettings = actions.getSettings;
 		this.runtime.setActiveTools = actions.setActiveTools;
+		if (actions.setToolCallScope) this.runtime.setToolCallScope = actions.setToolCallScope;
+		if (actions.getToolCallScope) this.runtime.getToolCallScope = actions.getToolCallScope;
+		this.toolCallScope = actions.getToolCallScope;
 		this.runtime.refreshTools = actions.refreshTools;
 		this.runtime.getCommands = actions.getCommands;
 		this.runtime.setModel = actions.setModel;
@@ -991,7 +995,9 @@ export class ExtensionRunner {
 			tools: {
 				get() {
 					runner.assertActive();
-					return runner.getCallableToolsFn();
+					const tools = runner.getCallableToolsFn();
+					const scope = runner.toolCallScope?.(toolCallId);
+					return scope ? tools.filter((tool) => scope.tool(tool)) : tools;
 				},
 			},
 			executeTool: {

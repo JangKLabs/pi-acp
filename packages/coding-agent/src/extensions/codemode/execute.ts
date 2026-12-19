@@ -599,7 +599,7 @@ export async function executeCodemode(
 		description: samples.get(tool.name),
 		execute: (args, { signal: callSignal }) => rows.run(rows.start(tool.name, args), tool, args, callSignal),
 	}));
-	const pending = createPendingCalls(ctx, options, rows);
+	const pending = createPendingCalls(toolCallId, ctx, options, rows);
 
 	// The wait for a worker counts toward the script's deadline.
 	const deadline = sourceOptions.timeoutMs ?? Number.POSITIVE_INFINITY;
@@ -757,11 +757,15 @@ interface ScriptPending {
  * no such tool.
  */
 function createPendingCalls(
+	toolCallId: string,
 	ctx: ExtensionToolContext | undefined,
 	options: CodemodeToolOptions,
 	rows: NestedRows,
 ): ScriptPending {
-	const pending = ctx ? (options.getPendingNamespaces?.() ?? []) : [];
+	const declared = ctx ? (options.getPendingNamespaces?.() ?? []) : [];
+	// A scoped call (a lent codemode script) sees only the namespaces its scope lists.
+	const scope = options.getToolCallScope?.(toolCallId);
+	const pending = scope?.namespace ? declared.filter((entry) => scope.namespace!(entry.namespace.name)) : declared;
 	const names = pending.map(({ namespace }) => namespace.name);
 	/** How each one stopped being pending: its tools came, or why they will not. */
 	const outcomes = new Map<PendingNamespace, { ok: true } | { ok: false; reason: string }>();

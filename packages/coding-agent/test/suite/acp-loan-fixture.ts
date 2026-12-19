@@ -7,6 +7,7 @@ import { expect, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
 import { createTool } from "../../src/core/tools/index.ts";
+import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import roger from "../../src/extensions/roger/index.ts";
 import { createHarness, createTestUiContext } from "./harness.ts";
 
@@ -29,7 +30,12 @@ export async function createLoanFixture(options: {
 	thinking?: boolean;
 	/** Marks the peer as a synthesized v1 target (NC-CAP-01); Pi must behave the same either way. */
 	synth?: boolean;
+	/** Registers Pi's codemode extension and lends the given tools (default: read and write). */
+	codemode?: boolean;
+	piTools?: string[];
+	active?: string[];
 }) {
+	const lent = options.piTools ?? ["read", "write"];
 	const dir = mkdtempSync(join(tmpdir(), "pi-acp-loan-"));
 	vi.stubEnv(ENV_AGENT_DIR, dir);
 	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
@@ -39,7 +45,7 @@ export async function createLoanFixture(options: {
 	writeFileSync(
 		join(dir, "roger.json"),
 		JSON.stringify({
-			...(options.loan && { piTools: { "acp2/fixture": ["read", "write"] } }),
+			...(options.loan && { piTools: { "acp2/fixture": lent } }),
 			...(options.thinking && {
 				sessionOptions: { "acp2/fixture": { thinkingLevels: ["low", "medium", "high"], images: true } },
 			}),
@@ -70,9 +76,10 @@ esac
 	const policyAborted = vi.fn();
 	const harness = await createHarness({
 		tools: [createTool("read", dir), createTool("write", dir)],
-		initialActiveToolNames: ["write"],
+		initialActiveToolNames: options.active ?? ["write"],
 		extensionFactories: [
 			roger,
+			...(options.codemode ? [createCodemodeExtension()] : []),
 			(pi) => {
 				pi.on("tool_call", async (event, ctx) => {
 					hook(event.toolName);

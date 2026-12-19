@@ -30,6 +30,7 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 	if (!config) return;
 
 	const path = z.string().refine(isAbsolute, "Expected an absolute path");
+	const lent = z.array(z.string().min(1)).optional();
 	const roger = z
 		.strictObject({
 			cwd: path,
@@ -38,6 +39,7 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 			socket: path.optional(),
 			mcp: z.array(z.string()).optional(),
 			mcpOverAcp: z.array(z.string()).optional(),
+			piTools: lent,
 		})
 		.transform(({ cwd, peer, dataDir, socket, mcp, mcpOverAcp }): Launch => {
 			const args = peer === "local" ? ["acp", "connect", "--local"] : ["acp", "connect", "--peer", peer];
@@ -51,6 +53,7 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 			command: z.tuple([z.string().min(1)], z.string()),
 			mcp: z.array(z.string()).optional(),
 			mcpOverAcp: z.array(z.string()).optional(),
+			piTools: lent,
 		})
 		.transform(
 			({ cwd, command: [command, ...args], mcp, mcpOverAcp }): Launch => ({ cwd, command, args, mcp, mcpOverAcp }),
@@ -122,7 +125,12 @@ export function registerAgent(
 		// RPC controllers answer forms the same way they answer native permission review.
 		const elicitation =
 			(ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI ? new AcpElicitation(ui, name) : undefined;
-		const loan = launch.piTools?.length ? new PiToolLoan(pi, launch.piTools) : undefined;
+		// Lending codemode activates it, as --tools codemode would; its scripts see only this route's lent tools.
+		if (launch.piTools?.includes("codemode") && !pi.getActiveTools().includes("codemode"))
+			pi.setActiveTools([...pi.getActiveTools(), "codemode"]);
+		const loan = launch.piTools?.length
+			? new PiToolLoan(pi, launch.piTools, { mcp: target.mcp, mcpOverAcp: target.mcpOverAcp })
+			: undefined;
 		const reviewNative = (ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI;
 		const nativePermissions =
 			reviewNative && launch.piNativePermissions?.length
@@ -169,6 +177,17 @@ export function registerAgent(
 			const data = { local, route: turn.route, endpoint: key, remote: checkpoint.remote };
 			return { entries: [...entries, { type: "custom", customType: ACP_SESSION, data }] };
 		});
+		// A lent codemode script cannot call past the route's allowlist, whatever its code asks for.
+		const offNested = loan
+			? pi.on("tool_call", (event) => {
+					if (
+						event.parentToolCallId &&
+						loan.isActiveLoanCall(event.parentToolCallId) &&
+						!loan.allowsNestedToolName(event.toolName)
+					)
+						return { block: true, reason: `Tool "${event.toolName}" is not lent on this ACP route` };
+				})
+			: undefined;
 		const offShutdown = pi.on("session_shutdown", close);
 		const offAgentEnd =
 			loan &&
@@ -195,6 +214,7 @@ export function registerAgent(
 			const remote = live.connection.resumableId;
 			if (remote) live.ledger.record(live.ledgerEntry(remote), "closed");
 			offEnd();
+			offNested?.();
 			offShutdown();
 			offAgentEnd?.();
 			offModel?.();

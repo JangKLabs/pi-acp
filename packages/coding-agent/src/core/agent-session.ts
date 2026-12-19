@@ -115,6 +115,7 @@ import {
 	wrapRegisteredTools,
 } from "./extensions/index.ts";
 import { type BeforeAgentStartTrigger, emitSessionShutdownEvent } from "./extensions/runner.ts";
+import type { ToolCallScope } from "./extensions/types.ts";
 import { createToolNameMatcher, isMcpToolName } from "./mcp-servers.ts";
 import { type BashExecutionMessage, type CustomMessage, convertToLlm } from "./messages.ts";
 import { ModelRegistry } from "./model-registry.ts";
@@ -501,6 +502,15 @@ export class AgentSession {
 	 * `setActiveToolsByName()` deactivates a tool of that loadout or the next agent run starts.
 	 */
 	private _pendingToolNames = new Set<string>();
+	/** Scopes limiting what one tool call reaches through its context (ExtensionAPI.setToolCallScope). */
+	private readonly _toolCallScopes = new Map<string, ToolCallScope>();
+
+	/** The callable tools as seen by nested calls of `callerId`: its scope's subset when it has one. */
+	private _nestedToolCallTools(callerId: string): AgentTool[] {
+		const tools = this._getCallableTools();
+		const scope = this._toolCallScopes.get(callerId);
+		return scope ? tools.filter((tool) => scope.tool(tool)) : tools;
+	}
 	/** The restored or reloaded loadout that `_pendingToolNames` belongs to. */
 	private _restoredToolNames = new Set<string>();
 	private _usesDefaultTools: boolean;
@@ -850,7 +860,8 @@ export class AgentSession {
 		options: ExecuteToolOptions,
 	): Promise<AgentToolCallOutcome> {
 		this._nestedToolCalls ??= new NestedToolCallRunner({
-			getTools: () => this._getCallableTools(),
+			// A scoped call (see setToolCallScope) resolves nested calls against its scope only.
+			getTools: (callerId) => this._nestedToolCallTools(callerId),
 			isSequential: () => this.agent.toolExecution === "sequential",
 			runToolCall: (toolCall, parentId, signal, onUpdate) => {
 				const assistantMessage = this._findLastAssistantMessage();
@@ -862,7 +873,7 @@ export class AgentSession {
 					});
 				}
 				return runToolCall(toolCall, {
-					tools: this._getCallableTools(),
+					tools: this._nestedToolCallTools(parentId),
 					assistantMessage,
 					context: { messages: this.agent.state.messages, tools: this.agent.state.tools },
 					beforeToolCall: (context) => this._beforeToolCall(context, parentId),
@@ -3713,6 +3724,11 @@ export class AgentSession {
 				getAllTools: () => this.getAllTools(),
 				getSettings: () => this.settingsManager.getSettings(),
 				setActiveTools: (toolNames) => this.setActiveToolsByName(toolNames),
+				setToolCallScope: (toolCallId, scope) => {
+					if (scope) this._toolCallScopes.set(toolCallId, scope);
+					else this._toolCallScopes.delete(toolCallId);
+				},
+				getToolCallScope: (toolCallId) => this._toolCallScopes.get(toolCallId),
 				refreshTools: () => this._refreshToolRegistry(),
 				getCommands,
 				setModel: async (model) => {

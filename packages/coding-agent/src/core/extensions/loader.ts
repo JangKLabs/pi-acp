@@ -41,6 +41,7 @@ import type {
 	PendingNamespace,
 	ProviderConfig,
 	RegisteredCommand,
+	ToolCallScope,
 	ToolDefinition,
 	ToolNamespace,
 	ToolRendererResolver,
@@ -477,6 +478,16 @@ function createExtensionAPI(
 		setActiveTools(toolNames: string[]): void {
 			assertActive();
 			runtime.setActiveTools(toolNames);
+		},
+
+		setToolCallScope(toolCallId: string, scope: ToolCallScope | undefined): void {
+			assertActive();
+			runtime.setToolCallScope?.(toolCallId, scope);
+		},
+
+		getToolCallScope(toolCallId: string): ToolCallScope | undefined {
+			assertActive();
+			return runtime.getToolCallScope?.(toolCallId);
 		},
 
 		getCommands() {

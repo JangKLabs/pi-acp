@@ -1,9 +1,16 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fauxAssistantMessage, fauxToolCall, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
+import { createTool } from "../../src/core/tools/index.ts";
+import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import { createLoanFixture as fixture } from "./acp-loan-fixture.ts";
-import { getAssistantTexts, getToolResult } from "./harness.ts";
+import { createHarness, getAssistantTexts, getToolResult } from "./harness.ts";
+
+/** The result of the latest lent codemode script, as the ACP peer received it. */
+const lastScript = (wire: Record<string, unknown>[]) => wire.filter((entry) => "returned" in entry).at(-1);
 
 describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending", () => {
 	it("runs only the active scoped loan through the same Pi tool hooks and one ACP prompt per turn", async () => {
@@ -319,6 +326,122 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			f.releasePolicy();
 			await prompt;
 			await (closing ?? f.close());
+		}
+	});
+
+	it("lends codemode with its scripts scoped to the route's other lent tools", async () => {
+		const f = await fixture({ loan: true, codemode: true, piTools: ["read", "codemode"], active: ["read", "write"] });
+		try {
+			writeFileSync(join(f.dir, "marker.txt"), "CM-MARKER");
+			await f.select();
+			// Lending codemode activates it; the active but unlent write stays out of the listing.
+			expect(f.harness.session.getActiveToolNames()).toContain("codemode");
+			await f.harness.session.prompt("codemode-read");
+			const wire = f.readWire();
+			expect(wire).toContainEqual(expect.objectContaining({ inventory: ["read", "codemode"] }));
+			expect(lastScript(wire)).toMatchObject({
+				returned: expect.objectContaining({
+					isError: false,
+					content: expect.arrayContaining([
+						expect.objectContaining({ text: expect.stringContaining("read:CM-MARKER") }),
+					]),
+				}),
+			});
+			await f.harness.session.prompt("codemode-list");
+			expect(lastScript(f.readWire())).toMatchObject({
+				returned: expect.objectContaining({
+					isError: false,
+					content: expect.arrayContaining([
+						expect.objectContaining({ text: expect.stringContaining(JSON.stringify(["read"])) }),
+					]),
+				}),
+			});
+			await f.harness.session.prompt("codemode-self");
+			expect(lastScript(f.readWire())).toMatchObject({
+				returned: expect.objectContaining({
+					isError: false,
+					content: expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining("absent:") })]),
+				}),
+			});
+			await f.harness.session.prompt("codemode-write");
+			expect(lastScript(f.readWire())).toMatchObject({
+				returned: expect.objectContaining({
+					isError: false,
+					content: expect.arrayContaining([expect.objectContaining({ text: expect.stringMatching(/^blocked:/) })]),
+				}),
+			});
+			expect(existsSync(join(f.dir, "nested.txt"))).toBe(false);
+			expect(f.hook.mock.calls).not.toContainEqual(["write"]);
+			// Each lent call gets its own scope: a later script still reads and still cannot write.
+			await f.harness.session.prompt("codemode-read");
+			expect(lastScript(f.readWire())).toMatchObject({
+				returned: expect.objectContaining({
+					isError: false,
+					content: expect.arrayContaining([
+						expect.objectContaining({ text: expect.stringContaining("read:CM-MARKER") }),
+					]),
+				}),
+			});
+			expect(existsSync(join(f.dir, "nested.txt"))).toBe(false);
+			const nested = f.hook.mock.calls.filter(([name]) => name !== "codemode").map(([name]) => name);
+			expect(nested).toEqual(["read", "read"]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it('lends every active tool under "*" and lets codemode scripts use them', async () => {
+		const f = await fixture({ loan: true, codemode: true, piTools: ["*"], active: ["read", "write", "codemode"] });
+		try {
+			writeFileSync(join(f.dir, "marker.txt"), "CM-MARKER");
+			await f.select();
+			await f.harness.session.prompt("codemode-both");
+			const wire = f.readWire();
+			expect(wire).toContainEqual(expect.objectContaining({ inventory: ["read", "write", "codemode"] }));
+			expect(lastScript(wire)).toMatchObject({
+				returned: expect.objectContaining({
+					isError: false,
+					content: expect.arrayContaining([
+						expect.objectContaining({ text: expect.stringContaining("read:CM-MARKER") }),
+					]),
+				}),
+			});
+			expect(readFileSync(join(f.dir, "nested.txt"), "utf8")).toBe("from codemode");
+			// Nested calls pass through Pi's own tool hooks, like any other call.
+			expect(f.hook.mock.calls).toEqual(expect.arrayContaining([["read"], ["write"]]));
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("keeps a local codemode call unscoped", async () => {
+		const faux = registerFauxProvider({});
+		const harness = await createHarness({
+			tools: [createTool("read", "/tmp"), createTool("write", tmpdir())],
+			initialActiveToolNames: ["read", "write", "codemode"],
+			extensionFactories: [createCodemodeExtension()],
+		});
+		try {
+			harness.setResponses([
+				fauxAssistantMessage(
+					[fauxToolCall("codemode", { code: "return JSON.stringify(ALL_TOOLS.map((t) => t.name).sort())" })],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage("done"),
+			]);
+			await harness.session.prompt("go");
+			const result = getToolResult(harness, "codemode");
+			expect(result.isError).toBe(false);
+			expect(
+				result.content
+					.filter((block) => block.type === "text")
+					.map((block) => block.text)
+					.join("\n"),
+			).toContain(JSON.stringify(["read", "write"]));
+		} finally {
+			await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			harness.cleanup();
+			faux.unregister();
 		}
 	});
 

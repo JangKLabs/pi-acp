@@ -44,6 +44,7 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 				appendEntry: (customType, data) => pi.appendEntry(customType, data),
 				models: options.models ?? true,
 				getPendingNamespaces: () => pi.getPendingNamespaces(),
+				getToolCallScope: pi.getToolCallScope ? (toolCallId) => pi.getToolCallScope!(toolCallId) : undefined,
 				getToolNamespace: (name) => pi.getAllTools().find((tool) => tool.name === name)?.namespace,
 				getToolGuidelines: () =>
 					new Map(pi.getAllTools().map((tool) => [tool.name, tool.promptGuidelines ?? []] as const)),

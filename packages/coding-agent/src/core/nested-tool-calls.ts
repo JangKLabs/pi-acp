@@ -129,8 +129,8 @@ export type NestedToolExecutionEvent =
 	  };
 
 export interface NestedToolCallHost {
-	/** Tools nested calls resolve against. */
-	getTools(): readonly AgentTool[];
+	/** Tools a nested call made by `callerId` resolves against. */
+	getTools(callerId: string): readonly AgentTool[];
 	/** Whether every nested call runs exclusively, as when the agent executes tool calls sequentially. */
 	isSequential(): boolean;
 	/** Run the call through the tool pipeline, with hooks that report `parentToolCallId`. */
@@ -202,7 +202,7 @@ export class NestedToolCallRunner {
 		const exclusive =
 			!scope.holdsQueue &&
 			(this.host.isSequential() ||
-				this.host.getTools().find((tool) => tool.name === name)?.executionMode === "sequential");
+				this.host.getTools(callerId).find((tool) => tool.name === name)?.executionMode === "sequential");
 		let release: (() => void) | undefined;
 		if (exclusive) {
 			const previous = this.queueTail;

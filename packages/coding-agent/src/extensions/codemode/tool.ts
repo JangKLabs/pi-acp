@@ -69,6 +69,8 @@ export interface CodemodeToolOptions {
 	 * are registered, and its lookups that name one wait for it. Without it, no namespace is pending.
 	 */
 	getPendingNamespaces?: () => readonly PendingNamespace[];
+	/** The scope of the running call (ExtensionAPI.getToolCallScope); its `namespace` hides other pending namespaces. */
+	getToolCallScope?: (toolCallId: string) => { namespace?: (name: string) => boolean } | undefined;
 	/** Prompt guidelines of every tool, by tool name, shown with declarations by `api()`, `describeTool()` and `ALL_TOOLS`. */
 	getToolGuidelines?: () => ReadonlyMap<string, readonly string[]>;
 	/**

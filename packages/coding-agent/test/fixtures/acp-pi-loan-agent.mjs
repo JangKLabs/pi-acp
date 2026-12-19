@@ -133,6 +133,22 @@ async function prompt(id, params) {
 	trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inventory?.[0]?.inputSchema?.properties?.path?.type === "string", toolsCapability: !!discovery?.capabilities?.tools });
 	// Strict MCP 2026-07-28 clients need an explicit cache scope on both replies.
 	trace({ cache: { discover: [discovery?.cacheScope, discovery?.ttlMs], list: [listing?.cacheScope, listing?.ttlMs] } });
+	if (text.startsWith("codemode-")) {
+		const marker = JSON.stringify(join(dirname(process.argv[2]), "marker.txt"));
+		const target = JSON.stringify(join(dirname(process.argv[2]), "nested.txt"));
+		const scripts = {
+			"codemode-list": "return JSON.stringify(ALL_TOOLS.map((t) => t.name).sort())",
+			"codemode-self": 'try { void tools.codemode; return "present"; } catch (e) { return "absent: " + e.message; }',
+			"codemode-read": `const r = await tools.read({ path: ${marker} }); return "read:" + (typeof r === "string" ? r : JSON.stringify(r));`,
+			"codemode-write": `try { await tools.write({ path: ${target}, content: "from codemode" }); return "wrote"; } catch (e) { return "blocked: " + (e && e.message ? e.message : String(e)); }`,
+			"codemode-both": `const r = await tools.read({ path: ${marker} }); await tools.write({ path: ${target}, content: "from codemode" }); return "read:" + (typeof r === "string" ? r : JSON.stringify(r)) + ";wrote";`,
+		};
+		const call = mcp("tools/call", { name: "codemode", arguments: { code: scripts[text] } });
+		const result = await call;
+		trace({ returned: result.result?.result ?? result.result?.error ?? result.error ?? "no result" });
+		textReply(result.result?.result?.isError ? "Pi veto" : "script done", `answer-${turn}`);
+		return;
+	}
 	const wrongSession = await permission("mcp_pi_write", args, "wrong-session");
 	trace({ wrongSession: wrongSession.result?.outcome });
 	const lazy = await permission("call_mcp_tool", {ServerName:"pi",ToolName:"write",Arguments:args});

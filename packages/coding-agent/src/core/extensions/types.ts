@@ -1886,6 +1886,17 @@ export interface ExtensionAPI {
 	/** Get available slash commands in the current session. */
 	getCommands(): SlashCommandInfo[];
 
+	/**
+	 * Restrict what the tool call `toolCallId` reaches through its context: `ctx.tools` and nested calls
+	 * resolve to the tools `scope.tool` accepts, and codemode lists only the pending namespaces
+	 * `scope.namespace` accepts. `undefined` removes the restriction. A caller that sets a scope clears it
+	 * when the call settles.
+	 */
+	setToolCallScope?(toolCallId: string, scope: ToolCallScope | undefined): void;
+
+	/** The scope {@link setToolCallScope} set for `toolCallId`, if any. */
+	getToolCallScope?(toolCallId: string): ToolCallScope | undefined;
+
 	// =========================================================================
 	// Model and Thinking Level
 	// =========================================================================
@@ -2252,6 +2263,14 @@ export interface ExtensionRuntimeState {
 	unregisterVirtualModel: (provider: string, id: string) => void;
 }
 
+/** What one tool call may reach through its context (see {@link ExtensionAPI.setToolCallScope}). */
+export interface ToolCallScope {
+	/** Whether the tool can be called from this tool call. */
+	tool: (tool: AgentTool<any>) => boolean;
+	/** Whether a still-connecting namespace can be awaited and listed; unlisted namespaces are hidden. */
+	namespace?: (name: string) => boolean;
+}
+
 /**
  * Action implementations for pi.* API methods.
  * Provided to runner.initialize(), copied into the shared runtime.
@@ -2268,6 +2287,8 @@ export interface ExtensionActions {
 	getAllTools: GetAllToolsHandler;
 	getSettings: GetSettingsHandler;
 	setActiveTools: SetActiveToolsHandler;
+	setToolCallScope?: (toolCallId: string, scope: ToolCallScope | undefined) => void;
+	getToolCallScope?: (toolCallId: string) => ToolCallScope | undefined;
 	refreshTools: RefreshToolsHandler;
 	getCommands: GetCommandsHandler;
 	setModel: SetModelHandler;
