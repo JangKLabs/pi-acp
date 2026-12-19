@@ -16,6 +16,7 @@ import { AcpNativePermissions } from "./native-permissions.ts";
 import { PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
 import { ACP_SESSION, endpointKey, resumeId, routeKey, unsentUserCount } from "./resume.ts";
+import { AcpSessionLedger, type LedgerIdentity } from "./session-ledger.ts";
 import { acpV1 } from "./v1.ts";
 import { acpV2 } from "./v2.ts";
 
@@ -64,6 +65,8 @@ interface LiveEndpoint {
 	key: string;
 	connection: AcpConnection;
 	loan?: PiToolLoan;
+	ledger: AcpSessionLedger;
+	ledgerEntry: (remoteSessionId: string) => LedgerIdentity;
 	close(): Promise<void>;
 	turn?: { route: string; model: string; provider: string; thinkingLevel: ModelThinkingLevel };
 }
@@ -132,8 +135,30 @@ export function registerAgent(
 			loan,
 			nativePermissions,
 		);
-		const live: LiveEndpoint = { key, connection, loan, close };
+		const live: LiveEndpoint = {
+			key,
+			connection,
+			loan,
+			ledger: new AcpSessionLedger(),
+			ledgerEntry: (remoteSessionId) => ({
+				localSessionId: local,
+				sessionFile: manager.getSessionFile() ?? null,
+				provider: family.provider,
+				modelId: id,
+				route: routeKey(family, id, target),
+				endpoint: key,
+				remoteSessionId,
+				cwd: target.cwd,
+			}),
+			close,
+		};
 		endpoints.set(manager, live);
+		// The binding is written as soon as the remote session is known, before any turn settles.
+		void live.connection.ready
+			.then((session) => {
+				if (session.resumableId) live.ledger.record(live.ledgerEntry(session.resumableId), "open");
+			})
+			.catch(() => {});
 		const offEnd = pi.on("turn_end", ({ entries, message, outcome }) => {
 			const checkpoint = connection.checkpoint;
 			const turn = live.turn;
@@ -165,6 +190,8 @@ export function registerAgent(
 		function close() {
 			if (endpoints.get(manager) === live) endpoints.delete(manager);
 			loan?.finish();
+			const remote = live.connection.resumableId;
+			if (remote) live.ledger.record(live.ledgerEntry(remote), "closed");
 			offEnd();
 			offShutdown();
 			offAgentEnd?.();
@@ -250,6 +277,11 @@ export function registerAgent(
 						onLate,
 						levels && thinkingLevel,
 					);
+					// An errored turn keeps the last status: the remote state is unknown, not settled.
+					const outcome = live.connection.checkpoint?.outcome;
+					const remote = live.connection.resumableId;
+					if (outcome && remote)
+						live.ledger.record(live.ledgerEntry(remote), outcome === "completed" ? "settled" : "cancelled");
 				} finally {
 					live.loan?.finish();
 				}
