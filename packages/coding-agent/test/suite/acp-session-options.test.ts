@@ -97,7 +97,7 @@ esac
 			});
 			active = session;
 			await session.bindExtensions({ mode: "print" });
-			const model = session.modelRuntime.getModel("acpx", `fixture/${modelId}`);
+			const model = session.modelRuntime.getModel("ACPx", `fixture/${modelId}`);
 			expect(model).toBeDefined();
 			await session.setModel(model!);
 			return session;

@@ -30,7 +30,7 @@ const row = z
 	});
 const listing = z.object({ version: z.literal(1), models: z.array(row) });
 
-/** Register catalog and discovered models under ACPx. */
+/** Register catalog and discovered models under ACPx (keeping `acpx` explicitOnly for saved/CLI compatibility). */
 export function registerRogerAgent(
 	pi: ExtensionAPI,
 	id: string,
@@ -38,7 +38,15 @@ export function registerRogerAgent(
 	name: string,
 	label?: string,
 ): () => void {
-	return registerAgent(pi, acpV2, id, launch, name, label);
+	const remove = [registerAgent(pi, acpV2, id, launch, name, label)];
+	for (const provider of acpV2.legacyProviders ?? []) {
+		if (provider === "acpx") {
+			remove.push(registerAgent(pi, { ...acpV2, provider, explicitOnly: true }, id, launch, name, label));
+		}
+	}
+	return () => {
+		for (const unregister of remove) unregister();
+	};
 }
 
 /** Adapt a legacy ACP1 stream in Roger before presenting it to Pi's ACP2 client. */

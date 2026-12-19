@@ -38,8 +38,8 @@ describe("extension-controlled agent execution", () => {
 			],
 		});
 		const { session } = harness;
-		const model = session.modelRuntime.getModel("acpx", "test");
-		expect(model).toMatchObject({ provider: "acpx", name: "ACPx · test" });
+		const model = session.modelRuntime.getModel("ACPx", "test");
+		expect(model).toMatchObject({ provider: "ACPx", name: "ACPx · test" });
 		await session.setModel(model!);
 		return session;
 	}
@@ -128,7 +128,7 @@ describe("extension-controlled agent execution", () => {
 	it.each(["v1", "missing"])("reports setup failure without a fallback provider: %s", async (mode) => {
 		const session = await connect(mode);
 		await session.prompt("hello");
-		expect(session.messages.at(-1)).toMatchObject({ stopReason: "error", provider: "acpx" });
+		expect(session.messages.at(-1)).toMatchObject({ stopReason: "error", provider: "ACPx" });
 		expect(harness.eventsOfType("auto_retry_start")).toHaveLength(0);
 	});
 

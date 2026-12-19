@@ -391,7 +391,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 		const pi = await createHarness({ extensionFactories: [roger] });
 		try {
 			const runtime = pi.session.modelRuntime;
-			expect(runtime.getModel("acpx", "fixture/fixture")).toMatchObject({ provider: "acpx", id: "fixture/fixture" });
+			expect(runtime.getModel("ACPx", "fixture/fixture")).toMatchObject({ provider: "ACPx", id: "fixture/fixture" });
 			expect(runtime.getModels("roger")).toEqual([]);
 			expect(runtime.getModels("ACP1")).toEqual([]);
 			expect(runtime.getModels("ACP2")).toEqual([]);

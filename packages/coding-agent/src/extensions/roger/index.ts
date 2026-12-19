@@ -18,17 +18,17 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 	for (const server of servers) {
 		if (!server.models?.length) {
 			const { id, name } = server;
-			live.set(`acpx/${id}`, { server, id, name });
+			live.set(`ACPx/${id}`, { server, id, name });
 			continue;
 		}
 		for (const model of server.models) {
-			const shortKey = `acpx/${model.id}`;
+			const shortKey = `ACPx/${model.id}`;
 			if (!owners.has(shortKey)) owners.set(shortKey, server.target);
 			const id =
 				model.id.includes("/") || owners.get(shortKey) !== server.target
 					? `${server.target}/${model.id}`
 					: model.id;
-			const key = `acpx/${id}`;
+			const key = `ACPx/${id}`;
 			const prior = live.get(key);
 			if (prior && prior.server.version >= server.version) continue;
 			live.set(key, {

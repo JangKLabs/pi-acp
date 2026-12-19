@@ -161,7 +161,7 @@ esac
 			await harness.session.bindExtensions(
 				ui === false ? { mode: "print" } : { mode, uiContext: createTestUiContext(ui) },
 			);
-			const model = harness.session.modelRuntime.getModel("acpx", "fixture/fixture");
+			const model = harness.session.modelRuntime.getModel("ACPx", "fixture/fixture");
 			expect(model).toBeDefined();
 			await harness.session.setModel(model!);
 		},

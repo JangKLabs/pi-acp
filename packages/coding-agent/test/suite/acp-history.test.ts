@@ -47,7 +47,7 @@ afterEach(async () => {
 	h.cleanup();
 	rmSync(dir, { recursive: true, force: true });
 });
-const select = () => h.session.setModel(h.session.modelRuntime.getModel("acpx", "history")!);
+const select = () => h.session.setModel(h.session.modelRuntime.getModel("ACPx", "history")!);
 const frames = (method: string) =>
 	readFileSync(wire, "utf8")
 		.trim()
@@ -65,7 +65,7 @@ it("seeds only the intervening native work, tool results and current attachments
 		data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
 		mimeType: "image/png",
 	};
-	const worker = h.session.modelRuntime.getModel("acpx", "history")!;
+	const worker = h.session.modelRuntime.getModel("ACPx", "history")!;
 	h.session.setScopedModels([{ model: h.getModel() }, { model: worker }]);
 	h.setResponses([
 		fauxAssistantMessage("first-native"),

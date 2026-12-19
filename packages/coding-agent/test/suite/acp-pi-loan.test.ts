@@ -521,7 +521,7 @@ exit 1
 				extensionFactories: [acp],
 			});
 			try {
-				await harness.session.setModel(harness.session.modelRuntime.getModel("acpx", "direct")!);
+				await harness.session.setModel(harness.session.modelRuntime.getModel("ACPx", "direct")!);
 				await harness.session.prompt("allow");
 				const entries = readFileSync(wire, "utf8")
 					.trim()
@@ -565,57 +565,60 @@ exit 1
 			}
 		});
 
-		it.each(["acpx", "acp"])("lets PI_ACPX_AGENTS win for the %s launch and keeps other agents", async (provider) => {
-			const dir = mkdtempSync(join(tmpdir(), "pi-acp-env-alias-"));
-			vi.stubEnv(
-				"PI_ACP_AGENTS",
-				JSON.stringify({
-					kept: { cwd: dir, command: [process.execPath, loanPeer, join(dir, "kept.wire")] },
-					shared: { cwd: dir, command: [join(dir, "wrong-base-launch")] },
-				}),
-			);
-			vi.stubEnv(
-				"PI_ACP2_AGENTS",
-				JSON.stringify({
-					second: { cwd: dir, command: [process.execPath, loanPeer, join(dir, "second.wire")] },
-					shared: { cwd: dir, command: [join(dir, "wrong-acp2-launch")] },
-				}),
-			);
-			vi.stubEnv(
-				"PI_ACPX_AGENTS",
-				JSON.stringify({
-					shared: {
-						cwd: dir,
-						command: [process.execPath, loanPeer, join(dir, "shared.wire")],
-						piTools: ["write"],
-					},
-				}),
-			);
-			const harness = await createHarness({
-				tools: [createTool("read", dir), createTool("write", dir)],
-				initialActiveToolNames: ["write"],
-				extensionFactories: [acp],
-			});
-			try {
-				const { session } = harness;
-				const runtime = session.modelRuntime;
-				expect(
-					runtime
-						.getModels("acpx")
-						.map((model) => model.id)
-						.sort(),
-				).toEqual(["kept", "second", "shared"]);
-				await session.setModel(runtime.getModel(provider, "shared")!);
-				await session.prompt("allow");
-				expect(session.messages.at(-1)).toMatchObject({ provider, stopReason: "stop" });
-				expect(readFileSync(join(dir, "shared.wire"), "utf8")).toContain('"loan":true');
-				expect(readFileSync(join(dir, "allow.txt"), "utf8")).toBe("from Pi");
-			} finally {
-				await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-				harness.cleanup();
-				rmSync(dir, { recursive: true, force: true });
-			}
-		});
+		it.each(["ACPx", "acpx", "acp"])(
+			"lets PI_ACPX_AGENTS win for the %s launch and keeps other agents",
+			async (provider) => {
+				const dir = mkdtempSync(join(tmpdir(), "pi-acp-env-alias-"));
+				vi.stubEnv(
+					"PI_ACP_AGENTS",
+					JSON.stringify({
+						kept: { cwd: dir, command: [process.execPath, loanPeer, join(dir, "kept.wire")] },
+						shared: { cwd: dir, command: [join(dir, "wrong-base-launch")] },
+					}),
+				);
+				vi.stubEnv(
+					"PI_ACP2_AGENTS",
+					JSON.stringify({
+						second: { cwd: dir, command: [process.execPath, loanPeer, join(dir, "second.wire")] },
+						shared: { cwd: dir, command: [join(dir, "wrong-acp2-launch")] },
+					}),
+				);
+				vi.stubEnv(
+					"PI_ACPX_AGENTS",
+					JSON.stringify({
+						shared: {
+							cwd: dir,
+							command: [process.execPath, loanPeer, join(dir, "shared.wire")],
+							piTools: ["write"],
+						},
+					}),
+				);
+				const harness = await createHarness({
+					tools: [createTool("read", dir), createTool("write", dir)],
+					initialActiveToolNames: ["write"],
+					extensionFactories: [acp],
+				});
+				try {
+					const { session } = harness;
+					const runtime = session.modelRuntime;
+					expect(
+						runtime
+							.getModels("ACPx")
+							.map((model) => model.id)
+							.sort(),
+					).toEqual(["kept", "second", "shared"]);
+					await session.setModel(runtime.getModel(provider, "shared")!);
+					await session.prompt("allow");
+					expect(session.messages.at(-1)).toMatchObject({ provider, stopReason: "stop" });
+					expect(readFileSync(join(dir, "shared.wire"), "utf8")).toContain('"loan":true');
+					expect(readFileSync(join(dir, "allow.txt"), "utf8")).toBe("from Pi");
+				} finally {
+					await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+					harness.cleanup();
+					rmSync(dir, { recursive: true, force: true });
+				}
+			},
+		);
 
 		it("rejects piTools on a direct ACP1 endpoint", async () => {
 			vi.stubEnv(

@@ -143,7 +143,7 @@ async function endurance() {
 	}
 	async function select() {
 		const session = harness!.session;
-		await session.setModel(session.modelRuntime.getModel("acpx", "endurance")!);
+		await session.setModel(session.modelRuntime.getModel("ACPx", "endurance")!);
 	}
 	async function shutdown() {
 		if (!harness) return;
@@ -201,8 +201,10 @@ async function endurance() {
 			expect(runtime.getModel("endurance", "replaced")?.name).toBe("Replacement");
 			for (const [provider, id] of [
 				["endurance", "retired"],
+				["ACPx", "retired"],
 				["acpx", "retired"],
 				["acp", "retired"],
+				["ACPx", "retired/model"],
 				["acpx", "retired/model"],
 				["roger", "retired/model"],
 				["ACP2", "retired/model"],

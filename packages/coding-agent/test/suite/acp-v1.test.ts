@@ -67,11 +67,11 @@ describe("ACP virtual model families", () => {
 		vi.stubEnv("PI_ACP_AGENTS", config);
 		harness = await createHarness({ extensionFactories: [acp] });
 		const { modelRuntime } = harness.session;
-		for (const provider of ["acp-v1", "acp", "acpx"]) {
+		for (const provider of ["acp-v1", "acp", "acpx", "ACPx"]) {
 			expect(modelRuntime.getModel(provider, "worker")).toBeDefined();
 		}
 		expect(modelRuntime.getAvailableSnapshot("fallback").filter((model) => model.id === "worker")).toMatchObject([
-			{ provider: "acpx", id: "worker" },
+			{ provider: "ACPx", id: "worker" },
 		]);
 	});
 
@@ -88,9 +88,9 @@ describe("ACP virtual model families", () => {
 			],
 		});
 		await session.prompt("again");
-		await session.setModel(session.modelRuntime.getModel("acpx", "worker")!);
+		await session.setModel(session.modelRuntime.getModel("ACPx", "worker")!);
 		await session.prompt("second");
-		expect(session.messages.at(-1)).toMatchObject({ provider: "acpx", model: "worker" });
+		expect(session.messages.at(-1)).toMatchObject({ provider: "ACPx", model: "worker" });
 		await session.setModel(session.modelRuntime.getModel("acp-v1", "worker")!);
 		await session.prompt("back");
 		expect(getAssistantTexts(harness)).toEqual([

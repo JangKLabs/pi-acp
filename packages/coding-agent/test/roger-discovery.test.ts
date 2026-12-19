@@ -50,14 +50,14 @@ describe("Roger discovery offers", () => {
 		const other = { ...server, target: digest };
 		const owners = new Map<string, string>();
 		const live = catalog([server, other, { ...server, version: 2 }], owners);
-		const key = "acpx/gemini-4-hydrogen";
+		const key = "ACPx/gemini-4-hydrogen";
 		expect(live.size).toBe(2);
 		expect(live.get(key)).toMatchObject({
 			name: "Gemini 4 Hydrogen",
 			server: { target: issuer, version: 2 },
 			id: "gemini-4-hydrogen",
 		});
-		expect(live.get(`acpx/${digest}/gemini-4-hydrogen`)).toMatchObject({
+		expect(live.get(`ACPx/${digest}/gemini-4-hydrogen`)).toMatchObject({
 			modelId: "gemini-4-hydrogen",
 			server: other,
 			id: `${digest}/gemini-4-hydrogen`,
@@ -77,8 +77,8 @@ describe("Roger discovery offers", () => {
 			models: [{ id: "agy/hydrogen", name: "Hydrogen" }],
 		};
 		const live = catalog([server], new Map());
-		expect(live.has("acpx/agy/hydrogen")).toBe(false);
-		expect(live.get(`acpx/${issuer}/agy/hydrogen`)).toMatchObject({
+		expect(live.has("ACPx/agy/hydrogen")).toBe(false);
+		expect(live.get(`ACPx/${issuer}/agy/hydrogen`)).toMatchObject({
 			server,
 			modelId: "agy/hydrogen",
 			id: `${issuer}/agy/hydrogen`,

@@ -165,7 +165,7 @@ describe("SettingsSelectorComponent", () => {
 
 	it("keeps the configured per-model thinking level marked while browsing", async () => {
 		harness = await createHarness({
-			provider: "acpx",
+			provider: "ACPx",
 			models: [{ id: "thinking-model", reasoning: true }],
 		});
 		const model = harness.getModel("thinking-model")!;

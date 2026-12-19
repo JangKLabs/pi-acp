@@ -60,9 +60,11 @@ describe("scoped models selector", () => {
 		return selector;
 	}
 
-	it("shows the ACPx badge for a scoped acpx model", async () => {
-		const selector = await createSelector([{ id: "worker", name: "Worker", enabled: true }], "acpx");
-		expect(stripAnsi(selector.render(120).join("\n"))).toContain("worker [ACPx]");
+	it("shows the ACPx badge for ACPx and legacy acpx scoped models", async () => {
+		const primary = await createSelector([{ id: "worker", name: "Worker", enabled: true }], "ACPx");
+		expect(stripAnsi(primary.render(120).join("\n"))).toContain("worker [ACPx]");
+		const legacy = await createSelector([{ id: "worker", name: "Worker", enabled: true }], "acpx");
+		expect(stripAnsi(legacy.render(120).join("\n"))).toContain("worker [ACPx]");
 	});
 
 	// #5916

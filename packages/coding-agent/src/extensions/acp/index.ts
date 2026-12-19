@@ -96,7 +96,8 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 		remove.push(registerAgent(pi, family, id, launch));
 		for (const provider of family.legacyProviders ?? []) {
 			// Preserve the old family name as part of the legacy route's session key.
-			remove.push(registerAgent(pi, { ...family, provider, name: "ACP v2", explicitOnly: true }, id, launch));
+			const legacyName = provider === "acp" ? "ACP v2" : family.name;
+			remove.push(registerAgent(pi, { ...family, provider, name: legacyName, explicitOnly: true }, id, launch));
 		}
 	}
 	if (remove.length)

@@ -131,16 +131,24 @@ function splitProviderPrefix(
 ): { provider: string; modelText: string } | undefined {
 	// Provider ids may contain "/" themselves (e.g. URL-derived ids), so match known ids, longest first
 	const lowerText = text.toLowerCase();
-	let best: { provider: string; modelText: string } | undefined;
+	let best: { provider: string; modelText: string; exactCase: boolean } | undefined;
 	for (const { provider } of models) {
-		const prefix = provider.trim().toLowerCase();
-		if (!prefix || (best && best.provider.length >= provider.length)) continue;
+		const trimmedProvider = provider.trim();
+		const prefix = trimmedProvider.toLowerCase();
+		if (!prefix) continue;
 		const slashIndex = lowerText.indexOf("/", prefix.length);
 		if (slashIndex === -1 || lowerText.substring(0, slashIndex).trim() !== prefix) continue;
+		const exactCase = text.substring(0, slashIndex).trim() === trimmedProvider;
+		if (
+			best &&
+			(best.provider.length > provider.length ||
+				(best.provider.length === provider.length && (best.exactCase || !exactCase)))
+		)
+			continue;
 		const modelText = text.substring(slashIndex + 1).trim();
-		if (modelText) best = { provider, modelText };
+		if (modelText) best = { provider, modelText, exactCase };
 	}
-	return best;
+	return best ? { provider: best.provider, modelText: best.modelText } : undefined;
 }
 
 /**

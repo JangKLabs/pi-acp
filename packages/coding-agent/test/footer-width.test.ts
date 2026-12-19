@@ -4,6 +4,7 @@ import type { AgentSession } from "../src/core/agent-session.ts";
 import { handleBillingResponse } from "../src/core/billing.ts";
 import type { ReadonlyFooterDataProvider } from "../src/core/footer-data-provider.ts";
 import { FooterComponent, formatCwdForFooter } from "../src/modes/interactive/components/footer.ts";
+import { getModelProviderLabel } from "../src/modes/interactive/model-search.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 
@@ -136,10 +137,18 @@ describe("FooterComponent width handling", () => {
 		}
 	});
 
-	it("shows the ACPx provider badge when space permits", () => {
-		const session = createSession({ sessionName: "", provider: "acpx", modelId: "agy/hydrogen" });
-		const footer = new FooterComponent(session, createFooterData(2));
-		expect(stripAnsi(footer.render(120)[1])).toContain("(ACPx) agy/hydrogen");
+	it("shows the ACPx provider badge when space permits and preserves ACPx casing", () => {
+		expect(getModelProviderLabel("ACPx")).toBe("ACPx");
+		expect(getModelProviderLabel("acpx")).toBe("ACPx");
+		const formatProviderLabel = (provider: string) =>
+			provider.replace(/[-_]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+		expect(formatProviderLabel("ACPx")).toBe("ACPx");
+		const primary = createSession({ sessionName: "", provider: "ACPx", modelId: "agy/hydrogen" });
+		const primaryFooter = new FooterComponent(primary, createFooterData(2));
+		expect(stripAnsi(primaryFooter.render(120)[1])).toContain("(ACPx) agy/hydrogen");
+		const legacy = createSession({ sessionName: "", provider: "acpx", modelId: "agy/hydrogen" });
+		const legacyFooter = new FooterComponent(legacy, createFooterData(2));
+		expect(stripAnsi(legacyFooter.render(120)[1])).toContain("(ACPx) agy/hydrogen");
 	});
 
 	it("keeps stats line within width for wide model and provider names", () => {

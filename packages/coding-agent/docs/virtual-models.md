@@ -10,9 +10,9 @@ With `roger` on `PATH`, open `/model` and search for a model or harness, for exa
 
 Pi reads pinned and cached rows with `roger acp list --json --no-probe` before resolving saved defaults. Opening the picker runs `roger acp list --json`, which can probe uncached local targets. Roger owns the launch commands, environment and cache. Use `roger acp list --json --refresh` to reprobe, then reopen `/model`.
 
-Use `acpx/claude/sonnet` or `acpx/codex/gpt-6.3-astra` when Roger lists those IDs. Replace `roger`, `ACP1` or `ACP2` in saved selections and CLI arguments with `acpx`; for discovered models, use the ID shown by the picker. Codex lists base models, not a separate row for each reasoning effort.
+Use `ACPx/claude/sonnet` or `ACPx/codex/gpt-6.3-astra` when Roger lists those IDs. Replace `roger`, `ACP1` or `ACP2` in saved selections and CLI arguments with `ACPx` (`acpx` also resolves for compatibility); for discovered models, use the ID shown by the picker. Codex lists base models, not a separate row for each reasoning effort.
 
-Selecting `acpx/agy/gemini-4-hydrogen`, for example, starts `roger acp open agy/gemini-4-hydrogen`. Pi speaks ACPv2 to Roger even when Roger adapts an ACPv1 agent. Pi checks model selection before prompting. A refusal or protocol mismatch stops the request rather than switching models.
+Selecting `ACPx/agy/gemini-4-hydrogen`, for example, starts `roger acp open agy/gemini-4-hydrogen`. Pi speaks ACPv2 to Roger even when Roger adapts an ACPv1 agent. Pi checks model selection before prompting. A refusal or protocol mismatch stops the request rather than switching models.
 
 ## Discover ACPx agents
 
