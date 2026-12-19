@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { ENV_AGENT_DIR } from "../../src/config.ts";
 import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
-import { findInitialModel } from "../../src/core/model-resolver.ts";
+import { findInitialModel, resolveCliModel, resolveModelScopeFromModels } from "../../src/core/model-resolver.ts";
 import roger from "../../src/extensions/roger/index.ts";
 import { ModelSelectorComponent } from "../../src/modes/interactive/components/model-selector.ts";
 import { initTheme } from "../../src/modes/interactive/theme/theme.ts";
@@ -31,7 +31,8 @@ const muse = {
 	harness: "muse",
 	harness_label: "Muse",
 };
-const muse2 = { ...muse, key: "acp2/muse/hydrogen", acp_version: 2 };
+const muse2 = { ...muse, key: "acp2/muse/hydrogen", acp_version: 2, display_name: "Gemini 4 Hydrogen (preferred)" };
+const neon = { ...agy, key: "agy/gemini-4-neon", model_id: "gemini-4-neon", display_name: "Gemini 4 Neon" };
 const refused = [
 	{ ...agy, key: "acp1/agy/unavailable", model_id: "unavailable", display_name: "Unavailable" },
 	{
@@ -50,6 +51,7 @@ describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 	let dir: string;
 	let harness: Harness;
 	let execCalls: Parameters<ExtensionAPI["exec"]>[];
+	let registered: Map<string, { provider: string; id: string; explicitOnly?: boolean }>;
 	let selector: ModelSelectorComponent | undefined;
 
 	beforeAll(() => initTheme("dark"));
@@ -61,6 +63,15 @@ describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 		writeFileSync(join(dir, "closed"), "");
 		vi.stubEnv("PI_TEST_ACP_CLOSE", join(dir, "closed"));
 		vi.stubEnv("FIXTURES", fileURLToPath(new URL("../fixtures/", import.meta.url)));
+		writeFileSync(
+			join(dir, "loan-peer.mjs"),
+			readFileSync(new URL("../fixtures/acp-pi-loan-agent.mjs", import.meta.url), "utf8").replaceAll(
+				'"fixture"',
+				'"gemini-4-neon"',
+			),
+		);
+		writeFileSync(join(dir, "roger.json"), JSON.stringify({ piTools: { "acp1/agy": [] }, defaultPiTools: ["read"] }));
+		registered = new Map();
 		writeFileSync(join(dir, "pinned"), JSON.stringify({ version: 1, models: [agy, ...refused] }));
 		writeFileSync(join(dir, "catalog"), JSON.stringify({ version: 1, models: [agy, muse, muse2, ...refused] }));
 		writeFileSync(
@@ -70,7 +81,8 @@ D="$PI_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') echo "$$ $*" >> "$D/log"; exec cat "$D/pinned" ;;
   'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;
-  'acp open acp1/'*) echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-v1-agent.mjs" "$D/cancel" catalog ;;
+  'acp open agy/gemini-4-neon'|'acp open acp2/agy/gemini-4-neon') echo "$$ $*" >> "$D/log"; exec node "$D/loan-peer.mjs" "$D/wire" ;;
+  'acp open codex/gpt-6.3-astra') echo "$$ $*" >> "$D/log"; exec node "$D/codex-peer.mjs" "$D/wire" ;;
   'acp open acp2/'*) echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-agent.mjs" "$D/cancel" catalog ;;
   *) echo discovery >> "$D/log"; exit 1 ;;
 esac\n`,
@@ -80,7 +92,18 @@ esac\n`,
 			extensionFactories: [
 				(pi) => {
 					execCalls = vi.spyOn(pi, "exec").mock.calls;
-					return roger(pi);
+					return roger({
+						...pi,
+						registerVirtualModel(model) {
+							const { provider, id, explicitOnly } = model;
+							registered.set(`${provider}/${id}`, { provider, id, explicitOnly });
+							pi.registerVirtualModel(model);
+						},
+						unregisterVirtualModel(provider, id) {
+							registered.delete(`${provider}/${id}`);
+							pi.unregisterVirtualModel(provider, id);
+						},
+					});
 				},
 			],
 		});
@@ -89,8 +112,8 @@ esac\n`,
 	afterEach(async () => {
 		selector?.dispose();
 		selector = undefined;
-		await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-		harness.cleanup();
+		await harness?.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		harness?.cleanup();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -101,7 +124,7 @@ esac\n`,
 	it("restores pinned rows before session start, then lists on demand and opens only the chosen target", async () => {
 		const { session } = harness;
 		const runtime = session.modelRuntime;
-		expect(runtime.getModel("ACP1", "agy/hydrogen")?.name).toBe("Gemini 4 Hydrogen");
+		expect(runtime.getModel("roger", "agy/hydrogen")?.name).toBe("Gemini 4 Hydrogen");
 		await session.bindExtensions({ uiContext: createTestUiContext() });
 		expect(log()).toEqual([expect.stringMatching(/ list --json --no-probe$/)]);
 		let selection: Promise<void> | undefined;
@@ -118,20 +141,20 @@ esac\n`,
 		);
 		await vi.waitFor(() => {
 			const rows = stripAnsi(selector!.render(140).join("\n"));
-			expect(rows).toMatch(/Gemini 4 Hydrogen.*Antigravity.*\[ACP1\]/);
-			expect(rows).toMatch(/Gemini 4 Hydrogen.*Muse.*\[ACP1\]/);
-			expect(rows).toMatch(/Gemini 4 Hydrogen.*Muse.*\[ACP2\]/);
+			expect(rows).toMatch(/Gemini 4 Hydrogen.*Antigravity.*\[roger\]/);
+			expect(rows).toMatch(/Gemini 4 Hydrogen \(preferred\).*Muse.*\[roger\]/);
+			expect(rows).not.toMatch(/\[ACP[12]\]/);
 		});
 		expect(log()).toHaveLength(2);
-		selector.handleInput(" acp2");
-		expect(stripAnsi(selector.render(140).join("\n"))).toContain("Model ID: ACP2/muse/hydrogen");
+		selector.handleInput(" muse");
+		expect(stripAnsi(selector.render(140).join("\n"))).toContain("Model ID: roger/muse/hydrogen");
 		selector.handleInput("\r");
 		await selection;
 		expect(log().at(-1)).toMatch(/ open acp2\/muse\/hydrogen$/);
 		const pid = Number(log().at(-1)!.split(" ")[0]);
 		await session.prompt("first");
 		await session.prompt("second");
-		await session.setModel(runtime.getModel("ACP1", "agy/hydrogen")!);
+		await session.setModel(runtime.getModel("roger", "agy/hydrogen")!);
 		await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
 		expect(readFileSync(join(dir, "closed"), "utf8")).toBe("test-session");
 		await session.prompt("third");
@@ -139,16 +162,93 @@ esac\n`,
 			"answer 1: hydrogen: first",
 			"answer 2: hydrogen: second",
 			expect.stringMatching(
-				/^v1 1: hydrogen: Prior conversation.*answer 2: hydrogen: second.*Current request:\nthird$/s,
+				/^answer 1: hydrogen: Prior conversation.*answer 2: hydrogen: second.*Current request:\nthird$/s,
 			),
 		]);
 		expect(log().map((line) => line.slice(line.indexOf(" ") + 1))).toEqual([
 			"acp list --json --no-probe",
 			"acp list --json",
 			"acp open acp2/muse/hydrogen",
-			"acp open acp1/agy/hydrogen",
+			"acp open acp2/agy/hydrogen",
 		]);
 		expect(harness.eventsOfType("tool_execution_start").map((e) => !!e.observation)).toEqual([true, true, true]);
+	});
+
+	it("registers versionless rows once and opens the versionless route", async () => {
+		const { session } = harness;
+		const modelRuntime = session.modelRuntime;
+		writeFileSync(
+			join(dir, "catalog"),
+			JSON.stringify({ version: 1, models: [neon, { ...refused[1], key: "codex/gpt-6.3-astra" }] }),
+		);
+		await session.bindExtensions({ uiContext: createTestUiContext() });
+		await modelRuntime.refreshPickerModels(new AbortController().signal);
+		expect(modelRuntime.getModels("roger").map((m) => m.id)).toEqual(["agy/gemini-4-neon", "codex/gpt-6.3-astra"]);
+		expect([...registered.values()].filter((row) => !row.explicitOnly)).toEqual([
+			{ provider: "roger", id: "agy/gemini-4-neon", explicitOnly: false },
+			{ provider: "roger", id: "codex/gpt-6.3-astra", explicitOnly: false },
+		]);
+		writeFileSync(
+			join(dir, "codex-peer.mjs"),
+			readFileSync(join(dir, "loan-peer.mjs"), "utf8").replaceAll('"gemini-4-neon"', '"gpt-6.3-astra"'),
+		);
+		await session.setModel(modelRuntime.getModel("roger", "codex/gpt-6.3-astra")!);
+		expect(log().at(-1)).toMatch(/ open codex\/gpt-6\.3-astra$/);
+		expect(readFileSync(join(dir, "wire"), "utf8")).toContain('"setup":true,"loan":true');
+	});
+
+	it("deduplicates legacy twins and resolves saved and explicit aliases to the ACP2 loan route", async () => {
+		const { session } = harness;
+		const modelRuntime = session.modelRuntime;
+		const id = "agy/gemini-4-neon";
+		writeFileSync(
+			join(dir, "catalog"),
+			JSON.stringify({
+				version: 1,
+				models: [
+					{ ...neon, key: `acp2/${id}`, acp_version: 2 },
+					{ ...neon, key: `acp1/${id}`, display_name: "Old row" },
+				],
+			}),
+		);
+		await session.bindExtensions({ uiContext: createTestUiContext() });
+		await modelRuntime.refreshPickerModels(new AbortController().signal);
+		expect(modelRuntime.getModels("roger")).toMatchObject([{ id, name: neon.display_name }]);
+		expect([...registered.values()].filter((row) => row.id === id)).toEqual([
+			{ provider: "roger", id, explicitOnly: false },
+			{ provider: "ACP2", id, explicitOnly: true },
+			{ provider: "ACP1", id, explicitOnly: true },
+		]);
+		const saved = await findInitialModel({
+			modelRuntime,
+			scopedModels: [],
+			isContinuing: false,
+			defaultProvider: "ACP2",
+			defaultModelId: id,
+		});
+		const cli = resolveCliModel({ modelRuntime, cliModel: `ACP2/${id}` });
+		expect(cli.model).toMatchObject({ provider: "ACP2", id });
+		expect(saved.model).toEqual(cli.model);
+		expect(
+			resolveModelScopeFromModels([`ACP1/${id}`], modelRuntime.getModels()).scopedModels[0]?.model,
+		).toMatchObject({ provider: "ACP1", id });
+		await session.setModel(cli.model!);
+		expect(log().at(-1)).toMatch(/ open acp2\/agy\/gemini-4-neon$/);
+		// The legacy route override disables the default loan on this ACP2 connection.
+		expect(readFileSync(join(dir, "wire"), "utf8")).toContain('"setup":true,"loan":false');
+	});
+
+	it("omits migration aliases from the unscoped model cycle", async () => {
+		const { session } = harness;
+		const visible = session.modelRuntime.getAvailableSnapshot("fallback");
+		expect(visible.some((m) => m.provider === "roger")).toBe(true);
+		const key = (model: (typeof visible)[number]) => `${model.provider}/${model.id}`;
+		const cycled: string[] = [];
+		for (let i = 0; i < visible.length; i++) {
+			const next = await session.cycleModel();
+			if (next) cycled.push(key(next.model));
+		}
+		expect(cycled.sort()).toEqual(visible.map(key).sort());
 	});
 
 	it("allows longer for an interactive probe than for startup's cached catalog", async () => {
@@ -184,7 +284,7 @@ esac\n`,
 		const runtime = harness.session.modelRuntime;
 		await harness.session.bindExtensions({ uiContext: createTestUiContext() });
 		await runtime.refreshPickerModels(new AbortController().signal);
-		expect(runtime.getModel("ACP2", "claude/default")).toMatchObject({ input: ["text"], contextWindow: 0 });
+		expect(runtime.getModel("roger", "claude/default")).toMatchObject({ input: ["text"], contextWindow: 0 });
 	});
 	it("refreshes capabilities without a label change and keeps registration lazy", async () => {
 		const runtime = harness.session.modelRuntime;
@@ -204,7 +304,7 @@ esac\n`,
 				JSON.stringify({ version: 1, models: [{ ...row, context_window: size }] }),
 			);
 			await runtime.refreshPickerModels(new AbortController().signal);
-			return runtime.getModel("ACP2", "muse/hydrogen");
+			return runtime.getModel("roger", "muse/hydrogen");
 		};
 		expect(await refresh(12000)).toMatchObject({
 			input: ["text", "image"],
@@ -220,7 +320,7 @@ esac\n`,
 		modelRuntime.unregisterProvider(provider);
 		await modelRuntime.refresh({ allowNetwork: false });
 		const options = { modelRuntime, scopedModels: [], isContinuing: false };
-		expect((await findInitialModel(options)).model?.id).toBe("agy/hydrogen");
+		expect((await findInitialModel(options)).model).toMatchObject({ provider: "roger", id: "agy/hydrogen" });
 		const saved = await findInitialModel({ ...options, defaultProvider: "ACP1", defaultModelId: "agy/hydrogen" });
 		expect(saved.model?.id).toBe("agy/hydrogen");
 	});
@@ -229,12 +329,14 @@ esac\n`,
 		const { session } = harness;
 		const notify = vi.fn();
 		await session.bindExtensions({ uiContext: createTestUiContext({ notify }) });
-		const model = session.modelRuntime.getModel(`ACP${row.acp_version}`, `${row.target}/${row.model_id}`);
+		const model = session.modelRuntime.getModel("roger", `${row.target}/${row.model_id}`);
 		expect(model).toMatchObject({ name: row.display_name, label: row.harness_label });
 		await session.setModel(model!);
 		expect(notify).toHaveBeenCalledWith(expect.stringContaining(`did not select ${row.model_id}`), "error");
 		await session.prompt("do not send");
 		expect(session.messages.at(-1)).toMatchObject({ stopReason: "error", retryable: false, content: [] });
-		expect(log().filter((line) => line.includes("open"))).toEqual([expect.stringContaining(` open ${row.key}`)]);
+		expect(log().filter((line) => line.includes("open"))).toEqual([
+			expect.stringContaining(` open acp2/${row.target}/${row.model_id}`),
+		]);
 	});
 });

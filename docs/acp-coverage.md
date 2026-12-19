@@ -46,6 +46,8 @@ Each cell ends with a verification stamp. File paths start in the directory in t
 
 **Roger routes.** The original relay trace [R1] covers local `roger acp open` and Wilco `serve` / `connect` (`lib.rs:297,437,462,473`; QUIC stream in `crates/wilco/src/peer/acp.rs:48`). The Wilco check used a private `connect --local` stream, not a second host. Relay means the payload reaches the peer, not that outer IDs stay byte-identical.
 
+**Pi's Roger face (Wave 4 migration).** Pi registers one `roger/<target>/<model>` entry and uses ACP2 on the Pi side, including for targets that Roger adapts from ACP1. It reads versionless catalogs and older `acp1/` and `acp2/` catalogs, preferring the ACP2 row when both describe the same model. Discovery still accepts both signed group versions. This Pi change goes out before Roger starts publishing versionless keys. For one release, saved `ACP2/<target>/<model>` defaults and legacy `ACP1/<target>/<model>` defaults with a matching ACP1 row can resolve to the same normalized launch. The same names work with `--model` and `--models`. Direct `PI_ACP_V1_AGENTS` endpoints keep using Pi's ACP1 client.
+
 **Reading the Roger column.** In v2 rows, the first statement describes a native route. **Over v1** describes a local v1-only target opened through `acp2/<target>/<model>` [R3]. An explicit native v2 route takes priority. Forwarding an optional method to a v1 peer does not establish that it implements the method. Synthesis does not apply to remote routes. [R2] and the synthesis branch ([R3], then [R4]) are separate work branches, also checked together in a temporary build, not a release.
 
 **Over v1 lifecycle at [R4].** [R3] failed four lifecycle obligations against a controlled v1 peer and in signed-in Agy traces: replay gave a retained user message a new ID; after close and resume the same key and receipt ran the prompt again; and neither `session/cancel` nor `session/close` withdrew a pending permission or elicitation (`synthesis.rs:686,812,362,311` [R3]). [R4] journals each inserted prompt's receipt ID, with one-way tags of its key and content, per v1 agent and session under `$XDG_STATE_HOME/roger-acp/receipts`, before replying (`synthesis.rs:92,134,758`). Replay joins user chunks into whole messages and reuses the matching receipt IDs in insertion order (`synthesis.rs:220,977`). A retained key returns its receipt without running again, across close, resume and a Roger restart. A prompt for a session not opened on the connection gets -32002 (`synthesis.rs:688,691`). Cancellation and close send `$/cancel_request` for pending permissions and elicitations before the stop update or close reply. Roger answers the v1 request itself and drops a late client answer (`synthesis.rs:576,532,632,604`). Each session also gets an index at `$XDG_STATE_HOME/roger-acp/sessions/<session>.json`: agent name, session ID, cwd, journal file and receipt count, replaced atomically with mode 0600 once the peer accepts the new session or resume and after each receipt. An unsafe session ID is named by digest (`synthesis.rs:104,181,201,251`). A v1 agent that echoes the live prompt as its own user chunk still yields a second user message carrying the agent's ID (`synthesis.rs:1006`).
@@ -66,16 +68,16 @@ Each cell ends with a verification stamp. File paths start in the directory in t
 
 **Pi ACP2 options [P5].** Roger routes and direct endpoints in `PI_ACP_AGENTS` or `PI_ACP2_AGENTS` can lend Pi tools. The latter variable wins for duplicate IDs. Direct ACP1 rejects `piTools`. ACP2 uses the route list, then `defaultPiTools`, then `["*", "codemode"]`; an explicit `[]` disables lending. Missing in-band support produces a warning, not a failed text prompt (`index.ts:39,173`, `v2.ts:100`).
 
-For example, `"piTools": {"acp2/local": ["read", "edit"]}` in `roger.json` narrows the active tools on that route. Normal Pi execution policy still applies. Unrestricted codemode also sees connected and pending MCP namespaces. `mcpOverAcp` is a separate provider list. Neither setting restricts the guest’s own tools (`pi-tools.ts:279,291`).
+For example, `"piTools": {"local": ["read", "edit"]}` in `roger.json` narrows the active tools on that target. Pi reads `mcp`, `mcpOverAcp`, `piTools`, `piNativePermissions` and `sessionOptions` by target: a bare key beats `acp2/<target>`, which beats `acp1/<target>`. On the unified Roger face, lending and session options now apply even when the target used to appear as an ACP1 route. Normal Pi execution policy still applies. Unrestricted codemode also sees connected and pending MCP namespaces. `mcpOverAcp` is a separate provider list. Neither setting restricts the guest’s own tools (`pi-tools.ts:279,291`).
 
 TUI and RPC review unmatched permission requests by default; `piNativePermissions` is not a review allowlist. Only a tool-scoped `roger/mcp` claim matching the active session, registration and lent tool can take the allow-once path. Server scope does not identify an action. Escaped, paginated review offers Cancel and the supplied choices. Approving a guest action does not run it in Pi (`pi-tools.ts:154`, `native-permissions.ts:24`).
 
-A local ACP2 route can also specify:
+A Roger target can also specify:
 
 ```json
 {
   "sessionOptions": {
-    "acp2/local": {
+    "local": {
       "config": { "mode": "default", "thought_level": "high" },
       "systemPromptAppend": "Use concise progress updates."
     }

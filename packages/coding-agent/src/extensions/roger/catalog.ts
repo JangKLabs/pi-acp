@@ -4,7 +4,6 @@ import { isDeepStrictEqual } from "node:util";
 import * as z from "zod/v4";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
 import { registerAgent } from "../acp/index.ts";
-import { acpV1 } from "../acp/v1.ts";
 import { acpV2 } from "../acp/v2.ts";
 import { capabilitiesOf, modelCapabilities, type RogerSettings } from "./discovery.ts";
 
@@ -25,9 +24,40 @@ const row = z
 		transport: z.enum(["local", "remote"]),
 		...modelCapabilities.shape,
 	})
-	.refine((r) => r.key === `acp${r.acp_version}/${r.target}/${r.model_id}`);
+	.refine((r) => r.key === `${r.target}/${r.model_id}` || r.key === `acp${r.acp_version}/${r.target}/${r.model_id}`);
 const listing = z.object({ version: z.literal(1), models: z.array(row) });
 
+export type LegacyAlias = { provider: "ACP1" | "ACP2"; id: string };
+
+/** Register one visible model and its explicit legacy names with the same normalized launch. */
+export function registerRogerAgent(
+	pi: ExtensionAPI,
+	id: string,
+	launch: Parameters<typeof registerAgent>[3],
+	name: string,
+	aliases: LegacyAlias[],
+	label?: string,
+): () => void {
+	const remove = [registerAgent(pi, { ...acpV2, provider: "roger" }, id, launch, name, label)];
+	if (aliases.length > 0) {
+		// The shared ACP registrar supplies the model behavior; only its visibility changes here.
+		const explicit: ExtensionAPI = {
+			...pi,
+			registerVirtualModel: (model) => pi.registerVirtualModel({ ...model, explicitOnly: true }),
+		};
+		for (const alias of aliases) {
+			remove.push(registerAgent(explicit, { ...acpV2, provider: alias.provider }, alias.id, launch, name, label));
+		}
+	}
+	return () => {
+		for (const unregister of remove) unregister();
+	};
+}
+
+/** Adapt a legacy ACP1 stream in Roger before presenting it to Pi's ACP2 client. */
+export const synthesizeLegacy = (args: string[]): string[] => ["acp", "agent", "--synthesize", "--", "roger", ...args];
+
+/** Load direct Roger targets now and refresh them on picker open. */
 export async function registerCatalog(
 	pi: ExtensionAPI,
 	config: Pick<
@@ -37,7 +67,16 @@ export async function registerCatalog(
 ): Promise<void> {
 	const registered = new Map<
 		string,
-		{ name: string; label: string; local: boolean; facts: ReturnType<typeof capabilitiesOf>; remove: () => void }
+		{
+			name: string;
+			label: string;
+			route: string;
+			local: boolean;
+			legacyRemote: boolean;
+			legacyV1: boolean;
+			facts: ReturnType<typeof capabilitiesOf>;
+			remove: () => void;
+		}
 	>();
 
 	async function list(signal?: AbortSignal) {
@@ -59,56 +98,70 @@ export async function registerCatalog(
 			if (signal) throw new Error("Invalid roger acp list --json response");
 			return;
 		}
-		const live = new Set(models.map((model) => model.key));
-		for (const [key, entry] of registered) {
-			if (!live.has(key)) {
+		const live = new Map<string, z.infer<typeof row>>();
+		const legacyV1s = new Set<string>();
+		for (const model of models) {
+			const id = `${model.target}/${model.model_id}`;
+			const current = live.get(id);
+			if (model.acp_version === 1) legacyV1s.add(id);
+			if (!current || model.acp_version > current.acp_version) live.set(id, model);
+		}
+		for (const [id, entry] of registered) {
+			if (!live.has(id)) {
 				entry.remove();
-				registered.delete(key);
+				registered.delete(id);
 			}
 		}
-		for (const model of models) {
+		for (const [id, model] of live) {
 			const { key, target, model_id: modelId, display_name: name, acp_version: version } = model;
 			const facts = capabilitiesOf(model);
 			const local = model.transport === "local";
-			// Remote ACP2 routes honor the same explicit opt-ins as local ones; the loan and review
-			// code decides per connection what the peer and UI support.
-			const isV2 = version === 2;
-			const route = `acp${version}/${target}`;
-			const label = model.target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
-			const current = registered.get(key);
+			const legacyV1 = legacyV1s.has(id);
+			// Wave 3 open synthesizes local v1 via acp2/. For a legacy remote v1
+			// entry its open path is a passthrough, so adapt that stream here.
+			const legacyRemote = key !== id && version === 1 && !local;
+			const route = key === id ? target : `acp${legacyRemote ? 1 : 2}/${target}`;
+			const label = target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
+			const current = registered.get(id);
 			if (
 				current &&
 				current.name === name &&
 				current.label === label &&
 				current.local === local &&
+				current.route === route &&
+				current.legacyRemote === legacyRemote &&
+				current.legacyV1 === legacyV1 &&
 				isDeepStrictEqual(current.facts, facts)
 			)
 				continue;
 			current?.remove();
-			const family = version === 1 ? acpV1 : acpV2;
-			const remove = registerAgent(
+			const args = ["acp", "open", `${route}/${modelId}`];
+			const endpointArgs = ["acp", "open", route];
+			const aliases: LegacyAlias[] = [{ provider: "ACP2", id }];
+			if (legacyV1) aliases.push({ provider: "ACP1", id });
+			const remove = registerRogerAgent(
 				pi,
-				{ ...family, provider: `ACP${version}` },
-				`${target}/${modelId}`,
+				id,
 				{
 					command: "roger",
-					args: ["acp", "open", key],
-					endpointArgs: ["acp", "open", `acp${version}/${target}`],
+					args: legacyRemote ? synthesizeLegacy(args) : args,
+					endpointArgs: legacyRemote ? synthesizeLegacy(endpointArgs) : endpointArgs,
 					cwd: local ? undefined : config.cwd,
 					modelId,
 					start: "select",
-					mcp: config.mcp?.[route],
-					mcpOverAcp: config.mcpOverAcp?.[route],
-					piTools: isV2 ? config.piTools?.[route] : undefined,
-					defaultPiTools: isV2 ? config.defaultPiTools : undefined,
-					piNativePermissions: isV2 ? config.piNativePermissions?.[route] : undefined,
-					sessionOptions: isV2 ? config.sessionOptions?.[route] : undefined,
+					mcp: config.mcp?.[target],
+					mcpOverAcp: config.mcpOverAcp?.[target],
+					piTools: config.piTools?.[target],
+					defaultPiTools: config.defaultPiTools,
+					piNativePermissions: config.piNativePermissions?.[target],
+					sessionOptions: config.sessionOptions?.[target],
 					capabilities: facts,
 				},
 				name,
+				aliases,
 				label,
 			);
-			registered.set(key, { name, label, local, facts, remove });
+			registered.set(id, { name, label, route, local, legacyRemote, legacyV1, facts, remove });
 		}
 	}
 

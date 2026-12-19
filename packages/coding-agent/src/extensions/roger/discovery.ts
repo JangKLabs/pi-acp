@@ -9,7 +9,22 @@ import type { ModelCapabilities } from "../acp/connection.ts";
 
 const address = z.string().regex(/^[a-f0-9]{64}$/);
 const group = z.string().regex(/^(?:\*\.)?[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/);
-const localAcp2Route = z.string().regex(/^acp2\/[\w.-]+$/);
+function routeOverrides<T extends z.ZodType>(value: T) {
+	return z
+		.record(z.string().regex(/^(?:acp[12]\/)?[\w.-]+$/), value)
+		.transform((entries) => {
+			const routes: Record<string, z.output<T>> = Object.create(null);
+			// A bare target wins over ACP2, which wins over ACP1, regardless of file order.
+			for (const prefix of ["acp1/", "acp2/", ""]) {
+				for (const [route, setting] of Object.entries(entries)) {
+					if (prefix ? route.startsWith(prefix) : !route.includes("/"))
+						routes[route.slice(prefix.length)] = setting;
+				}
+			}
+			return routes;
+		})
+		.optional();
+}
 const sessionOptions = z
 	.strictObject({
 		config: z
@@ -39,17 +54,17 @@ const settings = z.strictObject({
 	autoDiscover: z.boolean().default(false),
 	refreshSeconds: z.number().int().min(0).default(30),
 	cwd: z.string().refine(isAbsolute).optional(),
-	/** Per-route opt-in of named global HTTP MCP entries, keyed by exact acp1/<target> or acp2/<target>. */
-	mcp: z.record(z.string(), z.array(z.string())).optional(),
-	/** Per-route opt-in of named MCP providers exposed over ACP type:acp, keyed by exact acp1/<target> or acp2/<target>. */
-	mcpOverAcp: z.record(z.string(), z.array(z.string())).optional(),
-	/** Exact active Pi tool names lent to a direct local ACP2 target. */
-	piTools: z.record(localAcp2Route, z.array(z.string().min(1))).optional(),
-	/** Exact guest-native tool names that Pi can review on a direct local ACP2 target. */
-	piNativePermissions: z.record(localAcp2Route, z.array(z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/))).optional(),
-	/** Explicit session controls, applied only to a direct local ACP2 target. */
-	sessionOptions: z.record(localAcp2Route, sessionOptions).optional(),
-	/** Tools lent to an ACP2 route that names no piTools of its own. */
+	/** Per-target opt-in of named global HTTP MCP entries. */
+	mcp: routeOverrides(z.array(z.string())),
+	/** Per-target opt-in of named MCP providers exposed over ACP type:acp. */
+	mcpOverAcp: routeOverrides(z.array(z.string())),
+	/** Exact active Pi tools lent to a target. */
+	piTools: routeOverrides(z.array(z.string().min(1))),
+	/** Exact guest-native tool names configured for review. */
+	piNativePermissions: routeOverrides(z.array(z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/))),
+	/** Explicit session controls by target. */
+	sessionOptions: routeOverrides(sessionOptions),
+	/** Tools lent to a Roger route that names no piTools of its own. */
 	defaultPiTools: z.array(z.string().min(1)).optional(),
 });
 export type RogerSettings = z.infer<typeof settings>;
@@ -289,15 +304,15 @@ export class Discovery {
 					if (!found.ad) {
 						offers.push(`${suffix} · ${label} · ${found.offer}`);
 					} else if (member?.connected) {
-						const key = `v${version}-${item.from.slice(0, 20)}`;
+						const key = `${version}/${item.from}`;
 						if (servers.has(key)) continue;
 						servers.set(key, {
-							id: key,
+							id: `v${version}-${item.from.slice(0, 20)}`,
 							peer,
 							target: item.from,
 							version,
 							local,
-							name: `ACP v${version} · ${label}`,
+							name: `Roger ACP · ${label}`,
 							expires: found.ad.expires_ms,
 							models: found.ad.models,
 						});
