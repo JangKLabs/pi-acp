@@ -204,6 +204,8 @@ async function runLoop(
 	let explicitContinuation = false;
 	// Check for steering messages at start (user may have typed while waiting)
 	let pendingMessages: AgentMessage[] = (await config.getSteeringMessages?.()) || [];
+	// A request that deferred steering holds the queue through its tool boundary.
+	let steeringDeferred = false;
 
 	// Outer loop: continues when queued follow-up messages arrive after agent would stop
 	while (true) {
@@ -231,9 +233,10 @@ async function runLoop(
 				// Preparation can be long-running (for example, compaction). Pick up steering
 				// queued while it ran. Only poll again if the earlier poll returned nothing;
 				// otherwise one-at-a-time mode would deliver two messages in this turn.
-				if (pendingMessages.length === 0) {
+				if (pendingMessages.length === 0 && !steeringDeferred) {
 					pendingMessages = (await config.getSteeringMessages?.()) || [];
 				}
+				steeringDeferred = false;
 				await emit({ type: "turn_start" });
 			}
 
@@ -329,7 +332,10 @@ async function runLoop(
 			}
 
 			explicitContinuation = decision?.action === "continue";
-			pendingMessages = (await config.getSteeringMessages?.()) || [];
+			// Steering stays queued across a deferred request's tool calls; a reply without tool
+			// calls releases it here.
+			steeringDeferred = !!requestUpdate?.deferSteering && hasMoreToolCalls;
+			pendingMessages = steeringDeferred ? [] : (await config.getSteeringMessages?.()) || [];
 			if (hasMoreToolCalls || pendingMessages.length > 0) {
 				explicitContinuation = false;
 			}

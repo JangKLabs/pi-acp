@@ -338,8 +338,12 @@ export function registerAgent(
 			) {
 				const { thinkingLevel } = current.turn;
 				const cancelled = loan.cancelledStream(signal);
-				if (cancelled) return { model, thinkingLevel, stream: () => cancelled };
-				if (loan.awaitingResult) return { model, thinkingLevel, stream: (messages) => loan.continue(messages) };
+				// The peer owns the tool loop: a lent call's boundary cannot take new input, so steering
+				// waits for a reply that ends without a tool call.
+				const deferred = { deferSteering: true };
+				if (cancelled) return { model, thinkingLevel, stream: () => cancelled, ...deferred };
+				if (loan.awaitingResult)
+					return { model, thinkingLevel, stream: (messages) => loan.continue(messages), ...deferred };
 			}
 			const thinkingLevel = levels ? requestedLevel : "off";
 			if (reason === "direct")
@@ -449,6 +453,7 @@ export function registerAgent(
 			return {
 				model,
 				thinkingLevel,
+				deferSteering: true,
 				stream(messages, signal) {
 					let usageStatus: string | undefined;
 					const response = new AcpResponse(

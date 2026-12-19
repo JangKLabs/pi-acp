@@ -967,7 +967,14 @@ export class AgentSession {
 				if (entry) this._emit({ type: "entry_appended", entry });
 			}
 			if (route.stream) {
-				return { ...previous, context, model, thinkingLevel: route.thinkingLevel, stream: route.stream };
+				return {
+					...previous,
+					context,
+					model,
+					thinkingLevel: route.thinkingLevel,
+					stream: route.stream,
+					deferSteering: route.deferSteering ?? previous?.deferSteering,
+				};
 			}
 			// The route stands: the router already decided this request. The state entry does not change
 			// the projection.

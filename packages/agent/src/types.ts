@@ -184,6 +184,11 @@ export type AgentRequestUpdate = Omit<AgentLoopTurnUpdate, "messages"> & {
 	 * messages remain distinguishable from user input. No provider credentials are resolved.
 	 */
 	stream?: (messages: readonly AgentMessage[], signal?: AbortSignal) => AssistantMessageEventStream;
+	/**
+	 * Keep queued steering messages across this request's tool calls instead of draining them at the next
+	 * tool boundary. They drain once a reply of this run ends without a tool call, or when the run ends.
+	 */
+	deferSteering?: boolean;
 };
 
 /**

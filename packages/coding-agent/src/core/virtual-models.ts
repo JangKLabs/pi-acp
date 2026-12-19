@@ -75,6 +75,12 @@ export interface ModelRoute<TState = unknown> {
 	stream?: AgentRequestUpdate["stream"];
 	/** Handles the actual standalone request, without the conversational agent loop. */
 	directStream?: StreamFn;
+	/**
+	 * Keep queued steering messages across the tool calls of a request answered by `stream`. For a
+	 * route whose peer owns the tool loop, a tool boundary is not a point where new user input
+	 * can join the request; the queue drains once a reply ends without a tool call.
+	 */
+	deferSteering?: boolean;
 	model: Model<Api>;
 	thinkingLevel: ModelThinkingLevel;
 	/**

@@ -102,6 +102,53 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
+	it("keeps a steer queued during a parked lent call until the donor idles, then sends it as the next prompt", async () => {
+		const f = await fixture({ loan: true });
+		const { session } = f.harness;
+		try {
+			await f.select();
+			const prompt = session.prompt("thinking");
+			await f.entered;
+			await session.steer("steer-during-loan");
+			f.releasePolicy();
+			await prompt;
+
+			// The lent calls settle and the donor's first turn ends; nothing fails. (The fixture's
+			// deliberate invalid call adds one tool boundary per turn.)
+			expect(session.messages.filter((m) => m.role === "assistant").map((m) => m.stopReason)).toEqual([
+				"toolUse",
+				"toolUse",
+				"stop",
+				"toolUse",
+				"toolUse",
+				"stop",
+			]);
+			expect(f.readWire()).toContainEqual({ returned: expect.objectContaining({ isError: false }) });
+			// The steer is the donor's next prompt, in order, once.
+			expect(f.readWire().filter((entry) => entry.prompt)).toEqual([
+				{ prompt: "thinking", blocks: [{ type: "text", text: "thinking" }] },
+				{ prompt: "steer-during-loan", blocks: [{ type: "text", text: "steer-during-loan" }] },
+			]);
+			// It lands in the transcript after the donor's first turn, not between a tool call and its continuation.
+			const boundary = ["assistant", "toolResult"];
+			expect(session.messages.map((m) => m.role)).toEqual([
+				"system",
+				"user",
+				...boundary,
+				...boundary,
+				"assistant",
+				"user",
+				...boundary,
+				...boundary,
+				"assistant",
+			]);
+			expect(getAssistantTexts(f.harness).filter(Boolean)).toEqual(["Pi accepted", "Pi accepted"]);
+		} finally {
+			f.releasePolicy();
+			await f.close();
+		}
+	});
+
 	it.each([
 		{ input: "remote-cancel", sessionCancels: 0, localAbort: false },
 		{ input: "reverse-cancel", sessionCancels: 1, localAbort: false },
