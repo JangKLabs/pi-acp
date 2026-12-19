@@ -1,13 +1,18 @@
 /** Project remote messages into Pi content. Remote tool activity is not a request to run a local tool. */
+
+import { randomUUID } from "node:crypto";
 import {
 	type Api,
 	type AssistantMessage,
 	createAssistantMessageEventStream,
 	type Model,
+	type ObservedToolCall,
 	type TextContent,
 	type ThinkingContent,
 	type ToolCall,
+	type Usage,
 } from "@earendil-works/pi-ai";
+import { Observations } from "./observation.ts";
 
 type Block = TextContent | ThinkingContent;
 
@@ -18,13 +23,20 @@ export class AcpResponse {
 	private readonly blocks = new Map<string, { block: Block; index: number }>();
 
 	private settled = false;
-	readonly remoteTool: () => void;
+	private readonly owner = randomUUID();
+	readonly observations = new Observations((tool, previous) => this.publish(tool, previous));
+	private readonly onLate: (owner: string, tool: ObservedToolCall, previous?: ObservedToolCall) => void;
+	private readonly charged: (sessionId: string, messageId: string) => boolean;
 	readonly showUsage: (message?: string) => void;
 
-	constructor(model: Model<Api>, remoteTool: () => void, showUsage: (message?: string) => void) {
-		this.remoteTool = () => {
-			if (!this.settled) remoteTool();
-		};
+	constructor(
+		model: Model<Api>,
+		onLate: AcpResponse["onLate"],
+		charged: AcpResponse["charged"],
+		showUsage: (message?: string) => void,
+	) {
+		this.onLate = onLate;
+		this.charged = charged;
 		this.showUsage = (message) => {
 			if (!this.settled) showUsage(message);
 		};
@@ -39,6 +51,7 @@ export class AcpResponse {
 	private startMessage(): AssistantMessage {
 		const message: AssistantMessage = {
 			role: "assistant",
+			observationId: this.owner,
 			api: this.model.api,
 			provider: this.model.provider,
 			model: this.model.id,
@@ -100,6 +113,33 @@ export class AcpResponse {
 		this.stream.push({ type: `${kind}_delta`, contentIndex: index, delta, partial });
 	}
 
+	private publish(tool: ObservedToolCall, previous?: ObservedToolCall): void {
+		if (this.settled) {
+			this.onLate(this.owner, tool, previous);
+			return;
+		}
+		const partial = this.message;
+		const items = partial.observedTools ?? [];
+		partial.observedTools = items.some((t) => t.key === tool.key)
+			? items.map((t) => (t.key === tool.key ? tool : t))
+			: [...items, tool];
+		this.stream.push({ type: "observed_tools", tool, previous, partial: { ...partial } });
+	}
+	setContext(context: NonNullable<AssistantMessage["contextUsage"]>): void {
+		const prior = this.message.contextUsage;
+		if (prior?.used === context.used && prior?.size === context.size && prior?.cost === context.cost) {
+			// Even counts-only responses must not be mistaken for context occupancy.
+			this.message.contextUsage ??= context;
+			return;
+		}
+		this.message.contextUsage = context;
+		this.stream.push({ type: "context_usage", context, partial: { ...this.message } });
+	}
+	settleUsage(usage: Usage, sessionId: string, messageId: string): void {
+		if (this.settled || this.charged(sessionId, messageId)) return;
+		this.message.usage = usage;
+		this.message.workReceipt = { sessionId, messageId };
+	}
 	// A later snapshot can still replace a thought after the answer has started.
 	private finishBlocks(): void {
 		for (const { block, index } of this.blocks.values()) {

@@ -3,10 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Type } from "typebox";
 import { expect, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
+import { SessionManager } from "../../src/core/session-manager.ts";
 import { createTool } from "../../src/core/tools/index.ts";
+import acp from "../../src/extensions/acp/index.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import roger from "../../src/extensions/roger/index.ts";
 import { createHarness, createTestUiContext } from "./harness.ts";
@@ -25,6 +28,9 @@ const row = {
 
 export async function createLoanFixture(options: {
 	loan: boolean;
+	persist?: boolean;
+	namespaces?: boolean;
+	commands?: boolean;
 	remote?: boolean;
 	native?: boolean;
 	thinking?: boolean;
@@ -33,6 +39,7 @@ export async function createLoanFixture(options: {
 	/** Registers Pi's codemode extension and lends the given tools (default: read and write). */
 	codemode?: boolean;
 	piTools?: string[];
+	defaultPiTools?: string[];
 	active?: string[];
 }) {
 	const lent = options.piTools ?? ["read", "write"];
@@ -45,6 +52,7 @@ export async function createLoanFixture(options: {
 	writeFileSync(
 		join(dir, "roger.json"),
 		JSON.stringify({
+			defaultPiTools: options.defaultPiTools,
 			...(options.loan && { piTools: { "acp2/fixture": lent } }),
 			...(options.thinking && {
 				sessionOptions: { "acp2/fixture": { thinkingLevels: ["low", "medium", "high"], images: true } },
@@ -75,12 +83,29 @@ esac
 	const releasePolicy = Promise.withResolvers<void>();
 	const policyAborted = vi.fn();
 	const harness = await createHarness({
+		sessionManager: options.persist ? SessionManager.create(dir, dir) : undefined,
 		tools: [createTool("read", dir), createTool("write", dir)],
 		initialActiveToolNames: options.active ?? ["write"],
 		extensionFactories: [
 			roger,
+			...(options.commands ? [acp] : []),
 			...(options.codemode ? [createCodemodeExtension()] : []),
 			(pi) => {
+				if (options.namespaces) {
+					pi.registerPendingNamespace(
+						{ name: "warming", description: "Pending namespace" },
+						new Promise<void>(() => {}),
+					);
+					pi.registerTool({
+						name: "lab__echo",
+						label: "Lab echo",
+						description: "Echo lab",
+						parameters: Type.Object({}),
+						namespace: { name: "lab", description: "Connected namespace" },
+						exposure: "codemode",
+						execute: async () => ({ content: [{ type: "text", text: "from lab" }], details: undefined }),
+					});
+				}
 				pi.on("tool_call", async (event, ctx) => {
 					hook(event.toolName);
 					if (event.toolName === "write" && event.input.path === "veto.txt")

@@ -20,6 +20,7 @@ export type JsonAgentSessionEvent = Exclude<AgentSessionEvent, { type: "message_
 function toJsonAssistantMessageEvent(
 	event: MessageUpdateEvent["assistantMessageEvent"],
 ): JsonMessageUpdateEvent["assistantMessageEvent"] {
+	if (event.type === "observed_tools") return { type: event.type, tool: event.tool };
 	if (event.type === "toolcall_start") {
 		const toolCall = event.partial.content[event.contentIndex];
 		if (toolCall?.type !== "toolCall") {

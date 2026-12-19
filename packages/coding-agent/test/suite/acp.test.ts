@@ -47,11 +47,13 @@ describe("extension-controlled agent execution", () => {
 		await session.prompt("first");
 		await session.prompt("second");
 		expect(getAssistantTexts(harness)).toEqual(["answer 1: first", "answer 2: second"]);
-		expect(harness.eventsOfType("tool_execution_start")).toHaveLength(0);
+		expect(harness.eventsOfType("tool_execution_start").map((e) => e.observation?.name)).toEqual(["bash", "bash"]);
+		expect(harness.eventsOfType("tool_execution_end")).toHaveLength(2);
 		const turn = [
 			"thinking_start",
 			"thinking_delta",
 			"thinking_delta",
+			"observed_tools",
 			"text_start",
 			"text_delta",
 			"text_delta",

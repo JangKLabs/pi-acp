@@ -4,7 +4,7 @@ import type { AcpSessionOptions } from "./connection.ts";
 
 type ConfigOptions = SessionConfigOption[] | null | undefined;
 type ConfigValue = { type: "id"; value: string } | { type: "boolean"; value: boolean };
-/** Ring-1 spellings of fast mode: Claude's boolean, Codex's off/fast, Grok's false/true. */
+/** Common values of boolean-like speed selectors. */
 const fastValues: Record<string, boolean> = { true: true, fast: true, on: true, false: false, off: false };
 
 /** Keep the peer's advertised choices and readbacks together for one ACP session. */
@@ -77,8 +77,8 @@ export class AcpSessionSelectors {
 			this.options?.find((entry) => entry.configId === "speed");
 		if (!selector) throw new Error("ACPv2 speed is not offered");
 		const wanted = typeof speed === "boolean" ? speed : fastValues[speed.toLowerCase()];
-		if (wanted === undefined) throw new Error(`ACPv2 speed: ${JSON.stringify(speed)} is not a fast-mode value`);
 		if (SessionConfigOption.isBoolean(selector)) {
+			if (wanted === undefined) throw new Error(`ACPv2 speed: ${JSON.stringify(speed)} is not a fast-mode value`);
 			if (selector.currentValue === wanted) return;
 			await this.set(selector.configId, { type: "boolean", value: wanted }, options);
 			const current = this.options?.find((entry) => entry.configId === selector.configId);
@@ -87,8 +87,13 @@ export class AcpSessionSelectors {
 			return;
 		}
 		if (!SessionConfigOption.isSelect(selector)) throw new Error("ACPv2 speed is not a choice");
-		const value = selector.options.find((entry) => "value" in entry && fastValues[entry.value] === wanted);
-		if (!value || !("value" in value)) throw new Error(`ACPv2 speed: ${JSON.stringify(speed)} is not offered`);
+		const choices = selector.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
+		const value =
+			choices.find((entry) => entry.value === speed) ??
+			choices.find((entry) => wanted !== undefined && fastValues[entry.value] === wanted);
+		if (!value && wanted === undefined)
+			throw new Error(`ACPv2 speed: ${JSON.stringify(speed)} is not a fast-mode value`);
+		if (!value) throw new Error(`ACPv2 speed: ${JSON.stringify(speed)} is not offered`);
 		if (selector.currentValue === value.value) return;
 		await this.set(selector.configId, { type: "id", value: value.value }, options);
 		this.confirm("speed", value.value);

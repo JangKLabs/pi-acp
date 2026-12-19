@@ -25,16 +25,18 @@ const request = (method, params) => {
 	send({ id, method, params });
 	return promise;
 };
-const mcp = (method, params) => request("mcp/message", {
+const mcp = (method, params, link = {}) => request("mcp/message", {
+ ...link,
 	serverId: server.serverId,
 	requestId: `mcp-${next+1}`,
 	method,
 	// Deliberately no sessionId/toolCallId: the local bridge may omit both.
 	params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } },
 });
+const claim = (toolName="write",fields={}) => ({"roger/mcp":{serverId:server.serverId,serverName:"pi",scope:"tool",toolName,...fields}});
 const permission = (name, input, whichSession = sessionId) => request("session/request_permission", {
 	sessionId: whichSession, title: "Fixture tool", options: [{optionId: "allow", name: "Allow", kind: "allow_once"}],
-	subject: {type: "tool_call", toolCall: {toolCallId: `tool-${next+1}`, name, rawInput: input}},
+	subject: {type: "tool_call", toolCall: {toolCallId: `tool-${next+1}`, name, rawInput: input,...(name==="mcp_pi_write" && {_meta:claim()})}},
 });
 const nativeOptions = [
 	{optionId: "guest-grant-all", name: "Grant all", kind: "allow_always"},
@@ -60,27 +62,20 @@ async function nativePrompt(text) {
 		};
 		update("tool_call_update", { toolCallId: "n1", name: "write_file" });
 		update("tool_call_update", { toolCallId: "n1", rawInput: { Path: "a.txt" } });
-		await ask("id-only", { toolCallId: "n1" });
+		await ask("hydrated", { toolCallId: "n1",name:"write_file",rawInput:{Path:"a.txt"} });
 		await ask("no-args", { toolCallId: "n2", name: "write_file" });
 		await ask("mcp-name", { toolCallId: "n3", name: "mcp__pi__write" });
-		await ask("claude-mcp", { toolCallId: "n4", _meta: { claudeCode: { toolName: "write_file", mcpServer: "pi" } } });
-		await ask("claude-native", { toolCallId: "n5", _meta: { claudeCode: { toolName: "write_file" } } });
-		await ask("codex-approval", { toolCallId: "n6", name: "write_file" }, { is_mcp_tool_approval: true });
-		await ask("call-wrapper", { toolCallId: "n7", name: "call_mcp_tool" });
+		await ask("destructive",{toolCallId:"n4",name:"erase_all",rawInput:{scope:"project"}});
+await ask("unrecognized",{toolCallId:"n5"});
+await ask("server",{toolCallId:"n6",name:"write_file",_meta:{"roger/mcp":{serverId:"other",serverName:"other",scope:"server"}}});
+await ask("call-wrapper", { toolCallId: "n7", name: "call_mcp_tool" });
 		await ask("not-reviewed", { toolCallId: "n8", name: "run_command" });
 		textReply("native correlated", `answer-${turn}`);
 		return;
 	}
 	if (text === "native-review") {
-		const invalid = [
-			await nativeRequest("write_file", {whichSession: "wrong-session"}),
-			await nativeRequest("write_file_extra"),
-			await nativeRequest("call_mcp_tool"),
-			await nativeRequest("mcp_other_write_file"),
-			await nativeRequest("write_file", {rawInput: "not an object"}),
-			await nativeRequest("write_file", {options: nativeOptions.slice(0, 1)}),
-		];
-		trace({ nativeInvalid: invalid.map((reply) => reply.result?.outcome?.outcome) });
+		const other=await nativeRequest("write_file",{whichSession:"wrong-session"});
+trace({wrongReview:other.result?.outcome});
 		const allow = await nativeRequest("write_file");
 		const reject = await nativeRequest("write_file", {
 			rawInput: {Path: "other.txt", Content: `${"abc ".repeat(400)}\u001b[2J\u202eend`},
@@ -116,13 +111,47 @@ function textReply(text, messageId) {
 async function prompt(id, params) {
 	const text = params.prompt[0].text;
 	cancelled = false;
-	const messageId = `input-${++turn}`;
+	const messageId = text==="repeat" ? "input-1" : `input-${++turn}`;
 	const blocks = params.prompt.some((block) => block.type === "image") ? params.prompt : undefined;
 	trace({ prompt: text, blocks });
 	send({id, result:{messageId}});
 	update("user_message", {messageId, content:params.prompt});
 	update("state_update", {state:"running"});
-	if (text.startsWith("native-")) return nativePrompt(text);
+	if(text==="correction"){
+ update("tool_call_update",{toolCallId:"observe-1",title:"corrected"});
+ return textReply("ok","correction");
+ }
+ if (text==="control"){
+ update("tool_call_update",{toolCallId:"active",name:"write",status:"in_progress",capabilities:{cancel:{}}});
+ return;
+ }
+ if (text.startsWith("inspect") || text==="repeat") {
+ const toolCallId="observe-"+turn;
+ const usage={inputTokens:7,outputTokens:2,totalTokens:12,cachedReadTokens:2,thoughtTokens:1};
+ const report = fields=>update("tool_call_update",{toolCallId,...fields});
+ update("usage_update",{used:60,size:100,cost:{amount:2,currency:"USD"}});
+ report({name:"write",rawInput:{path:"not-local.txt"},status:"in_progress",locations:[{path:"p"}],capabilities:{cancel:{}},_meta:claim("write",{requestId:"missing"})});
+ update("tool_call_content_chunk",{toolCallId,content:{type:"diff",changes:[{operation:"modify",path:"/p"}],patch:{format:"git_patch",text:"+new"}}});
+ report({rawOutput:{error:"denied"},status:"failed",capabilities:null,_meta:{"roger/mcp":null}});
+ update("usage_update",{used:70,cost:{amount:3,currency:"USD"},_meta:{"roger/workUsage":{messageId,usage:{...usage,totalTokens:99}}}});
+ update("agent_message_chunk",{messageId:"a",content:{type:"text",text:"done"}});
+ update("state_update",{state:"idle",stopReason:"end_turn",...(text!=="inspect-fallback"&&{usage})});
+ report({title:"late"});
+ return;
+}
+if(text.startsWith("linked-")){
+ const toolCallId="linked";
+ const requestId="mcp-"+(next+1);
+ const report=()=>update("tool_call_update",{toolCallId,name:"write",status:"in_progress",_meta:claim("write",{requestId})});
+ if(text==="linked-first")report();
+ const result=await mcp("tools/call",{name:"write",arguments:{path:"only-once.txt",content:"linked"}},{sessionId,toolCallId});
+ if(text==="linked-last")report();
+ update("tool_call_update",{toolCallId,status:"completed",rawOutput:{text:"linked"}});
+ update("state_update",{state:"idle",stopReason:"end_turn",usage:{inputTokens:3,outputTokens:2,totalTokens:5}});
+ trace({linked:!!result.result});
+ return;
+}
+if (text.startsWith("native-")) return nativePrompt(text);
 	const args = {path:`${text}.txt`, content:"from Pi"};
 	const unrelated = await permission("write", args);
 	trace({ unrelated: unrelated.result?.outcome });
@@ -130,14 +159,16 @@ async function prompt(id, params) {
 	const discovery = (await mcp("server/discover", {})).result?.result;
 	const listing = (await mcp("tools/list", {})).result?.result;
 	const inventory = listing?.tools;
-	trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inventory?.[0]?.inputSchema?.properties?.path?.type === "string", toolsCapability: !!discovery?.capabilities?.tools });
+	if (text.startsWith("codemode-"))trace({description:inventory?.find(t=>t.name==="codemode")?.description});
+trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inventory?.[0]?.inputSchema?.properties?.path?.type === "string", toolsCapability: !!discovery?.capabilities?.tools });
 	// Strict MCP 2026-07-28 clients need an explicit cache scope on both replies.
 	trace({ cache: { discover: [discovery?.cacheScope, discovery?.ttlMs], list: [listing?.cacheScope, listing?.ttlMs] } });
 	if (text.startsWith("codemode-")) {
 		const marker = JSON.stringify(join(dirname(process.argv[2]), "marker.txt"));
 		const target = JSON.stringify(join(dirname(process.argv[2]), "nested.txt"));
 		const scripts = {
-			"codemode-list": "return JSON.stringify(ALL_TOOLS.map((t) => t.name).sort())",
+			"codemode-namespace": 'try{return await tools.lab.echo({})}catch{return "not lent"}',
+ "codemode-list": "return JSON.stringify(ALL_TOOLS.map((t) => t.name).sort())",
 			"codemode-self": 'try { void tools.codemode; return "present"; } catch (e) { return "absent: " + e.message; }',
 			"codemode-read": `const r = await tools.read({ path: ${marker} }); return "read:" + (typeof r === "string" ? r : JSON.stringify(r));`,
 			"codemode-write": `try { await tools.write({ path: ${target}, content: "from codemode" }); return "wrote"; } catch (e) { return "blocked: " + (e && e.message ? e.message : String(e)); }`,
@@ -171,19 +202,12 @@ async function prompt(id, params) {
 		};
 		if (text === "correlate") {
 			// Incremental trackers: name and arguments arrive in separate updates for one call ID.
-			update("tool_call_update", { toolCallId: "c1", name: "mcp__pi__write" });
-			update("tool_call_update", { toolCallId: "c1", rawInput: { path: "corr.txt", content: "from Pi" } });
-			await ask("id-only", { toolCallId: "c1" });
-			update("tool_call_update", { toolCallId: "c2", title: "mcp__pi__write" });
-			await ask("claude-meta", { toolCallId: "c2", _meta: { claudeCode: { toolName: "mcp__pi__write" } } });
-			update("tool_call_update", { toolCallId: "c3", rawInput: { serverName: "pi" } });
-			await ask("codex-server", { toolCallId: "c3" }, { is_mcp_tool_approval: true });
-			await ask("codex-named", { toolCallId: "c3", rawInput: { serverName: "pi", toolName: "write" } }, { is_mcp_tool_approval: true });
-			await ask("codex-unlent", { toolCallId: "c3", rawInput: { serverName: "pi", toolName: "read" } }, { is_mcp_tool_approval: true });
-			await ask("codex-other-server", { toolCallId: "c3", rawInput: { serverName: "other" } }, { is_mcp_tool_approval: true });
-			await ask("codex-no-flag", { toolCallId: "c3", rawInput: { serverName: "pi" } });
-			await ask("slash", { toolCallId: "c4", name: "pi/write" });
-			await ask("colon-title", { toolCallId: "c5", title: "pi:write" });
+   await ask("verified",{toolCallId:"c1",_meta:claim()});
+ await ask("cleared",{toolCallId:"c1",_meta:{"roger/mcp":null}});
+ await ask("unlent",{toolCallId:"c2",_meta:claim("read")});
+ await ask("other-registration",{toolCallId:"c3",_meta:claim("write",{serverId:"different"})});
+ await ask("server-only",{toolCallId:"c4",_meta:{"roger/mcp":{scope:"server",serverId:server.serverId,serverName:"pi"}}});
+ await ask("prefix",{toolCallId:"c5",name:"mcp_pi_write"});
 			await ask("bare-read", { toolCallId: "c6", name: "read" });
 			await ask("bare-native", { toolCallId: "c7", name: "write_file" });
 			await ask("other-server", { toolCallId: "c8", name: "mcp_other_write" });
@@ -196,7 +220,7 @@ async function prompt(id, params) {
 		// A new turn forgets the previous turn's calls.
 		await ask("stale-id", { toolCallId: "c1" });
 		// A server-scoped approval names its server itself, so it needs no remembered call.
-		await ask("live-codex", { toolCallId: "c3", rawInput: { serverName: "pi" } }, { is_mcp_tool_approval: true });
+		await ask("live", {toolCallId:"c3",_meta:claim()});
 		textReply("cleared", `answer-${turn}`);
 		return;
 	}
@@ -229,7 +253,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}},prompt:{image:{}}}}, _meta: marker}});
 	} else if (method === "session/new") {
 		server = params.mcpServers.find((s) => s.type === "acp" && s.name === "pi");
-		trace({ setup: true, loan: !!server, eager: params._meta?.antigravity?.eagerMcpServers });
+		trace({ setup: true, loan: !!server, meta: params._meta });
 		send({id,result:{sessionId,configOptions:[model,thought], _meta: process.env.PI_LOAN_SYNTH ? { "roger.synthesis": { from: 1 } } : undefined}});
 	} else if (method === "session/set_config_option") {
 		if (params.configId !== "thought_level") throw new Error("Unexpected fixture option");
@@ -238,7 +262,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 		send({id,result:{configOptions:[model,thought]}});
 	} else if (method === "session/prompt") {
 		void prompt(id,params).catch((error) => { console.error(error); process.exit(1); });
-	} else if (method === "session/cancel") {
+	}else if(method==="tool_call/cancel"){
+ trace({cancelTool:params});
+ send({id,result:{}});
+ update("tool_call_update",{toolCallId:"active",capabilities:null,status:"cancelled"});
+ textReply("cancelled action","finished");
+ } else if (method === "session/cancel") {
 		cancelled = true;
 		trace({ cancel: true });
 		if (withdrawal?.when === "cancel") {

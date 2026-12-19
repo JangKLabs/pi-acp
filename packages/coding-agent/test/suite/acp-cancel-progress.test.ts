@@ -179,6 +179,8 @@ describe.each([acpV1, acpV2])("$name cancellation and usage progress", (family) 
 			expect(working).toHaveLength(0);
 			const { done } = await waitForTurn(harness, "usage");
 			try {
+				if (family === acpV2)
+					expect(harness.session.getContextUsage()).toEqual({ tokens: 125, contextWindow: 1000, percent: 12.5 });
 				expect(working).toEqual(["ACP · context 20 / 1,000 tokens", "ACP · context 125 / 1,000 tokens"]);
 				expect(harness.session.isStreaming).toBe(true);
 			} finally {

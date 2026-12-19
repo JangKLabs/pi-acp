@@ -17,6 +17,8 @@ import { McpServer } from "@jangmanj/mcp/server";
 import { getAgentDir } from "../../config.ts";
 import { resolveHeadersOrThrow } from "../../core/resolve-config-value.ts";
 import { loadMcpConfig } from "../mcp/config.ts";
+import { loadMcpRuntime } from "../mcp/runtime.lazy.ts";
+import type { McpAccess } from "./connection.ts";
 
 type Notify = (method: string, params?: Record<string, unknown> | null) => Promise<void>;
 
@@ -161,17 +163,16 @@ export function acpMcpHandler(backend: AcpMcpBackend) {
 	};
 }
 
-/**
- * Build a genuine McpServer backend bridging the named MCP providers from the user's global
- * mcp.json (projectTrusted:false). Each provider's tools are re-exposed; calls forward to the real
- * server. oauth/auth.provider credentials are never auto-delegated. Tool names are prefixed with the
- * provider name only on collision.
- */
-export async function buildAcpMcpBackend(names: readonly string[], cwd: string): Promise<AcpMcpBackend> {
-	const loaded = loadMcpConfig({ agentDir: getAgentDir(), cwd, projectTrusted: false });
+/** Credentials stay in Pi's HTTP transport. Only tool descriptions and results cross ACP. */
+export async function buildAcpMcpBackend(
+	names: readonly string[],
+	cwd: string,
+	access?: McpAccess,
+): Promise<AcpMcpBackend> {
+	const loaded = loadMcpConfig({ agentDir: getAgentDir(), cwd, projectTrusted: access?.projectTrusted ?? false });
 	const byName = new Map(loaded.servers.map((s) => [s.name, s]));
 	const server = new McpServer({ serverInfo: { name: "pi-acp", version: "1" }, supportedVersions: ["2026-07-28"] });
-	const connections: Connection[] = [];
+	const connections: { close(): Promise<void> }[] = [];
 	const bridges = new Map<string | number, RequestBridge>();
 	const routes = new Map<string, { conn: Connection; name: string }>();
 	const used = new Set<string>();
@@ -180,7 +181,44 @@ export async function buildAcpMcpBackend(names: readonly string[], cwd: string):
 			const entry = byName.get(name);
 			if (!entry) continue;
 			const config = entry.config;
-			if ("url" in config && (config.oauth || config.auth)) continue;
+			if (config.enabled === false) continue;
+			if (
+				"url" in config &&
+				(config.oauth ||
+					config.auth ||
+					!Object.keys(config.headers ?? {}).some((key) => key.toLowerCase() === "authorization"))
+			) {
+				const runtime = await loadMcpRuntime();
+				const client = new runtime.McpServerConnection({
+					entry,
+					cwd,
+					credentials: new runtime.McpOAuthCredentialStore(),
+					providerToken: access?.providerToken,
+					createTransport: runtime.createDefaultTransport,
+					onTools: () => {},
+				});
+				connections.push(client);
+				await client.getClient();
+				for (const tool of client.tools) {
+					const localName = used.has(tool.name) ? `${name}__${tool.name}` : tool.name;
+					if (used.has(localName)) continue;
+					used.add(localName);
+					server.registerTool({
+						name: localName,
+						description: tool.description,
+						inputSchema: tool.inputSchema,
+						handler: async (args, ctx) => {
+							if (!isRecord(args)) throw rpcError(-32602, "Expected tool arguments");
+							try {
+								return await client.callTool(tool.name, args, { signal: ctx.signal });
+							} catch {
+								throw rpcError(-32603, "Upstream MCP call failed");
+							}
+						},
+					});
+				}
+				continue;
+			}
 			const conn =
 				"url" in config
 					? await connect({

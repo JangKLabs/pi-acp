@@ -27,6 +27,7 @@ import {
 	type AgentToolCallOutcome,
 	type BeforeToolCallContext,
 	type BeforeToolCallResult,
+	observationEvents,
 	type PrepareNextTurnContext,
 	runToolCall,
 	type StreamFn,
@@ -34,6 +35,7 @@ import {
 } from "@earendil-works/pi-agent-core";
 import { contentText, getCurrentSystemMessage, getCurrentTools, retryDelayMs } from "@earendil-works/pi-ai";
 import type {
+	Api,
 	AssistantMessage,
 	AuthResult,
 	ImageContent,
@@ -892,10 +894,12 @@ export class AgentSession {
 
 	/** Whether `projection`, the current session projection, exceeds the compaction threshold of `model`. */
 	private _exceedsCompactionThreshold(model: Model<any>, projection: SessionProjection): boolean {
-		if (model.contextWindow <= 0) return false;
+		const reported = this._observedContext(model);
+		const window = reported?.size ?? model.contextWindow;
+		if (window <= 0 || (reported && reported.used === undefined)) return false;
 		return shouldCompact(
-			estimateProjectedContextTokens(projection, this.sessionManager.getBranch()).tokens,
-			model.contextWindow,
+			reported?.used ?? estimateProjectedContextTokens(projection, this.sessionManager.getBranch()).tokens,
+			window,
 			this.settingsManager.getCompactionSettings(this.model),
 		);
 	}
@@ -1496,6 +1500,7 @@ export class AgentSession {
 				type: "tool_execution_start",
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
+				...(event.observation && { observation: event.observation }),
 				args: event.args,
 			};
 			await this._extensionRunner.emit(extensionEvent);
@@ -1504,6 +1509,7 @@ export class AgentSession {
 				type: "tool_execution_update",
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
+				...(event.observation && { observation: event.observation }),
 				args: event.args,
 				partialResult: event.partialResult,
 			};
@@ -1513,6 +1519,7 @@ export class AgentSession {
 				type: "tool_execution_end",
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
+				...(event.observation && { observation: event.observation }),
 				result: event.result,
 				isError: event.isError,
 				...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
@@ -3258,7 +3265,7 @@ export class AgentSession {
 		// physical model that produced the message supplies the limits.
 		const messageModel = this._modelForMessage(assistantMessage);
 		const sameModel = messageModel !== undefined;
-		const contextWindow = (messageModel ?? this.model)?.contextWindow ?? 0;
+		const contextWindow = assistantMessage.contextUsage?.size ?? (messageModel ?? this.model)?.contextWindow ?? 0;
 
 		// Skip compaction checks if this assistant message is older than the latest
 		// compaction boundary. This prevents a stale pre-compaction usage/error
@@ -3350,7 +3357,10 @@ export class AgentSession {
 		const projection = currentProjection;
 		const hasContextEdits = projection.entries.some((entry) => entry.sourceEntry.type === "context_edit");
 		const directContextTokens = assistantMessage.usage ? calculateContextTokens(assistantMessage.usage) : 0;
-		if (hasContextEdits) {
+		if (assistantMessage.contextUsage) {
+			if (assistantMessage.contextUsage.used === undefined) return false;
+			contextTokens = assistantMessage.contextUsage.used;
+		} else if (hasContextEdits) {
 			contextTokens = estimateProjectedContextTokens(projection, branch).tokens;
 		} else if (assistantMessage.stopReason === "error" || directContextTokens === 0) {
 			const messages = this.agent.state.messages;
@@ -3725,7 +3735,13 @@ export class AgentSession {
 				getSettings: () => this.settingsManager.getSettings(),
 				setActiveTools: (toolNames) => this.setActiveToolsByName(toolNames),
 				setToolCallScope: (toolCallId, scope) => {
-					if (scope) this._toolCallScopes.set(toolCallId, scope);
+					// Executable AgentTools do not retain namespace metadata. Resolve the live definition
+					// when testing a scope, including tools registered after a script began.
+					if (scope)
+						this._toolCallScopes.set(toolCallId, {
+							...scope,
+							tool: (tool) => scope.tool(tool, this._toolDefinitions.get(tool.name)?.definition.namespace),
+						});
 					else this._toolCallScopes.delete(toolCallId);
 				},
 				getToolCallScope: (toolCallId) => this._toolCallScopes.get(toolCallId),
@@ -3767,6 +3783,10 @@ export class AgentSession {
 							options?.onError?.(err);
 						}
 					})();
+				},
+				reportObservedTool: (owner, tool, previous) => {
+					this.sessionManager.appendCustomEntry("observed_tool", { owner, tool });
+					for (const event of observationEvents(tool, previous)) void this._handleAgentEvent(event);
 				},
 				commitIdleBoundary: (entries) => this.commitIdleBoundary(entries),
 				getSystemPrompt: () => this.systemPrompt,
@@ -4535,12 +4555,37 @@ export class AgentSession {
 		};
 	}
 
+	/** An advertised window belongs to this response's branch and model, not the provider catalogue. */
+	private _observedContext(model: Model<Api>) {
+		const stream = this.agent.state.streamingMessage;
+		if (
+			stream?.role === "assistant" &&
+			stream.model === model.id &&
+			stream.provider === model.provider &&
+			stream.contextUsage
+		)
+			return stream.contextUsage;
+		const entries = this.sessionManager.getBranch();
+		for (let i = entries.length - 1; i >= 0; i--) {
+			const entry = entries[i];
+			if (entry.type === "compaction") break;
+			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+			const message = entry.message;
+			if (message.model !== model.id || message.provider !== model.provider) break;
+			return message.contextUsage;
+		}
+	}
 	getContextUsage(): ContextUsage | undefined {
 		const model = this._limitsModel();
 		if (!model) return undefined;
 
-		const contextWindow = model.contextWindow ?? 0;
+		const reported = this._observedContext(model);
+		const contextWindow = reported?.size ?? model.contextWindow ?? 0;
 		if (contextWindow <= 0) return undefined;
+		if (reported) {
+			const tokens = reported.used ?? null;
+			return { tokens, contextWindow, percent: tokens === null ? null : (tokens / contextWindow) * 100 };
+		}
 
 		// After compaction, the last assistant usage reflects pre-compaction context size.
 		// We can only trust usage from an assistant that responded after the latest compaction.

@@ -123,6 +123,7 @@ import {
 	MissingSessionCwdError,
 } from "../../core/session-cwd.ts";
 import {
+	observationSnapshots,
 	type SessionEntry,
 	SessionManager,
 	sessionEntryToContextMessages,
@@ -177,6 +178,7 @@ import {
 	formatAuthSelectorProviderType,
 	OAuthSelectorComponent,
 } from "./components/oauth-selector.ts";
+import { ObservedTools } from "./components/observed-tools.ts";
 import { piLogoLines, piWordmark, supportsPiLogo } from "./components/pi-logo.ts";
 import { createLoginMenuSelector } from "./components/radius-login-selector.ts";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.ts";
@@ -639,6 +641,7 @@ export class InteractiveMode {
 	private streamingMessage: AssistantMessage | undefined = undefined;
 
 	// Tool execution tracking: toolCallId -> component
+	private readonly observedTools = new ObservedTools();
 	private pendingTools = new Map<string, ToolExecutionComponent>();
 
 	// Tool output expansion state
@@ -2238,6 +2241,7 @@ export class InteractiveMode {
 						return { cancelled: true };
 					}
 
+					this.observedTools.clear();
 					this.chatContainer.clear();
 					this.renderInitialMessages();
 					if (result.editorText && !this.editor.getText().trim()) {
@@ -2453,6 +2457,7 @@ export class InteractiveMode {
 
 	private renderCurrentSessionState(): void {
 		this.loadedResourcesContainer.clear();
+		this.observedTools.clear();
 		this.chatContainer.clear();
 		this.pendingMessagesContainer.clear();
 		this.pendingBashComponents = [];
@@ -3665,6 +3670,11 @@ export class InteractiveMode {
 		}
 
 		this.footer.invalidate();
+		if ("observation" in event && event.observation) {
+			this.observedTools.show(this.chatContainer, event.observation);
+			this.ui.requestRender();
+			return;
+		}
 		this.programStatus.handleEvent(event);
 		// The session file, and with it the resume command, appears when the first prompt is written, which
 		// happens after its message_end reaches listeners. The reply's message_start or the run's end sees it.
@@ -3723,6 +3733,7 @@ export class InteractiveMode {
 				} else if (event.entry.type === "compaction") {
 					const entries = this.sessionManager.buildContextEntries();
 					if (entries[0]?.id !== event.entry.id) break;
+					this.observedTools.clear();
 					this.chatContainer.clear();
 					const branch = this.sessionManager.getBranch();
 					const compactionIndex = branch.findIndex((entry) => entry.id === event.entry.id);
@@ -3804,6 +3815,7 @@ export class InteractiveMode {
 								);
 								component.setExpanded(this.toolOutputExpanded);
 								this.chatContainer.addChild(component);
+								this.observedTools.attach(content.id, component);
 								this.pendingTools.set(content.id, component);
 							} else {
 								const component = this.pendingTools.get(content.id);
@@ -3883,6 +3895,7 @@ export class InteractiveMode {
 					);
 					component.setExpanded(this.toolOutputExpanded);
 					this.chatContainer.addChild(component);
+					this.observedTools.attach(event.toolCallId, component);
 					this.pendingTools.set(event.toolCallId, component);
 				}
 				component.markExecutionStarted();
@@ -3972,6 +3985,7 @@ export class InteractiveMode {
 					if (entries[0]?.type !== "compaction") {
 						throw new Error("Completed compaction is missing from the session context");
 					}
+					this.observedTools.clear();
 					this.chatContainer.clear();
 					// The latest compaction is prepended for model context; append it below at its chronological position.
 					this.renderSessionEntries(entries.slice(1));
@@ -4345,6 +4359,7 @@ export class InteractiveMode {
 						component.setExpanded(this.toolOutputExpanded);
 						this.chatContainer.addChild(component);
 
+						this.observedTools.attach(content.id, component);
 						if (message.stopReason === "aborted" || message.stopReason === "error") {
 							let errorMessage: string;
 							if (message.stopReason === "aborted") {
@@ -4362,6 +4377,7 @@ export class InteractiveMode {
 						}
 					}
 				}
+				for (const tool of message.observedTools ?? []) this.observedTools.show(this.chatContainer, tool, false);
 				if (message.stopReason !== "aborted" && message.stopReason !== "error") {
 					const miss = cacheMisses.get(message);
 					if (miss) this.addCacheMissNotice(miss);
@@ -4403,11 +4419,15 @@ export class InteractiveMode {
 		// Selection coordinates point into the transcript being replaced (#9311).
 		if (this.renderer instanceof TuiAltScreen) this.renderer.resetTextSelection();
 		const messageMeta = new Map<AgentMessage, { id: string; timestamp: string }>();
+		const snapshot = observationSnapshots(
+			entries.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
+			entries,
+		);
 		const items = entries.flatMap((entry): RenderSessionItem[] => {
 			if (entry.type === "custom" || (entry.type === "usage" && entry.kind === "cache_warm")) {
 				return [entry];
 			}
-			const messages = sessionEntryToContextMessages(entry);
+			const messages = sessionEntryToContextMessages(entry).map(snapshot);
 			for (const msg of messages) {
 				messageMeta.set(msg, { id: entry.id, timestamp: entry.timestamp });
 			}
@@ -4565,6 +4585,7 @@ export class InteractiveMode {
 	}
 
 	private rebuildChatFromMessages(): void {
+		this.observedTools.clear();
 		this.chatContainer.clear();
 		this.renderSessionEntries(this.sessionManager.buildContextEntries());
 	}
@@ -6021,6 +6042,7 @@ export class InteractiveMode {
 						}
 
 						// Update UI
+						this.observedTools.clear();
 						this.chatContainer.clear();
 						this.renderInitialMessages();
 						if (result.editorText && !this.editor.getText().trim()) {

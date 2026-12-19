@@ -1,14 +1,25 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { registerAgent } from "../acp/index.ts";
 import { acpV1 } from "../acp/v1.ts";
 import { acpV2 } from "../acp/v2.ts";
 import { registerCatalog } from "./catalog.ts";
-import { Discovery, readSettings, type Server } from "./discovery.ts";
+import { capabilitiesOf, Discovery, readSettings, type Server } from "./discovery.ts";
 
 // Keep the short ID with its first listener for the session. Losing a server
 // must not redirect the next prompt to a different peer offering the same model.
 export function catalog(servers: Server[], owners: Map<string, string>) {
-	const live = new Map<string, { server: Server; provider: string; id: string; name: string; modelId?: string }>();
+	const live = new Map<
+		string,
+		{
+			server: Server;
+			provider: string;
+			id: string;
+			name: string;
+			modelId?: string;
+			capabilities?: ReturnType<typeof capabilitiesOf>;
+		}
+	>();
 	for (const server of servers) {
 		if (!server.models?.length) {
 			const { id, name } = server;
@@ -23,7 +34,14 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 			let id = model.id;
 			if (id.includes("/")) id = `@${server.target.slice(0, 12)}/${id}`;
 			else if (owners.get(key) !== server.target) id += `@${server.target.slice(0, 12)}`;
-			live.set(`${provider}/${id}`, { server, provider, id, name: model.name, modelId: model.id });
+			live.set(`${provider}/${id}`, {
+				server,
+				provider,
+				id,
+				name: model.name,
+				modelId: model.id,
+				capabilities: capabilitiesOf(model),
+			});
 		}
 	}
 	return live;
@@ -37,7 +55,17 @@ export default async function roger(pi: ExtensionAPI) {
 	let pending: Promise<void> | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	const owners = new Map<string, string>();
-	const models = new Map<string, { expires: number; name: string; remove: () => void }>();
+	const models = new Map<
+		string,
+		{
+			expires: number;
+			name: string;
+			target: string;
+			local: boolean;
+			capabilities?: ReturnType<typeof capabilitiesOf>;
+			remove: () => void;
+		}
+	>();
 
 	function stop() {
 		clearInterval(timer);
@@ -71,12 +99,19 @@ export default async function roger(pi: ExtensionAPI) {
 				if (discovery !== current) return;
 				const live = catalog(servers, owners);
 				for (const [id, model] of models) {
-					if (live.get(id)?.name !== model.name) {
+					const next = live.get(id);
+					if (
+						!next ||
+						next.name !== model.name ||
+						next.server.target !== model.target ||
+						next.server.local !== model.local ||
+						!isDeepStrictEqual(next.capabilities, model.capabilities)
+					) {
 						model.remove();
 						models.delete(id);
 					}
 				}
-				for (const [key, { server, provider, id, name, modelId }] of live) {
+				for (const [key, { server, provider, id, name, modelId, capabilities }] of live) {
 					const existing = models.get(key);
 					if (existing) {
 						existing.expires = server.expires;
@@ -85,6 +120,7 @@ export default async function roger(pi: ExtensionAPI) {
 					const family = server.version === 1 ? acpV1 : acpV2;
 					const args = server.local ? ["acp", "connect", "--local"] : ["acp", "connect", "--peer", server.peer];
 					args.push("--target", server.target);
+					const route = `acp${server.version}/${server.target}`;
 					const remove = registerAgent(
 						pi,
 						{ ...family, provider },
@@ -94,10 +130,23 @@ export default async function roger(pi: ExtensionAPI) {
 							args,
 							cwd: config.cwd ?? ctx.cwd,
 							modelId,
+							capabilities,
+							...(server.version === 2 && {
+								piTools: config.piTools?.[route],
+								defaultPiTools: config.defaultPiTools,
+								sessionOptions: config.sessionOptions?.[route],
+							}),
 						},
 						name,
 					);
-					models.set(key, { expires: server.expires, name, remove });
+					models.set(key, {
+						expires: server.expires,
+						name,
+						remove,
+						target: server.target,
+						local: server.local,
+						capabilities,
+					});
 				}
 				if (notify) {
 					ctx.ui.notify(

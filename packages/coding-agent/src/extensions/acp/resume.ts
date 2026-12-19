@@ -23,7 +23,7 @@ function sessionOptionKey(options?: AcpSessionOptions): string[] | undefined {
 		options?.systemPromptAppend ?? "",
 		...(options?.additionalDirectories ?? []),
 		...(options?.thinkingLevels ?? []),
-		...(options?.images ? ["images"] : []),
+		...(options?.images === false ? ["no-images"] : options?.images ? ["images"] : []),
 	];
 	return values.some(Boolean) ? values : undefined;
 }
@@ -37,7 +37,7 @@ export function routeKey(family: AcpFamily, id: string, launch: Launch): string 
 		launch.args,
 		launch.mcp ?? [],
 		launch.mcpOverAcp ?? [],
-		...(launch.piTools?.length ? [launch.piTools] : []),
+		...((launch.piTools ?? launch.defaultPiTools) ? [launch.piTools ?? launch.defaultPiTools ?? []] : []),
 		...(launch.piNativePermissions?.length ? [["piNativePermissions"], launch.piNativePermissions] : []),
 		...(sessionOptions ? [["sessionOptions"], sessionOptions] : []),
 	]) {

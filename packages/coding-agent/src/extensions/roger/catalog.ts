@@ -1,10 +1,12 @@
 /** Direct Roger targets are independent of Wilco discovery and its expiring offers. */
+
+import { isDeepStrictEqual } from "node:util";
 import * as z from "zod/v4";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
 import { registerAgent } from "../acp/index.ts";
 import { acpV1 } from "../acp/v1.ts";
 import { acpV2 } from "../acp/v2.ts";
-import type { RogerSettings } from "./discovery.ts";
+import { capabilitiesOf, modelCapabilities, type RogerSettings } from "./discovery.ts";
 
 const text = z
 	.string()
@@ -21,15 +23,22 @@ const row = z
 		model_id: text,
 		display_name: text,
 		transport: z.enum(["local", "remote"]),
+		...modelCapabilities.shape,
 	})
 	.refine((r) => r.key === `acp${r.acp_version}/${r.target}/${r.model_id}`);
 const listing = z.object({ version: z.literal(1), models: z.array(row) });
 
 export async function registerCatalog(
 	pi: ExtensionAPI,
-	config: Pick<RogerSettings, "cwd" | "mcp" | "mcpOverAcp" | "piTools" | "piNativePermissions" | "sessionOptions">,
+	config: Pick<
+		RogerSettings,
+		"cwd" | "mcp" | "mcpOverAcp" | "piTools" | "piNativePermissions" | "sessionOptions" | "defaultPiTools"
+	>,
 ): Promise<void> {
-	const registered = new Map<string, { name: string; label: string; local: boolean; remove: () => void }>();
+	const registered = new Map<
+		string,
+		{ name: string; label: string; local: boolean; facts: ReturnType<typeof capabilitiesOf>; remove: () => void }
+	>();
 
 	async function list(signal?: AbortSignal) {
 		const args = ["acp", "list", "--json"];
@@ -59,6 +68,7 @@ export async function registerCatalog(
 		}
 		for (const model of models) {
 			const { key, target, model_id: modelId, display_name: name, acp_version: version } = model;
+			const facts = capabilitiesOf(model);
 			const local = model.transport === "local";
 			// Remote ACP2 routes honor the same explicit opt-ins as local ones; the loan and review
 			// code decides per connection what the peer and UI support.
@@ -66,7 +76,14 @@ export async function registerCatalog(
 			const route = `acp${version}/${target}`;
 			const label = model.target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
 			const current = registered.get(key);
-			if (current && current.name === name && current.label === label && current.local === local) continue;
+			if (
+				current &&
+				current.name === name &&
+				current.label === label &&
+				current.local === local &&
+				isDeepStrictEqual(current.facts, facts)
+			)
+				continue;
 			current?.remove();
 			const family = version === 1 ? acpV1 : acpV2;
 			const remove = registerAgent(
@@ -83,13 +100,15 @@ export async function registerCatalog(
 					mcp: config.mcp?.[route],
 					mcpOverAcp: config.mcpOverAcp?.[route],
 					piTools: isV2 ? config.piTools?.[route] : undefined,
+					defaultPiTools: isV2 ? config.defaultPiTools : undefined,
 					piNativePermissions: isV2 ? config.piNativePermissions?.[route] : undefined,
 					sessionOptions: isV2 ? config.sessionOptions?.[route] : undefined,
+					capabilities: facts,
 				},
 				name,
 				label,
 			);
-			registered.set(key, { name, label, local, remove });
+			registered.set(key, { name, label, local, facts, remove });
 		}
 	}
 

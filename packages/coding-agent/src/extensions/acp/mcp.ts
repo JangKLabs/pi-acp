@@ -65,7 +65,7 @@ export function resolveAcpHttpMcp(names: readonly string[], cwd: string): AcpMcp
 
 /** Register before each setup request, retiring the previous id if resume reports a missing session. */
 export function sessionTools(
-	{ cwd, mcp, mcpOverAcp, notify }: AcpTarget,
+	{ cwd, mcp, mcpOverAcp, notify, mcpAccess }: AcpTarget,
 	provider: McpOverAcpProvider,
 	agent: HasConnectionContext,
 	caps: { name: string; http: boolean; acp: boolean },
@@ -87,12 +87,13 @@ export function sessionTools(
 			if (!caps.acp) return http;
 			if (mcpOverAcp?.length) {
 				await registration?.dispose();
-				backend ??= await buildAcpMcpBackend(mcpOverAcp, cwd);
+				backend ??= await buildAcpMcpBackend(mcpOverAcp, cwd, mcpAccess);
 				registration = provider.registerServer(agent, { name: "pi-acp", handler: acpMcpHandler(backend) });
 			}
 			if (loan) {
 				await lent?.dispose();
 				lent = provider.registerServer(agent, { name: PI_TOOL_SERVER, handler: loan.handle });
+				loan.register(lent.declaration.serverId);
 			}
 			return [...http, ...(registration ? [registration.declaration] : []), ...(lent ? [lent.declaration] : [])];
 		},

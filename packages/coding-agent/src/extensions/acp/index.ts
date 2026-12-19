@@ -7,13 +7,15 @@ import {
 	registerSessionResourceCleanup,
 	type UserMessage,
 } from "@earendil-works/pi-ai";
+import { replaceControlCharacters } from "@earendil-works/pi-tui";
 import * as z from "zod/v4";
+import { THINKING_LEVEL_OPTIONS } from "../../core/defaults.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
-import { AcpConnection, type AcpFamily, type AcpPrompt, type Launch } from "./connection.ts";
+import { AcpConnection, type AcpFamily, type AcpPrompt, type Launch, type ModelCapabilities } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
 import { AcpNativePermissions } from "./native-permissions.ts";
-import { PiToolLoan } from "./pi-tools.ts";
+import { DEFAULT_LENT_TOOLS, PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
 import { ACP_SESSION, endpointKey, resumeId, routeKey, unsentUserCount } from "./resume.ts";
 import { AcpSessionLedger, type LedgerIdentity } from "./session-ledger.ts";
@@ -23,6 +25,15 @@ import { acpV2 } from "./v2.ts";
 export default function acp(pi: ExtensionAPI): void {
 	registerFamily(pi, acpV2);
 	registerFamily(pi, acpV1);
+	pi.registerCommand("acp-cancel", {
+		description: "Cancel a currently cancellable observed action by its displayed row ID",
+		handler: async (args, ctx) => {
+			const live = endpoints.get(ctx.sessionManager);
+			const session = live && !live.connection.disconnected ? await live.connection.ready : undefined;
+			if (!session?.cancelTool) throw new Error("No cancellable ACP session");
+			await session.cancelTool(args.trim());
+		},
+	});
 }
 
 function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
@@ -92,6 +103,14 @@ interface LiveEndpoint {
 const endpoints = new WeakMap<ReadonlySessionManager, LiveEndpoint>();
 const navigated = new WeakSet<ReadonlySessionManager>();
 
+/** Thinking levels the catalogue advertised, kept only when Pi knows them. */
+function advertisedLevels(advertised?: ModelCapabilities): ModelThinkingLevel[] | undefined {
+	const levels = advertised?.thinkingLevels?.filter((level): level is ModelThinkingLevel =>
+		(THINKING_LEVEL_OPTIONS as readonly string[]).includes(level),
+	);
+	return levels?.length ? levels : undefined;
+}
+
 function promptBlocks(messages: readonly UserMessage[], images?: boolean): AcpPrompt {
 	if (
 		images &&
@@ -125,7 +144,15 @@ export function registerAgent(
 ): () => void {
 	async function open(ctx: ExtensionContext): Promise<LiveEndpoint> {
 		const manager = ctx.sessionManager;
-		const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+		const cwd = launch.cwd ?? ctx.cwd;
+		const target = {
+			...launch,
+			cwd,
+			mcpAccess: {
+				projectTrusted: cwd === ctx.cwd && ctx.isProjectTrusted(),
+				providerToken: (provider: string) => ctx.modelRegistry.getApiKeyForProvider(provider),
+			},
+		};
 		const key = endpointKey(family, id, target);
 		const prior = endpoints.get(manager);
 		if (prior?.key === key && !prior.connection.disconnected) return prior;
@@ -139,21 +166,28 @@ export function registerAgent(
 		// RPC controllers answer forms the same way they answer native permission review.
 		const elicitation =
 			(ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI ? new AcpElicitation(ui, name) : undefined;
+		// Lending is on for ACP2 routes unless the route narrows it; an explicit empty list lends nothing.
+		const lent = launch.piTools ?? launch.defaultPiTools ?? (family.allowLoan ? DEFAULT_LENT_TOOLS : undefined);
 		// Lending codemode activates it, as --tools codemode would; its scripts see only this route's lent tools.
-		if (launch.piTools?.includes("codemode") && !pi.getActiveTools().includes("codemode"))
+		if (
+			lent?.includes("codemode") &&
+			pi.getAllTools().some((t) => t.name === "codemode") &&
+			!pi.getActiveTools().includes("codemode")
+		)
 			pi.setActiveTools([...pi.getActiveTools(), "codemode"]);
-		const loan = launch.piTools?.length
-			? new PiToolLoan(pi, launch.piTools, { mcp: target.mcp, mcpOverAcp: target.mcpOverAcp })
+		const loan = lent?.length
+			? new PiToolLoan(pi, [...lent], { mcp: target.mcp, mcpOverAcp: target.mcpOverAcp })
 			: undefined;
-		const reviewNative = (ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI;
+		// Review is on wherever Pi has a UI: a request Pi cannot attribute to a lent tool is shown, not assumed.
 		const nativePermissions =
-			reviewNative && launch.piNativePermissions?.length
-				? new AcpNativePermissions(ui, id, launch.piNativePermissions)
-				: undefined;
+			(ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI ? new AcpNativePermissions(ui, id) : undefined;
 		const connection = new AcpConnection(
 			family,
 			target,
-			(message) => ui.notify(message, "warning"),
+			(message) => {
+				if (ctx.hasUI) ui.notify(message, "warning");
+				else console.error(`Warning: ${replaceControlCharacters(message)}`);
+			},
 			resume,
 			elicitation,
 			loan,
@@ -212,7 +246,7 @@ export function registerAgent(
 		const offModel =
 			(loan || nativePermissions) &&
 			pi.on("model_select", ({ model }) => {
-				if (model.provider !== family.provider || model.id !== id) return close();
+				if (loan?.awaitingResult && (model.provider !== family.provider || model.id !== id)) return close();
 			});
 		const offTree = pi.on("session_tree", () => {
 			// An explicit branch change leaves this mutable remote conversation behind.
@@ -251,15 +285,21 @@ export function registerAgent(
 		}
 	});
 
-	const { thinkingLevels: levels, images } = launch.sessionOptions ?? {};
+	const { thinkingLevels, images, config } = launch.sessionOptions ?? {};
+	const levels =
+		thinkingLevels ?? (config?.thought_level === undefined ? advertisedLevels(launch.capabilities) : undefined);
+	const imageCapable = (advertised?: ModelCapabilities): boolean =>
+		images ?? advertised?.supportsImages ?? advertised?.inputModalities?.includes("image") ?? false;
 	pi.registerVirtualModel({
 		provider: family.provider,
 		id,
 		name,
 		label,
-		explicitOnly: launch.start === "select",
-		input: images ? ["text", "image"] : ["text"],
+		// Catalogue models take part in fallback and cycling like any other model.
+		explicitOnly: false,
+		input: imageCapable(launch.capabilities) ? ["text", "image"] : ["text"],
 		thinkingLevels: levels,
+		contextWindow: launch.capabilities?.contextWindow,
 		route({ model, reason, signal, thinkingLevel: requestedLevel }, ctx) {
 			const current = endpoints.get(ctx.sessionManager);
 			const loan = current?.loan;
@@ -283,7 +323,7 @@ export function registerAgent(
 					.slice(messages.findLastIndex((m) => m.role === "assistant") + 1)
 					.filter((m) => m.role === "user");
 				const count = unsentUserCount(ctx.sessionManager);
-				const prompt = promptBlocks(pending.slice(Math.max(0, pending.length - count)), images);
+				const prompt = promptBlocks(pending.slice(Math.max(0, pending.length - count)), images ?? family.allowLoan);
 				signal?.throwIfAborted();
 				// Surface post-idle background follow-up answers / corrections into the transcript.
 				const onLate = (text: string) => {
@@ -329,7 +369,19 @@ export function registerAgent(
 					let usageStatus: string | undefined;
 					const response = new AcpResponse(
 						model,
-						() => ui.setStatus("acp", "ACP · remote tool"),
+						(owner, tool, previous) => ctx.reportObservedTool?.(owner, tool, previous),
+						(sessionId, messageId) =>
+							ctx.sessionManager
+								.getBranch()
+								.some(
+									(entry) =>
+										entry.type === "message" &&
+										entry.message.role === "assistant" &&
+										entry.message.provider === model.provider &&
+										entry.message.model === model.id &&
+										entry.message.workReceipt?.sessionId === sessionId &&
+										entry.message.workReceipt.messageId === messageId,
+								),
 						(message) => {
 							if (message === usageStatus) return;
 							usageStatus = message;
@@ -342,7 +394,6 @@ export function registerAgent(
 						})
 						.finally(() => {
 							if (usageStatus !== undefined) ui.setWorkingMessage();
-							ui.setStatus("acp", undefined);
 						});
 					return response.stream;
 				},

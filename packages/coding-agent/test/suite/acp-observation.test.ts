@@ -1,0 +1,180 @@
+import { Container, visibleWidth } from "@earendil-works/pi-tui";
+import { describe, expect, it, vi } from "vitest";
+import { SessionManager } from "../../src/core/session-manager.ts";
+import { Observations } from "../../src/extensions/acp/observation.ts";
+import { AcpUsage } from "../../src/extensions/acp/usage.ts";
+import { ObservedTools } from "../../src/modes/interactive/components/observed-tools.ts";
+import { initTheme } from "../../src/modes/interactive/theme/theme.ts";
+import { toJsonEvent } from "../../src/modes/json-event.ts";
+import { createLoanFixture as fixture } from "./acp-loan-fixture.ts";
+
+describe("ACP observed actions", () => {
+	it("uses a known same-currency baseline and discards resets and missing baselines", () => {
+		const usage = new AcpUsage();
+		const cost = (amount: number, currency = "USD") => usage.update({ cost: { amount, currency } });
+		usage.begin();
+		cost(2);
+		expect(usage.complete("a", null)).toBeUndefined();
+		usage.begin();
+		cost(4);
+		cost(4);
+		expect(usage.complete("b", null)?.cost.total).toBe(2);
+		usage.begin();
+		cost(5, "EUR");
+		expect(usage.complete("c", null)).toBeUndefined();
+		usage.begin();
+		cost(6, "EUR");
+		expect(usage.complete("d", null)).toMatchObject({ cost: { total: 0 }, workCost: { amount: 1, currency: "EUR" } });
+		usage.begin();
+		cost(1, "EUR");
+		expect(usage.complete("e", null)).toBeUndefined();
+	});
+	it("renders one safe row, follows a verified loan, and revokes cancellation and links on clears", () => {
+		initTheme("dark");
+		const chat = new Container();
+		const local = new Container();
+		const view = new ObservedTools();
+		let key = "";
+		const reports = new Observations((tool) => {
+			key = tool.key;
+			view.show(chat, tool);
+		});
+		const mcp = { scope: "tool", serverId: "s", serverName: "pi", toolName: "write", requestId: "r" };
+		reports.report({
+			toolCallId: "a",
+			name: "write",
+			status: "in_progress",
+			capabilities: { cancel: {} },
+			rawInput: { value: "\x1b[2J" },
+			_meta: { "roger/mcp": mcp },
+		});
+		expect(reports.cancellable(key)).toBe("a");
+		expect(chat.render(80).join("")).not.toContain("\x1b[2J");
+		expect(chat.render(80).join("")).toContain("/acp-cancel");
+		reports.link("a", { serverId: "s", requestId: "r", name: "write", id: "local" });
+		view.attach("local", local);
+		expect(chat.render(80)).toHaveLength(0);
+		expect(local.render(80).join("")).toContain("Linked report");
+		reports.report({
+			toolCallId: "a",
+			status: "failed",
+			rawOutput: { error: "denied" },
+			capabilities: null,
+			_meta: { "roger/mcp": null },
+		});
+		expect(reports.cancellable(key)).toBeUndefined();
+		expect(local.render(80)).toHaveLength(0);
+		for (const width of [80, 120]) {
+			const lines = chat.render(width);
+			expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
+			expect(lines.join("")).toContain("denied");
+			expect(lines.join("")).not.toContain("/acp-cancel");
+		}
+	});
+	it("cancels only the advertised call, without cancelling its prompt", async () => {
+		const f = await fixture({ loan: true, commands: true });
+		try {
+			await f.select();
+			const { session } = f.harness;
+			const prompt = session.prompt("control");
+			await vi.waitFor(() =>
+				expect(f.harness.eventsOfType("tool_execution_start")[0]?.observation?.cancellable).toBe(true),
+			);
+			const key = f.harness.eventsOfType("tool_execution_start")[0].observation?.key;
+			await session.prompt(`/acp-cancel ${key}`);
+			await prompt;
+			await session.prompt(`/acp-cancel ${key}`);
+			expect(f.readWire().filter((e) => e.cancelTool)).toEqual([
+				{ cancelTool: { sessionId: "loan-fixture", toolCallId: "active" } },
+			]);
+			expect(f.readWire().filter((e) => e.cancel)).toEqual([]);
+			expect(f.hook).not.toHaveBeenCalled();
+		} finally {
+			await f.harness.session.abort();
+			await f.close();
+		}
+	});
+	it("does not dispatch a same-name donor action; streams snapshots and accounts by receipt", async () => {
+		const f = await fixture({ loan: true, persist: true });
+		try {
+			await f.select();
+			const session = f.harness.session;
+			const modelWindow = session.model?.contextWindow;
+			await session.prompt("inspect");
+			expect(f.hook).not.toHaveBeenCalled();
+			const events = f.harness.eventsOfType("tool_execution_start");
+			expect(events).toHaveLength(1);
+			expect(events[0].observation).toMatchObject({
+				name: "write",
+				cancellable: true,
+				mcp: { requestId: "missing" },
+			});
+			const end = f.harness.eventsOfType("tool_execution_end")[0];
+			expect(toJsonEvent(end)).toMatchObject({
+				isError: true,
+				observation: {
+					input: { path: "not-local.txt" },
+					output: { error: "denied" },
+					locations: [{ path: "p" }],
+					content: [
+						{
+							type: "diff",
+							changes: [{ operation: "modify", path: "/p" }],
+							patch: { format: "git_patch", text: "+new" },
+						},
+					],
+				},
+			});
+			expect(end.observation?.mcp).toBeUndefined();
+			expect(end.observation?.cancellable).toBe(false);
+			expect(session.getContextUsage()).toEqual({ tokens: 70, contextWindow: 100, percent: 70 });
+			expect(session.model?.contextWindow).toBe(modelWindow);
+			expect(session.messages.at(-1)).toMatchObject({
+				usage: { input: 7, output: 2, totalTokens: 12, cacheRead: 2 },
+			});
+			await vi.waitFor(() =>
+				expect(session.sessionManager.buildSessionContext().messages.at(-1)).toMatchObject({
+					observedTools: [{ title: "late" }],
+				}),
+			);
+			const restored = SessionManager.open(session.sessionManager.getSessionFile()!);
+			expect(restored.buildSessionContext().messages.at(-1)).toMatchObject({
+				observedTools: [{ id: "observe-1", title: "late", name: "write", output: { error: "denied" } }],
+			});
+			await session.prompt("correction");
+			const rows = session.sessionManager
+				.buildSessionContext()
+				.messages.flatMap((m) => (m.role === "assistant" ? (m.observedTools ?? []) : []));
+			expect(rows).toMatchObject([{ name: "write", title: "corrected", status: "failed" }]);
+			await session.prompt("repeat");
+			expect(session.messages.at(-1)).toMatchObject({ usage: { totalTokens: 0 } });
+			await session.prompt("inspect-fallback");
+			expect(session.messages.at(-1)).toMatchObject({ usage: { totalTokens: 99 } });
+		} finally {
+			await f.close();
+		}
+	});
+	it.each(["linked-first", "linked-last"])(
+		"associates %s by registration and inner request without a second execution",
+		async (text) => {
+			const f = await fixture({ loan: true });
+			try {
+				await f.select();
+				await f.harness.session.prompt(text);
+				expect(f.hook).toHaveBeenCalledTimes(1);
+				const starts = f.harness.eventsOfType("tool_execution_start").filter((e) => !e.observation);
+				expect(starts).toHaveLength(1);
+				const msgs = f.harness.session.sessionManager
+					.buildSessionContext()
+					.messages.filter((m) => m.role === "assistant");
+				expect(msgs.flatMap((m) => m.observedTools ?? [])).toMatchObject([
+					{ localCallId: starts[0].toolCallId, status: "completed", output: { text: "linked" } },
+				]);
+				expect(msgs.map((m) => m.usage.totalTokens)).toEqual([0, 5]);
+				expect(f.readWire().filter((e) => e.prompt)).toHaveLength(1);
+			} finally {
+				await f.close();
+			}
+		},
+	);
+});

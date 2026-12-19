@@ -30,6 +30,7 @@ import type {
 	Model,
 	OAuthCredentials,
 	OAuthLoginCallbacks,
+	ObservedToolCall,
 	Provider,
 	ProviderClassifier,
 	ProviderHeaders,
@@ -391,6 +392,8 @@ export interface ExtensionContext {
 	getContextUsage(): ContextUsage | undefined;
 	/** Trigger compaction without awaiting completion. */
 	compact(options?: CompactOptions): void;
+	/** Publish a late snapshot on the owning assistant message without scheduling more work. */
+	reportObservedTool?(owner: string, tool: ObservedToolCall, previous?: ObservedToolCall): void;
 	/** Commit drafts without starting a run. Returns false during a run, prompt preflight, or compaction. */
 	commitIdleBoundary?(entries: SessionBoundaryDraft[]): boolean;
 	/** Get the current effective system prompt. */
@@ -1153,6 +1156,7 @@ export interface MessageEndEvent {
 /** Fired when a tool starts executing */
 export interface ToolExecutionStartEvent {
 	type: "tool_execution_start";
+	observation?: ObservedToolCall;
 	toolCallId: string;
 	toolName: string;
 	args: any;
@@ -1163,6 +1167,7 @@ export interface ToolExecutionStartEvent {
 /** Fired during tool execution with partial/streaming output */
 export interface ToolExecutionUpdateEvent {
 	type: "tool_execution_update";
+	observation?: ObservedToolCall;
 	toolCallId: string;
 	toolName: string;
 	args: any;
@@ -1174,6 +1179,7 @@ export interface ToolExecutionUpdateEvent {
 /** Fired when a tool finishes executing */
 export interface ToolExecutionEndEvent {
 	type: "tool_execution_end";
+	observation?: ObservedToolCall;
 	toolCallId: string;
 	toolName: string;
 	result: any;
@@ -2266,7 +2272,7 @@ export interface ExtensionRuntimeState {
 /** What one tool call may reach through its context (see {@link ExtensionAPI.setToolCallScope}). */
 export interface ToolCallScope {
 	/** Whether the tool can be called from this tool call. */
-	tool: (tool: AgentTool<any>) => boolean;
+	tool: (tool: AgentTool<any>, namespace?: ToolNamespace) => boolean;
 	/** Whether a still-connecting namespace can be awaited and listed; unlisted namespaces are hidden. */
 	namespace?: (name: string) => boolean;
 }
@@ -2311,6 +2317,7 @@ export interface ExtensionContextActions {
 	shutdown: () => void;
 	getContextUsage: () => ContextUsage | undefined;
 	compact: (options?: CompactOptions) => void;
+	reportObservedTool?: ExtensionContext["reportObservedTool"];
 	commitIdleBoundary?: (entries: SessionBoundaryDraft[]) => boolean;
 	getSystemPrompt: () => string;
 	getSystemPromptOptions?: () => BuildSystemPromptOptions;

@@ -21,7 +21,12 @@ export interface AcpSessionOptions {
 
 export type AcpPrompt = Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
 
+export interface McpAccess {
+	projectTrusted: boolean;
+	providerToken: (provider: string) => Promise<string | undefined>;
+}
 export interface Launch {
+	mcpAccess?: McpAccess;
 	command: string;
 	args: string[];
 	cwd: string;
@@ -32,12 +37,25 @@ export interface Launch {
 	mcp?: string[];
 	/** Explicitly opted-in named MCP providers exposed over ACP type:acp (gated on negotiated acp marker). */
 	mcpOverAcp?: string[];
+	/** Tools lent when the route names none (`defaultPiTools` in roger.json). */
+	defaultPiTools?: string[];
 	/** Explicit active Pi tools lent to a direct local ACP2 model. */
 	piTools?: string[];
 	/** Exact native guest tool names whose requests Pi can review on direct local ACP2. */
 	piNativePermissions?: string[];
-	/** Explicit Agy session controls for a direct local ACP2 target. */
+	/** Explicit session controls for a direct local ACP2 target. */
 	sessionOptions?: AcpSessionOptions;
+	/** What the catalogue says this model accepts; the live session remains the authority for setup. */
+	capabilities?: ModelCapabilities;
+}
+
+export interface ModelCapabilities {
+	supportsImages?: boolean;
+	inputModalities?: readonly string[];
+	thinkingLevels?: readonly string[];
+	contextWindow?: number;
+	speed?: { config_id: string; type: "boolean" | "select"; values?: string[]; current?: string | boolean };
+	modes?: { id: string; name: string; description?: string }[];
 }
 
 export interface AcpFamily {
@@ -59,7 +77,7 @@ export interface AcpFamily {
 /** Post-idle public answer surfaced to the transcript (background follow-up or correction). */
 export type LateAnswer = (text: string) => void;
 
-export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp" | "sessionOptions"> {
+export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp" | "sessionOptions" | "mcpAccess"> {
 	notify?: (message: string) => void;
 	resumeId?: string;
 }
@@ -74,6 +92,7 @@ interface AcpClient {
 interface AcpSession {
 	readonly resumableId?: string;
 	readonly imagePrompts?: boolean;
+	cancelTool?(key: string): Promise<void>;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
 	configure?(options: SendRequestOptions, thinkingLevel?: ModelThinkingLevel): Promise<void>;
 	prompt(
@@ -122,6 +141,7 @@ export class AcpConnection {
 			.start(
 				{
 					cwd: launch.cwd,
+					mcpAccess: launch.mcpAccess,
 					mcp: launch.mcp,
 					mcpOverAcp: launch.mcpOverAcp,
 					sessionOptions: launch.sessionOptions,

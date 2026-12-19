@@ -119,7 +119,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 	it("selects the model first, applies negotiated selectors only as needed, and merges metadata on new and resume", async () => {
 		const f = fixture();
 		const options = { config: selected, systemPromptAppend: append };
-		const meta = { eagerMcpServers: ["pi"], systemPrompt: { append } };
+		const systemPrompt = { mode: "append", content: [{ type: "text", text: append }] };
 		try {
 			const first = await f.open(options, true);
 			await first.prompt("one");
@@ -130,7 +130,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 			const changed = await f.open({ ...options, systemPromptAppend: "different instruction" }, true);
 			await changed.prompt("changed");
 			expect(f.wire()).toEqual([
-				{ setup: "session/new", meta },
+				{ setup: "session/new", systemPrompt },
 				setting("model", "fixture"),
 				setting("mode", "review"),
 				setting("thought_level", "high"),
@@ -138,12 +138,15 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 				{ prompt: "drift" },
 				setting("thought_level", "high"),
 				{ prompt: "after drift" },
-				{ setup: "session/resume", meta },
+				{ setup: "session/resume", systemPrompt },
 				setting("model", "fixture"),
 				setting("mode", "review"),
 				setting("thought_level", "high"),
 				{ prompt: "resumed" },
-				{ setup: "session/new", meta: { ...meta, systemPrompt: { append: "different instruction" } } },
+				{
+					setup: "session/new",
+					systemPrompt: { ...systemPrompt, content: [{ type: "text", text: "different instruction" }] },
+				},
 				setting("model", "fixture"),
 				setting("mode", "review"),
 				setting("thought_level", "high"),
@@ -239,11 +242,11 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 		}
 	});
 
-	it("forwards only the current normalized image blocks, in order, including image-only input", async () => {
+	it.each([true, undefined])("forwards only current live image blocks with images=%s", async (images) => {
 		const f = fixture("images");
 		try {
-			const session = await f.open({ images: true });
-			expect(session.model?.input).toEqual(["text", "image"]);
+			const session = await f.open({ images });
+			if (images) expect(session.model?.input).toEqual(["text", "image"]);
 			const blocks = [{ type: "text" as const, text: "before" }, image, { type: "text" as const, text: "after" }];
 			await session.agent.prompt({ role: "user", content: blocks, timestamp: Date.now() });
 			await session.prompt("", { images: [image] });
@@ -293,7 +296,6 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 				setup: "session/new",
 				systemPrompt: standard,
 				dirs,
-				meta: { eagerMcpServers: ["pi"] },
 			});
 			// The same route resumes; other directories are a different endpoint and open a new session.
 			const same = await f.open({ config: selected, systemPromptAppend: append, additionalDirectories: dirs }, true);
@@ -304,9 +306,9 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 			);
 			await other.prompt("three");
 			expect(f.wire().filter((entry) => entry.setup)).toEqual([
-				{ setup: "session/new", systemPrompt: standard, dirs, meta: { eagerMcpServers: ["pi"] } },
-				{ setup: "session/resume", systemPrompt: standard, dirs, meta: { eagerMcpServers: ["pi"] } },
-				{ setup: "session/new", systemPrompt: standard, dirs: [tmpdir()], meta: { eagerMcpServers: ["pi"] } },
+				{ setup: "session/new", systemPrompt: standard, dirs },
+				{ setup: "session/resume", systemPrompt: standard, dirs },
+				{ setup: "session/new", systemPrompt: standard, dirs: [tmpdir()] },
 			]);
 		} finally {
 			await f.cleanup();
@@ -430,10 +432,10 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 		}
 	});
 
-	it("does not send images without the opt-in", async () => {
+	it("does not send images when explicitly disabled", async () => {
 		const f = fixture("images");
 		try {
-			const session = await f.open({});
+			const session = await f.open({ images: false });
 			expect(session.model?.input).toEqual(["text"]);
 			await session.prompt("keep the text", { images: [image] });
 			expect(f.wire()).toEqual([{ setup: "session/new" }, setting("model", "fixture"), { prompt: "keep the text" }]);

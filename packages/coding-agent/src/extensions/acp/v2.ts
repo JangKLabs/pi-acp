@@ -10,18 +10,16 @@ import {
 	RequestError,
 	type RequestPermissionRequest,
 	type RequestPermissionResponse,
-	RequestPermissionSubject,
 	type SessionConfigOption,
 	SessionUpdate,
 	StateUpdate,
-	type ToolCallUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+
 import { VERSION } from "../../config.ts";
 import type { AcpFamily, AcpPrompt, LateAnswer } from "./connection.ts";
 import { sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpNativePermissions } from "./native-permissions.ts";
-import { PI_TOOL_SERVER } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
 import { openSession } from "./resume.ts";
 import { AcpSessionSelectors } from "./session-options.ts";
@@ -37,16 +35,27 @@ export const acpV2: AcpFamily = {
 		let sessionId: string | undefined;
 		const provider = new McpOverAcpProvider();
 		let reader: SessionReader | undefined;
+		let notify: ((message: string) => void) | undefined;
+		let reportedHeadless = false;
+		const setupUsage = new Map<string, AcpUsage>();
 		const app = client({ name: "pi" })
 			.onRequest("session/request_permission", ({ params, signal }) => {
-				// Some harnesses omit the tool's name or arguments here and only send the call ID.
-				const request = reader?.enrichPermission(params) ?? params;
-				const borrowed = loan?.permission(request);
+				// Only a verified tool loan answers itself; anything else goes to review, never a name veto.
+				const borrowed = loan?.permission(params);
 				if (borrowed?.outcome.outcome === "selected") return borrowed;
-				return reader?.reviewPermission(request, signal) ?? { outcome: { outcome: "cancelled" } };
+				if (!nativePermissions && !reportedHeadless) {
+					notify?.("ACP permission cancelled: review requires a TUI or RPC controller");
+					reportedHeadless = true;
+				}
+				return reader?.reviewPermission(params, signal) ?? { outcome: { outcome: "cancelled" } };
 			})
 			.onNotification("session/update", ({ params }) => {
 				if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
+				else if (!reader && SessionUpdate.isUsageUpdate(params.update)) {
+					const usage = setupUsage.get(params.sessionId) ?? new AcpUsage();
+					usage.update(params.update);
+					setupUsage.set(params.sessionId, usage);
+				}
 			});
 		if (elicitation)
 			app.onRequest("elicitation/create", ({ params, signal }) => elicitation.create(params, sessionId, signal));
@@ -58,6 +67,7 @@ export const acpV2: AcpFamily = {
 			close: (error) => connection.close(error),
 			async start(target, options) {
 				const { cwd, resumeId } = target;
+				notify = target.notify;
 				const result = await agent.request(
 					"initialize",
 					{
@@ -75,39 +85,33 @@ export const acpV2: AcpFamily = {
 					throw new Error("ACPv2 session/new unsupported: agent did not advertise capabilities.session");
 				}
 				const sessionCaps = result.capabilities.session;
-				const imagePrompts = !!(target.sessionOptions?.images && sessionCaps.prompt?.image);
+				// Images follow what the peer advertises unless the route turns them off.
+				const imagePrompts = target.sessionOptions?.images !== false && !!sessionCaps.prompt?.image;
 				const directories = target.sessionOptions?.additionalDirectories;
 				if (directories?.length && !sessionCaps.additionalDirectories) {
 					throw new Error("ACPv2 agent did not advertise capabilities.session.additionalDirectories");
 				}
 				const caps = sessionCaps.mcp;
-				if (loan && !caps?.acp) throw new Error("Pi tool lending requires ACP2 MCP-over-ACP");
+				// Without in-band MCP there is nothing to lend; text prompts still work.
+				let lending = loan;
+				if (lending && !caps?.acp) {
+					target.notify?.("ACPv2 agent does not offer MCP over ACP; Pi tools are not lent on this route");
+					lending = undefined;
+				}
 				const tools = sessionTools(
 					target,
 					provider,
 					agent,
 					{ name: "ACP v2", http: !!caps?.http, acp: !!caps?.acp },
-					loan,
+					lending,
 				);
-				// Agy can expose exact tool names instead of the generic call_mcp_tool wrapper.
+				// Standard setup only: the system prompt append goes where the peer advertises support.
 				const append = target.sessionOptions?.systemPromptAppend;
-				// A standard append capability carries the text itself; Agy and synthesized v1 peers read
-				// the Antigravity extension instead. The eager loan declaration rides along either way.
-				const extension = { systemPrompt: { append } };
-				const antigravity = {
-					...(loan && { eagerMcpServers: [PI_TOOL_SERVER] }),
-					...(append && !sessionCaps.systemPrompt && extension),
-				};
-				const fallback = append && !sessionCaps.systemPrompt ? extension : {};
 				const setup = {
 					...(directories?.length && { additionalDirectories: directories }),
-					...(append &&
-						sessionCaps.systemPrompt && {
-							systemPrompt: { mode: "append" as const, content: [{ type: "text" as const, text: append }] },
-						}),
-					...(Object.keys(antigravity).length || Object.keys(fallback).length
-						? { _meta: { antigravity, ...fallback } }
-						: {}),
+					...(append && {
+						systemPrompt: { mode: "append" as const, content: [{ type: "text" as const, text: append }] },
+					}),
 				};
 				const dispose = async () => {
 					reader?.stop();
@@ -130,38 +134,35 @@ export const acpV2: AcpFamily = {
 					);
 					const id = session.sessionId;
 					sessionId = id;
-					loan?.bind(id);
+					lending?.bind(id);
 					const selectors = new AcpSessionSelectors(agent, sessionId, session.configOptions);
 					const desired = target.sessionOptions?.config;
 					const levels = target.sessionOptions?.thinkingLevels;
-					const configured =
-						!!levels ||
-						desired?.mode !== undefined ||
-						desired?.thought_level !== undefined ||
-						desired?.speed !== undefined;
+
 					// Subscribe only after setup: replay and configuration snapshots are
 					// not answers to the next prompt. No replayFrom cursor is requested.
 					const active = new SessionReader(
 						agent,
 						sessionId,
 						nativePermissions,
-						configured ? (updated) => selectors.update(updated) : undefined,
+						(updated) => selectors.update(updated),
+						setupUsage.get(id),
 					);
+					setupUsage.clear();
 					reader = active;
 					return {
 						resumableId: id,
+						cancelTool: (key) => active.cancelTool(key),
 						imagePrompts,
 						selectModel: (modelId, options) => selectors.selectModel(modelId, options),
-						configure: configured
-							? async (options, thinkingLevel) => {
-									if (levels && (thinkingLevel === undefined || !levels.includes(thinkingLevel)))
-										throw new Error("ACPv2 thinking level is not in this route's thinkingLevels");
-									await selectors.configure(
-										levels ? { ...desired, thought_level: thinkingLevel } : (desired ?? {}),
-										options,
-									);
-								}
-							: undefined,
+						configure: async (options, thinkingLevel) => {
+							if (levels && (thinkingLevel === undefined || !levels.includes(thinkingLevel)))
+								throw new Error("ACPv2 thinking level is not in this route's thinkingLevels");
+							await selectors.configure(
+								{ ...desired, thought_level: desired?.thought_level ?? thinkingLevel },
+								options,
+							);
+						},
 						cancel: () => agent.notify("session/cancel", { sessionId: active.sessionId }),
 						dispose,
 						prompt: (prompt, response, onLate, signal) => active.prompt(prompt, response, onLate, signal),
@@ -174,14 +175,6 @@ export const acpV2: AcpFamily = {
 		};
 	},
 };
-
-/** What a harness has said about one guest tool call so far this turn, merged update by update. */
-interface ToolCallFields {
-	name?: string;
-	title?: string;
-	rawInput?: Record<string, unknown>;
-	_meta?: Record<string, unknown>;
-}
 
 interface Turn {
 	response: AcpResponse;
@@ -203,13 +196,12 @@ interface Turn {
  */
 class SessionReader {
 	private readonly agent: ClientContext;
-	private readonly usage = new AcpUsage();
+	private readonly usage: AcpUsage;
+	private lastResponse?: AcpResponse;
 	private readonly nativePermissions?: AcpNativePermissions;
 	private readonly onConfig?: (options: SessionConfigOption[]) => void;
 	readonly sessionId: string;
 	private turn?: Turn;
-	/** Keyed by toolCallId for the active turn only; a settled turn forgets its calls. */
-	private readonly toolCalls = new Map<string, ToolCallFields>();
 	private late?: (event: SessionUpdate) => void;
 	private stopped = false;
 
@@ -218,13 +210,20 @@ class SessionReader {
 		sessionId: string,
 		nativePermissions?: AcpNativePermissions,
 		onConfig?: (options: SessionConfigOption[]) => void,
+		usage = new AcpUsage(),
 	) {
+		this.usage = usage;
 		this.agent = agent;
 		this.sessionId = sessionId;
 		this.nativePermissions = nativePermissions;
 		this.onConfig = onConfig;
 	}
 
+	async cancelTool(key: string): Promise<void> {
+		const toolCallId = this.lastResponse?.observations.cancellable(key);
+		if (!toolCallId || this.stopped) throw new Error("This call is not cancellable");
+		await this.agent.request("tool_call/cancel", { sessionId: this.sessionId, toolCallId });
+	}
 	reviewPermission(
 		params: RequestPermissionRequest,
 		signal: AbortSignal,
@@ -248,30 +247,7 @@ class SessionReader {
 		this.turn?.nativeReview?.abort();
 		this.turn?.reject(new Error("ACP session closed"));
 		this.turn = undefined;
-		this.toolCalls.clear();
 		this.late = undefined;
-	}
-
-	/** Fill fields the permission request omitted from the tool call update that shares its ID. */
-	enrichPermission(params: RequestPermissionRequest): RequestPermissionRequest {
-		const subject = params.subject;
-		if (!subject || !RequestPermissionSubject.isToolCall(subject)) return params;
-		const known = this.toolCalls.get(subject.toolCall.toolCallId);
-		if (!known) return params;
-		const call = subject.toolCall;
-		return {
-			...params,
-			subject: {
-				...subject,
-				toolCall: {
-					...call,
-					...(call.name === undefined && known.name !== undefined && { name: known.name }),
-					...(call.title === undefined && known.title !== undefined && { title: known.title }),
-					...(call.rawInput === undefined && known.rawInput !== undefined && { rawInput: known.rawInput }),
-					...(call._meta === undefined && known._meta !== undefined && { _meta: known._meta }),
-				},
-			},
-		};
 	}
 
 	receive(event: SessionUpdate): void {
@@ -279,11 +255,17 @@ class SessionReader {
 			this.onConfig?.(event.configOptions);
 			return;
 		}
-		if (SessionUpdate.isToolCallUpdate(event)) this.rememberToolCall(event);
 		const turn = this.turn;
-		if (SessionUpdate.isUsageUpdate(event)) {
-			const message = this.usage.update(event);
-			turn?.response.showUsage(message);
+		if (!turn && SessionUpdate.isUsageUpdate(event)) {
+			this.usage.update(event);
+			return;
+		}
+		if (
+			!turn &&
+			this.lastResponse &&
+			(SessionUpdate.isToolCallUpdate(event) || SessionUpdate.isToolCallContentChunk(event))
+		) {
+			update(this.lastResponse, event);
 			return;
 		}
 		if (!turn) this.late?.(event);
@@ -291,19 +273,12 @@ class SessionReader {
 		else this.applyTurn(turn, event);
 	}
 
-	/** Trackers report one field per update; keep every field a call has shown so far. */
-	private rememberToolCall(event: ToolCallUpdate): void {
-		const fields = this.toolCalls.get(event.toolCallId) ?? {};
-		if (typeof event.name === "string") fields.name = event.name;
-		if (typeof event.title === "string") fields.title = event.title;
-		const rawInput = record(event.rawInput);
-		if (rawInput) fields.rawInput = { ...fields.rawInput, ...rawInput };
-		const meta = record(event._meta);
-		if (meta) fields._meta = { ...fields._meta, ...meta };
-		this.toolCalls.set(event.toolCallId, fields);
-	}
-
 	private applyTurn(turn: Turn, event: SessionUpdate): void {
+		if (SessionUpdate.isUsageUpdate(event)) {
+			turn.response.showUsage(this.usage.update(event, turn.messageId));
+			turn.response.setContext(this.usage.snapshot());
+			return;
+		}
 		if (SessionUpdate.isUserMessage(event) || SessionUpdate.isUserMessageChunk(event)) {
 			if (event.messageId === turn.messageId) turn.inserted = true;
 			return;
@@ -314,7 +289,12 @@ class SessionReader {
 			if (StateUpdate.isIdle(event)) {
 				if (turn.inserted && turn.active) {
 					this.turn = undefined;
-					this.toolCalls.clear();
+					// The terminal record of this receipt is the one charge for the work it covers.
+					turn.response.setContext(this.usage.snapshot());
+					if (turn.messageId) {
+						const usage = this.usage.complete(turn.messageId, event.usage);
+						if (usage) turn.response.settleUsage(usage, this.sessionId, turn.messageId);
+					}
 					turn.nativeReview?.abort();
 					if (IdleStateUpdate.isError(event)) turn.reject(new Error(event.error?.message ?? "ACP agent failed"));
 					else turn.resolve(event.stopReason);
@@ -349,6 +329,9 @@ class SessionReader {
 			reject,
 		};
 		this.turn = turn;
+		this.usage.begin();
+		if (this.lastResponse) response.observations.continueSession(this.lastResponse.observations);
+		this.lastResponse = response;
 		const params = {
 			sessionId: this.sessionId,
 			idempotencyKey: randomUUID(),
@@ -367,8 +350,8 @@ class SessionReader {
 				if (this.turn !== turn) return;
 				turn.messageId = messageId;
 				for (const event of turn.buffer) {
-					if (this.turn !== turn) break;
-					this.applyTurn(turn, event);
+					if (this.turn !== turn) this.receive(event);
+					else this.applyTurn(turn, event);
 				}
 				turn.buffer = [];
 			})
@@ -380,16 +363,9 @@ class SessionReader {
 			return stopReason;
 		} finally {
 			if (this.turn === turn) this.turn = undefined;
-			this.toolCalls.clear();
 			turn.nativeReview?.abort();
 		}
 	}
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: undefined;
 }
 
 /** Accumulate post-idle public answer text and surface it on the next idle boundary. */
@@ -417,7 +393,9 @@ function lateSink(onLate: LateAnswer): (event: SessionUpdate) => void {
 
 function update(response: AcpResponse, event: SessionUpdate): void {
 	if (SessionUpdate.isToolCallUpdate(event)) {
-		response.remoteTool();
+		response.observations.report(event);
+	} else if (SessionUpdate.isToolCallContentChunk(event)) {
+		response.observations.append(event.toolCallId, event.content);
 	} else if (SessionUpdate.isAgentMessageChunk(event) || SessionUpdate.isAgentThoughtChunk(event)) {
 		if (!ContentBlock.isText(event.content)) return;
 		const kind = event.sessionUpdate === "agent_message_chunk" ? "text" : "thinking";

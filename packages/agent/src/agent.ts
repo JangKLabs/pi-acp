@@ -594,6 +594,7 @@ export class Agent {
 				break;
 
 			case "tool_execution_start": {
+				if (event.observation) break;
 				const pendingToolCalls = new Set(this._state.pendingToolCalls);
 				pendingToolCalls.add(event.toolCallId);
 				this._state.pendingToolCalls = pendingToolCalls;
@@ -601,6 +602,7 @@ export class Agent {
 			}
 
 			case "tool_execution_end": {
+				if (event.observation) break;
 				const pendingToolCalls = new Set(this._state.pendingToolCalls);
 				pendingToolCalls.delete(event.toolCallId);
 				this._state.pendingToolCalls = pendingToolCalls;

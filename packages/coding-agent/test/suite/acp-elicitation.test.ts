@@ -153,7 +153,7 @@ describe.each([acpV1, acpV2])("$name outer elicitation", (family) => {
 					permission: { outcome: { outcome: "cancelled" } },
 				},
 			});
-			expect(select).not.toHaveBeenCalled();
+			expect(select).toHaveBeenCalledTimes(family === acpV2 ? 1 : 0);
 		} finally {
 			await client.close();
 		}

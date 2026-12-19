@@ -5,6 +5,7 @@ import * as z from "zod/v4";
 import { getAgentDir } from "../../config.ts";
 import { THINKING_LEVEL_OPTIONS } from "../../core/defaults.ts";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
+import type { ModelCapabilities } from "../acp/connection.ts";
 
 const address = z.string().regex(/^[a-f0-9]{64}$/);
 const group = z.string().regex(/^(?:\*\.)?[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/);
@@ -46,8 +47,10 @@ const settings = z.strictObject({
 	piTools: z.record(localAcp2Route, z.array(z.string().min(1))).optional(),
 	/** Exact guest-native tool names that Pi can review on a direct local ACP2 target. */
 	piNativePermissions: z.record(localAcp2Route, z.array(z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/))).optional(),
-	/** Agy session controls, applied only to a direct local ACP2 target. */
+	/** Explicit session controls, applied only to a direct local ACP2 target. */
 	sessionOptions: z.record(localAcp2Route, sessionOptions).optional(),
+	/** Tools lent to an ACP2 route that names no piTools of its own. */
+	defaultPiTools: z.array(z.string().min(1)).optional(),
 });
 export type RogerSettings = z.infer<typeof settings>;
 export function readSettings(): RogerSettings {
@@ -87,6 +90,25 @@ const decision = z.object({
 		request: z.object({ body: z.object({ group: z.string(), body: z.string().optional() }) }),
 	}),
 });
+/** Optional per-model facts a catalogue or discovery offer may carry; all optional, none trusted for setup. */
+export const modelCapabilities = z.object({
+	supports_images: z.boolean().optional(),
+	input_modalities: z.array(z.string().min(1)).optional(),
+	thinking_levels: z.array(z.string().min(1)).optional(),
+	speed: z
+		.object({
+			config_id: z.string().min(1),
+			type: z.enum(["boolean", "select"]),
+			values: z.array(z.string().min(1)).optional(),
+			current: z.union([z.string().min(1), z.boolean()]).optional(),
+		})
+		.optional(),
+	modes: z
+		.array(z.object({ id: z.string().min(1), name: z.string().min(1), description: z.string().optional() }))
+		.optional(),
+	context_window: z.number().int().positive().optional(),
+});
+export type AdvertisedModel = z.infer<typeof modelCapabilities>;
 const advertisedModel = z.object({
 	id: z.string().regex(/^[\w./:+-]{1,256}$/),
 	name: z
@@ -95,6 +117,7 @@ const advertisedModel = z.object({
 		.min(1)
 		.max(256)
 		.regex(/^[^\p{Cc}\p{Cf}]+$/u),
+	...modelCapabilities.shape,
 });
 const advertisement = z.object({
 	acp: z.union([z.literal(1), z.literal(2)]),
@@ -104,6 +127,18 @@ const advertisement = z.object({
 	nick: z.string().nullish(),
 	models: z.array(advertisedModel).optional(),
 });
+
+/** The Pi-facing facts of a catalogue row or offer, with the catalogue's spelling mapped onto Pi's. */
+export function capabilitiesOf(model: AdvertisedModel): ModelCapabilities {
+	return {
+		...(model.supports_images !== undefined && { supportsImages: model.supports_images }),
+		...(model.input_modalities !== undefined && { inputModalities: model.input_modalities }),
+		...(model.thinking_levels !== undefined && { thinkingLevels: model.thinking_levels }),
+		speed: model.speed,
+		modes: model.modes,
+		...(model.context_window !== undefined && { contextWindow: model.context_window }),
+	};
+}
 
 function decode(raw?: string): unknown {
 	if (!raw) return undefined;

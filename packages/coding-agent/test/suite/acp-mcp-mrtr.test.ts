@@ -1,8 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveAcpHttpMcp } from "../../src/extensions/acp/mcp.ts";
 import { acpMcpHandler, buildAcpMcpBackend } from "../../src/extensions/acp/mcp-over-acp.ts";
 
 const provider = fileURLToPath(new URL("../fixtures/acp-mrtr-provider.mjs", import.meta.url));
@@ -28,6 +30,66 @@ describe("ACP MCP-over-ACP MRTR passthrough", () => {
 		dir = undefined;
 	});
 
+	it("keeps provider credentials on the authenticated HTTP leg and honors project trust", async () => {
+		dir = mkdtempSync(join(tmpdir(), "pi-acp-auth-"));
+		const agentDir = join(dir, "agent");
+		mkdirSync(agentDir);
+		mkdirSync(join(dir, ".pi"));
+		vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+		const seen: string[] = [];
+		const server = createServer(async (req, res) => {
+			if (req.method !== "POST") {
+				res.writeHead(405).end();
+				return;
+			}
+			let raw = "";
+			for await (const chunk of req) raw += chunk;
+			const { id, method } = JSON.parse(raw);
+			seen.push(req.headers.authorization ?? "");
+			if (!id && id !== 0) {
+				res.writeHead(202).end();
+				return;
+			}
+			const result =
+				method === "initialize"
+					? {
+							protocolVersion: "2025-11-25",
+							serverInfo: { name: "fixture", version: "1" },
+							capabilities: { tools: {} },
+						}
+					: method === "tools/list"
+						? { tools: [{ name: "read_marker", inputSchema: { type: "object" } }] }
+						: { content: [{ type: "text", text: "authenticated" }] };
+			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const bound = server.address();
+			if (!bound || typeof bound === "string") throw Error("Missing port");
+			const config = { url: `http://127.0.0.1:${bound.port}/mcp`, auth: { provider: "fixture" } };
+			writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { checks: config } }));
+			writeFileSync(join(dir, ".pi", "mcp.json"), JSON.stringify({ mcpServers: { checks: { enabled: false } } }));
+			const access = {
+				providerToken: async (name: string) => (name === "fixture" ? "private-fixture-token" : undefined),
+				projectTrusted: true,
+			};
+			backend = await buildAcpMcpBackend(["checks"], dir, access);
+			expect(seen).toHaveLength(0);
+			await backend.dispose();
+			backend = await buildAcpMcpBackend(["checks"], dir, { ...access, projectTrusted: false });
+			const result = await call("1", { ...tool, _meta: meta }, []);
+			expect(JSON.stringify(result)).toContain("authenticated");
+			expect(seen.length).toBeGreaterThanOrEqual(3);
+			expect(new Set(seen)).toEqual(new Set(["Bearer private-fixture-token"]));
+			expect(JSON.stringify(result)).not.toContain("private-fixture-token");
+			expect(resolveAcpHttpMcp(["checks"], dir).servers).toEqual([]);
+		} finally {
+			await backend?.dispose();
+			backend = undefined;
+			server.closeAllConnections();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+		}
+	});
 	async function setup(mode: string): Promise<string> {
 		dir = mkdtempSync(join(tmpdir(), "pi-acp-mrtr-"));
 		const secret = `marker-${Math.random().toString(36).slice(2)}`;

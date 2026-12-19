@@ -90,7 +90,8 @@ describe("ACP virtual model families", () => {
 		await session.setModel(session.modelRuntime.getModel("acp-v1", "worker")!);
 		await session.prompt("back");
 		expect(getAssistantTexts(harness)).toEqual(["v1 1: first", "v1 2: again", "answer 1: second", "v1 1: back"]);
-		expect(harness.eventsOfType("tool_execution_start")).toHaveLength(0);
+		expect(harness.eventsOfType("tool_execution_start").every((e) => !!e.observation)).toBe(true);
+		expect(harness.eventsOfType("tool_execution_end").length).toBeGreaterThan(0);
 	});
 
 	it("keeps anonymous thought and answer runs in arrival order", async () => {

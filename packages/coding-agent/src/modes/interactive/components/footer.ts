@@ -51,6 +51,7 @@ interface SessionStats {
 	leafId: string | null;
 	entryCount: number;
 	limitsModel: unknown;
+	streamContext: unknown;
 	usageTotals: UsageTotals;
 	latestCacheHitRate: number | undefined;
 	contextUsage: ContextUsage | undefined;
@@ -106,6 +107,8 @@ export class FooterComponent implements Component {
 		const sessionId = sessionManager.getSessionId();
 		const leafId = sessionManager.getLeafId();
 		const limitsModel = this.session.routedModel?.model ?? this.session.model;
+		const stream = this.session.state.streamingMessage;
+		const streamContext = stream?.role === "assistant" ? stream.contextUsage : undefined;
 		const cached = this.sessionStats;
 		if (
 			cached &&
@@ -113,6 +116,7 @@ export class FooterComponent implements Component {
 			cached.sessionId === sessionId &&
 			cached.leafId === leafId &&
 			cached.entryCount === entryCount &&
+			cached.streamContext === streamContext &&
 			cached.limitsModel === limitsModel
 		) {
 			return cached;
@@ -148,6 +152,7 @@ export class FooterComponent implements Component {
 			leafId,
 			entryCount,
 			limitsModel,
+			streamContext,
 			usageTotals,
 			latestCacheHitRate,
 			contextUsage,

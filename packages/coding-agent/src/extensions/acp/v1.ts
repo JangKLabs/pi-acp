@@ -146,10 +146,11 @@ function project(response: AcpResponse) {
 				response.showUsage(usage.update(update));
 				break;
 			case "tool_call":
-			case "tool_call_update":
-				response.remoteTool();
+			case "tool_call_update": {
+				response.observations.report(update);
 				previousKind = undefined;
 				break;
+			}
 			case "agent_message_chunk":
 			case "agent_thought_chunk": {
 				if (update.content.type !== "text") break;

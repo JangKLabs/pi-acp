@@ -22,7 +22,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			await f.harness.session.prompt("allow");
 			await f.harness.session.prompt("veto");
 			const wire = f.readWire();
-			expect(wire).toContainEqual({ setup: true, loan: true, eager: ["pi"] });
+			expect(wire).toContainEqual({ setup: true, loan: true });
 			expect(wire.filter((entry) => entry.prompt)).toEqual([{ prompt: "allow" }, { prompt: "veto" }]);
 			expect(wire).toContainEqual({ inventory: ["write"], hasWriteParameters: true, toolsCapability: true });
 			expect(wire).toContainEqual({ unrelated: { outcome: "cancelled" } });
@@ -143,17 +143,17 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 	});
 
 	it.each(["tui", "rpc"] as const)("reviews exact native calls in %s without executing a Pi tool", async (mode) => {
-		const f = await fixture({ loan: false, native: true });
+		const f = await fixture({ loan: true, piTools: [], native: true });
 		try {
 			const select = vi
 				.fn<ExtensionUIContext["select"]>(async (_title, options) =>
-					options.includes("Next page") ? "Next page" : "Reject once",
+					options.includes("Next page") ? "Next page" : options.find((c) => c.startsWith("reject_once:")),
 				)
-				.mockResolvedValueOnce("Allow once");
+				.mockImplementationOnce(async (_, choices) => choices.find((c) => c.startsWith("allow_once:")));
 			await f.select({ select }, mode);
 			await f.harness.session.prompt("native-review");
 			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ nativeIdle: { outcome: "cancelled" } }));
-			expect(f.readWire()).toContainEqual({ nativeInvalid: Array(6).fill("cancelled") });
+			expect(f.readWire()).toContainEqual({ wrongReview: { outcome: "cancelled" } });
 			expect(f.readWire()).toContainEqual({
 				nativeDecisions: [
 					{ outcome: "selected", optionId: "guest-once" },
@@ -164,16 +164,25 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			const pages = select.mock.calls.slice(1);
 			expect(title).toContain("write_file");
 			expect(title).toContain(JSON.stringify({ Path: "native.txt", Content: "line one\nline two" }));
-			expect(title).not.toContain("Untrusted guest title");
-			expect(options).toEqual(["Reject once", "Allow once"]);
+			expect(title).toContain("Untrusted guest title");
+			expect(options).toEqual([
+				"Cancel",
+				'allow_always: "Grant all" ["guest-grant-all"]',
+				'allow_once: "Guest allow label" ["guest-once"]',
+				'reject_once: "Guest reject label" ["guest-deny"]',
+			]);
 			expect(dialog?.blockedKind).toBe("permission");
 			expect(pages.length).toBeGreaterThan(1);
-			for (const [, choices] of pages.slice(0, -1)) expect(choices).not.toContain("Allow once");
-			expect(pages.at(-1)?.[1]).toContain("Allow once");
+			for (const [, choices] of pages.slice(0, -1))
+				expect(choices).toEqual(expect.not.arrayContaining([expect.stringMatching(/^allow/)]));
+			expect(pages.at(-1)?.[1]).toEqual([...options, "Previous page"]);
 			const args = pages.map(([page]) => page.slice(page.indexOf("\n") + 1)).join("");
 			expect(args).not.toContain("\u001b");
 			expect(args).not.toContain("\u202e");
-			expect(JSON.parse(args)).toEqual({ Path: "other.txt", Content: `${"abc ".repeat(400)}\u001b[2J\u202eend` });
+			expect(JSON.parse(args).subject.toolCall.rawInput).toEqual({
+				Path: "other.txt",
+				Content: `${"abc ".repeat(400)}\u001b[2J\u202eend`,
+			});
 			expect(f.hook).not.toHaveBeenCalled();
 			expect(f.readWire()).toContainEqual({ setup: true, loan: false });
 		} finally {
@@ -186,18 +195,20 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		try {
 			await f.select();
 			await f.harness.session.prompt("allow");
-			expect(f.readWire()).toContainEqual({ setup: true, loan: true, eager: ["pi"] });
+			expect(f.readWire()).toContainEqual({ setup: true, loan: true });
 			expect(getAssistantTexts(f.harness).filter(Boolean)).toEqual(["Pi accepted"]);
 			expect(readFileSync(join(f.dir, "allow.txt"), "utf8")).toBe("from Pi");
 		} finally {
 			await f.close();
 		}
-		const native = await fixture({ loan: false, native: true, remote: true });
+		const native = await fixture({ loan: true, piTools: [], native: true, remote: true });
 		try {
 			const select = vi
 				.fn<ExtensionUIContext["select"]>()
-				.mockResolvedValueOnce("Allow once")
-				.mockResolvedValue("Reject once");
+				.mockImplementationOnce(async (_, choices) => choices.find((c) => c.startsWith("allow_once:")))
+				.mockImplementation(async (_, choices) =>
+					choices.includes("Next page") ? "Next page" : choices.find((c) => c.startsWith("reject_once:")),
+				);
 			await native.select({ select });
 			await native.harness.session.prompt("native-review");
 			await vi.waitFor(() =>
@@ -216,14 +227,14 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 	it.each([
 		{ native: true, remote: false, hasUI: false },
 		{ native: false, remote: false, hasUI: true },
-	])("keeps native permissions closed on ineligible routes (%j)", async ({ hasUI, ...route }) => {
+	])("needs a UI but no route opt-in for permission review (%j)", async ({ hasUI, ...route }) => {
 		const f = await fixture({ loan: false, ...route });
 		try {
 			const select = vi.fn<ExtensionUIContext["select"]>().mockResolvedValue("Allow once");
 			await f.select(hasUI ? { select } : false);
 			await f.harness.session.prompt("native-ineligible");
 			expect(f.readWire()).toContainEqual({ nativeCancelled: "cancelled" });
-			expect(select).not.toHaveBeenCalled();
+			expect(select).toHaveBeenCalledTimes(hasUI ? 1 : 0);
 		} finally {
 			await f.close();
 		}
@@ -232,7 +243,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 	it.each(["native-local", "native-idle", "native-reverse", "native-cancel-withdraw"])(
 		"dismisses native review on %s",
 		async (input) => {
-			const f = await fixture({ loan: false, native: true });
+			const f = await fixture({ loan: true, piTools: [], native: true });
 			const opened = Promise.withResolvers<AbortSignal>();
 			const decision = Promise.withResolvers<string>();
 			let prompt: Promise<void> | undefined;
@@ -277,7 +288,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 	);
 
 	it("dismisses native review and settles its request once during session close", async () => {
-		const f = await fixture({ loan: false, native: true });
+		const f = await fixture({ loan: true, piTools: [], native: true });
 		const opened = Promise.withResolvers<AbortSignal>();
 		const decision = Promise.withResolvers<string>();
 		let prompt: Promise<void> | undefined;
@@ -341,6 +352,9 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			await f.harness.session.prompt("codemode-read");
 			const wire = f.readWire();
 			expect(wire).toContainEqual(expect.objectContaining({ inventory: ["read", "codemode"] }));
+			const description = wire.find((e) => e.description)?.description;
+			expect(description).toContain("read");
+			expect(description).not.toContain("tools.write");
 			expect(lastScript(wire)).toMatchObject({
 				returned: expect.objectContaining({
 					isError: false,
@@ -392,8 +406,32 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
-	it('lends every active tool under "*" and lets codemode scripts use them', async () => {
-		const f = await fixture({ loan: true, codemode: true, piTools: ["*"], active: ["read", "write", "codemode"] });
+	it.each([true, false])(
+		"keeps pending and connected namespaces consistent with wildcard=%s",
+		async (unrestricted) => {
+			const f = await fixture({
+				loan: true,
+				codemode: true,
+				namespaces: true,
+				piTools: unrestricted ? ["*", "codemode"] : ["codemode", "read"],
+				active: ["read"],
+			});
+			try {
+				await f.select();
+				await f.harness.session.prompt("codemode-namespace");
+				const wire = f.readWire();
+				const description = String(wire.find((e) => e.description)?.description);
+				expect(description.includes("warming")).toBe(unrestricted);
+				expect(description.includes("Connected namespace")).toBe(unrestricted);
+				expect(JSON.stringify(wire)).toContain(unrestricted ? "from lab" : "not lent");
+				expect(f.hook.mock.calls.some(([name]) => name === "lab__echo")).toBe(unrestricted);
+			} finally {
+				await f.close();
+			}
+		},
+	);
+	it("lends active tools and codemode by default", async () => {
+		const f = await fixture({ loan: false, codemode: true, active: ["read", "write"] });
 		try {
 			writeFileSync(join(f.dir, "marker.txt"), "CM-MARKER");
 			await f.select();
@@ -489,7 +527,7 @@ exit 1
 					.trim()
 					.split("\n")
 					.map((line) => JSON.parse(line));
-				expect(entries).toContainEqual({ setup: true, loan: true, eager: ["pi"] });
+				expect(entries).toContainEqual({ setup: true, loan: true });
 				expect(entries).toContainEqual(expect.objectContaining({ inventory: ["write"] }));
 				expect(entries).toContainEqual({ approval: { outcome: "selected", optionId: "allow" } });
 				expect(entries).toContainEqual({ returned: expect.objectContaining({ isError: false }) });
@@ -502,7 +540,7 @@ exit 1
 			}
 		});
 
-		it.each([{}, { piTools: [] }])("registers no loan when the endpoint is %j", async (options) => {
+		it.each([{}, { piTools: [] }])("distinguishes omitted and empty endpoint grants: %j", async (options) => {
 			const dir = mkdtempSync(join(tmpdir(), "pi-acp-env-loan-"));
 			const wire = join(dir, "wire");
 			vi.stubEnv(
@@ -517,8 +555,9 @@ exit 1
 			try {
 				await harness.session.setModel(harness.session.modelRuntime.getModel("acp", "plain")!);
 				await harness.session.prompt("allow");
-				expect(readFileSync(wire, "utf8")).toContain('"loan":false');
-				expect(getAssistantTexts(harness).filter(Boolean)).toEqual(["no loan"]);
+				const lent = !("piTools" in options);
+				expect(readFileSync(wire, "utf8")).toContain(`"loan":${lent}`);
+				expect(getAssistantTexts(harness).filter(Boolean)).toEqual([lent ? "Pi accepted" : "no loan"]);
 			} finally {
 				await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 				harness.cleanup();
@@ -572,7 +611,10 @@ exit 1
 		});
 	});
 
-	it.each([{ loan: false }])("does not lend on non-opted-in routes (%j)", async (options) => {
+	it.each([
+		{ loan: true, piTools: [] },
+		{ loan: false, defaultPiTools: [] },
+	])("does not lend with an explicit empty grant (%j)", async (options) => {
 		const f = await fixture(options);
 		try {
 			await f.select();

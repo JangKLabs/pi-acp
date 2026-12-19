@@ -8,17 +8,21 @@ import {
 	type RequestPermissionRequest,
 	type RequestPermissionResponse,
 	RequestPermissionSubject,
-	type ToolCallUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import * as z from "zod/v4";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
+import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
+import { createCodemodeSection } from "../codemode/tool.ts";
+import { attribution } from "./observation.ts";
 import type { AcpResponse } from "./response.ts";
 
 export const PI_TOOL_SERVER = "pi";
 /** Lends every active Pi tool that does not itself reach other tools. */
 export const ALL_TOOLS = "*";
 const CODEMODE = "codemode";
+/** Lending is on by default for ACP2 routes: every active tool and codemode. */
+export const DEFAULT_LENT_TOOLS: readonly string[] = [ALL_TOOLS, CODEMODE];
 
 const callParams = z.object({ name: z.string(), arguments: z.record(z.string(), z.json()).optional() });
 
@@ -46,19 +50,24 @@ export interface LoanServers {
 export class PiToolLoan {
 	private readonly names: ReadonlySet<string>;
 	private readonly servers: ReadonlySet<string>;
-	private readonly pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "setToolCallScope" | "getToolCallScope">;
+	private readonly pi: Pick<
+		ExtensionAPI,
+		"getActiveTools" | "getAllTools" | "setToolCallScope" | "getPendingNamespaces" | "getSettings"
+	>;
 	private sessionId?: string;
+	private serverId?: string;
+
 	private turn?: Turn;
 	private yielded?: Pick<Turn, "signal" | "response">;
 
-	constructor(
-		pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "setToolCallScope" | "getToolCallScope">,
-		names: string[],
-		servers: LoanServers = {},
-	) {
+	constructor(pi: PiToolLoan["pi"], names: string[], servers: LoanServers = {}) {
 		this.pi = pi;
 		this.names = new Set(names);
 		this.servers = new Set([...(servers.mcp ?? []), ...(servers.mcpOverAcp ?? [])]);
+	}
+
+	register(id: string): void {
+		this.serverId = id;
 	}
 
 	bind(sessionId: string): void {
@@ -102,10 +111,6 @@ export class PiToolLoan {
 		return this.turn?.pending !== undefined;
 	}
 
-	/**
-	 * Permission only lets the guest reach tools/call; Pi's real policy runs after that.
-	 * A bare tool name never matches: a guest-native tool called "read" is not a lent Pi tool.
-	 */
 	/** Whether `toolCallId` is a lent call parked in the active turn (a codemode script of this route). */
 	isActiveLoanCall(toolCallId: string): boolean {
 		return this.turn?.pending?.id === toolCallId && !this.turn.signal?.aborted;
@@ -114,13 +119,17 @@ export class PiToolLoan {
 	/**
 	 * What a lent codemode script may call: never codemode itself; a Pi tool only when lent (or active
 	 * under "*"); an MCP tool only when its server is opted in for this route or the tool is lent by name,
-	 * so "*" never exposes other global MCP servers.
+	 * while "*" includes the namespaces Pi itself exposes.
 	 */
 	allowsNestedTool(tool: { name: string; namespace?: { name: string } }, active: ReadonlySet<string>): boolean {
 		if (tool.name === CODEMODE) return false;
-		const server = tool.namespace?.name ?? /^mcp__(.+?)__/.exec(tool.name)?.[1];
-		if (server !== undefined) return this.servers.has(server) || this.names.has(tool.name);
-		return (this.names.has(ALL_TOOLS) && active.has(tool.name)) || this.names.has(tool.name);
+		const server = tool.namespace?.name;
+		if (server !== undefined) return this.unrestricted || this.servers.has(server) || this.names.has(tool.name);
+		return active.has(tool.name) && (this.unrestricted || this.names.has(tool.name));
+	}
+
+	private get unrestricted(): boolean {
+		return this.names.has(ALL_TOOLS);
 	}
 
 	/** The nested-call guard for tool_call events of this route: by tool name, against Pi's registry. */
@@ -133,19 +142,31 @@ export class PiToolLoan {
 		if (tool !== CODEMODE || !this.pi.setToolCallScope) return;
 		const active = new Set(this.pi.getActiveTools());
 		this.pi.setToolCallScope(toolCallId, {
-			tool: (entry) => this.allowsNestedTool(entry, active),
-			namespace: (name) => this.servers.has(name),
+			tool: ({ name }, namespace) => this.allowsNestedTool({ name, namespace }, active),
+			namespace: (name) => this.unrestricted || this.servers.has(name),
 		});
 	}
 
+	/**
+	 * Only Roger's attribution of the request to this server's named, lent tool answers itself, and only
+	 * to let the call reach Pi's tool policy. A server-wide approval names no action and is not consent.
+	 */
 	permission(params: RequestPermissionRequest): RequestPermissionResponse {
 		if (this.turn && !this.turn.signal?.aborted && params.sessionId === this.sessionId && params.subject) {
 			const subject = params.subject;
 			if (RequestPermissionSubject.isToolCall(subject)) {
-				const names = new Set(this.tools().map((tool) => tool.name));
-				if (lentToolName(subject.toolCall, params._meta, names)) {
+				const attributed = attribution.safeParse(subject.toolCall._meta?.["roger/mcp"]).data;
+				const toolName = attributed?.toolName;
+				if (
+					attributed?.scope === "tool" &&
+					attributed.serverName === PI_TOOL_SERVER &&
+					attributed.serverId === this.serverId &&
+					typeof toolName === "string" &&
+					this.activeTools().some((tool) => tool.name === toolName)
+				) {
 					const option = params.options.find((choice) => choice.kind === "allow_once");
-					if (option) return { outcome: { outcome: "selected", optionId: option.optionId } };
+					if (option && params.options.filter((o) => o.optionId === option.optionId).length === 1)
+						return { outcome: { outcome: "selected", optionId: option.optionId } };
 				}
 			}
 		}
@@ -163,13 +184,21 @@ export class PiToolLoan {
 		return stream;
 	}
 
-	readonly handle: McpRequestHandler = async ({ method, params, sessionId, signal }) => {
+	readonly handle: McpRequestHandler = async ({
+		method,
+		params,
+		sessionId,
+		signal,
+		toolCallId,
+		serverId,
+		requestId,
+	}) => {
 		switch (method) {
 			case "server/discover":
 				return {
 					result: {
 						resultType: "complete",
-						// Strict MCP 2026-07-28 clients (Codex) reject a listing without explicit cache scope.
+						// Strict MCP 2026-07-28 clients reject a listing without explicit cache scope.
 						cacheScope: "private",
 						ttlMs: 0,
 						supportedVersions: [MCP_PROTOCOL_VERSION],
@@ -178,7 +207,18 @@ export class PiToolLoan {
 					},
 				};
 			case "tools/list":
-				return { result: { resultType: "complete", cacheScope: "private", ttlMs: 0, tools: this.tools() } };
+				return {
+					result: {
+						resultType: "complete",
+						cacheScope: "private",
+						ttlMs: 0,
+						tools: this.activeTools().map((tool) => ({
+							name: tool.name,
+							description: this.describe(tool),
+							inputSchema: tool.parameters,
+						})),
+					},
+				};
 			case "tools/call": {
 				const input = callParams.safeParse(params);
 				const turn = this.turn;
@@ -187,7 +227,7 @@ export class PiToolLoan {
 				if (!turn || turn.signal?.aborted || (sessionId !== undefined && sessionId !== this.sessionId)) {
 					return { error: { code: -32602, message: "No active Pi tool loan for this session" } };
 				}
-				if (!input.success || !this.tools().some((tool) => tool.name === input.data.name)) {
+				if (!input.success || !this.activeTools().some((tool) => tool.name === input.data.name)) {
 					return { error: { code: -32602, message: "Tool is not active in this Pi loan" } };
 				}
 				if (turn.pending) return { error: { code: -32004, message: "A Pi tool call is already in progress" } };
@@ -216,6 +256,8 @@ export class PiToolLoan {
 				signal.addEventListener("abort", cancel, { once: true });
 				try {
 					this.scopeNested(id, input.data.name);
+					if (toolCallId && sessionId === this.sessionId && serverId === this.serverId)
+						turn.response.observations.link(toolCallId, { serverId, requestId, name: input.data.name, id });
 					turn.response.yieldTool({
 						type: "toolCall",
 						id,
@@ -234,7 +276,7 @@ export class PiToolLoan {
 		}
 	};
 
-	private tools() {
+	private activeTools() {
 		const active = new Set(this.pi.getActiveTools());
 		return this.pi
 			.getAllTools()
@@ -243,48 +285,24 @@ export class PiToolLoan {
 					(this.names.has(ALL_TOOLS) || this.names.has(tool.name)) &&
 					active.has(tool.name) &&
 					(!tool.reachesTools || tool.name === CODEMODE),
-			)
-			.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters }));
+			);
 	}
-}
 
-function record(value: unknown): Record<string, unknown> | undefined {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: undefined;
-}
-
-/**
- * The lent tool a permission request names, under every harness convention for an MCP tool:
- * eager `mcp_pi_<tool>` (Agy), `mcp__pi__<tool>` (Claude, in name, `_meta.claudeCode.toolName` or title),
- * `pi/<tool>` and `pi:<tool>`, and Codex's server-scoped MCP approval. Only a server-qualified name counts.
- */
-export function lentToolName(
-	call: ToolCallUpdate,
-	requestMeta: unknown,
-	names: ReadonlySet<string>,
-): string | undefined {
-	const meta = record(call._meta);
-	const claude = record(meta?.claudeCode);
-	const candidates = [call.name, claude?.toolName, call.title].filter((c): c is string => typeof c === "string");
-	for (const candidate of candidates) {
-		for (const name of names) {
-			if (
-				candidate === `mcp_${PI_TOOL_SERVER}_${name}` ||
-				candidate === `mcp__${PI_TOOL_SERVER}__${name}` ||
-				candidate === `${PI_TOOL_SERVER}/${name}` ||
-				candidate === `${PI_TOOL_SERVER}:${name}`
-			)
-				return name;
-		}
+	private describe(tool: { name: string; description: string }): string {
+		if (tool.name !== CODEMODE) return tool.description;
+		const active = new Set(this.pi.getActiveTools());
+		const tools = this.pi.getAllTools().filter((entry) => this.allowsNestedTool(entry, active));
+		const pending = this.pi
+			.getPendingNamespaces()
+			.filter((p) => this.unrestricted || this.servers.has(p.namespace.name));
+		// "only" includes active direct tools in the section even when Pi also declares them separately.
+		const section = createCodemodeSection(
+			tools,
+			pending,
+			active,
+			"only",
+			this.pi.getSettings().codemode?.inlineBudget ?? SETTINGS_DEFAULTS.codemode.inlineBudget,
+		);
+		return section ? `${tool.description}\n\n${section}` : tool.description;
 	}
-	const request = record(requestMeta);
-	if (request?.is_mcp_tool_approval !== true) return;
-	const input = record(call.rawInput);
-	if (input?.serverName !== PI_TOOL_SERVER) return;
-	// Scoped to this server: a named tool must itself be lent; only an approval that names no tool
-	// covers whatever is lent. handle() still checks each tools/call against the active allowlist.
-	if (input.toolName !== undefined)
-		return typeof input.toolName === "string" && names.has(input.toolName) ? input.toolName : undefined;
-	return names.values().next().value;
 }

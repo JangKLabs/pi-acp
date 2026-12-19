@@ -12,6 +12,7 @@ import {
 	getToolStateChanges,
 	mergeClientIdentity,
 	normalizeContext,
+	type ObservedToolCall,
 	PI_ATTRIBUTION,
 	type SystemMessage,
 	type ToolResultMessage,
@@ -33,6 +34,24 @@ import type {
 	PrepareNextTurnContext,
 	StreamFn,
 } from "./types.ts";
+
+/** Report donor activity to listeners without entering the local tool queue. Linked calls
+ * already have a local lifecycle, so their reports only decorate that execution. */
+export function observationEvents(tool: ObservedToolCall, previous?: ObservedToolCall): AgentEvent[] {
+	const common = {
+		observation: tool,
+		toolName: tool.name ?? tool.title ?? tool.kind ?? "tool",
+		toolCallId: tool.localCallId ?? tool.key,
+	};
+	const events: AgentEvent[] = [];
+	const ended = (value?: ObservedToolCall) => ["completed", "failed", "cancelled"].includes(value?.status ?? "");
+	if (!previous && !tool.localCallId) events.push({ ...common, type: "tool_execution_start", args: tool.input });
+	if (!tool.localCallId && ended(tool) && !ended(previous)) {
+		events.push({ ...common, type: "tool_execution_end", result: tool.output, isError: tool.status === "failed" });
+	} else if (previous || tool.localCallId)
+		events.push({ ...common, type: "tool_execution_update", args: tool.input, partialResult: tool.output });
+	return events;
+}
 
 export type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
 
@@ -450,6 +469,8 @@ async function streamAssistantResponse(
 			case "toolcall_start":
 			case "toolcall_delta":
 			case "toolcall_end":
+			case "context_usage":
+			case "observed_tools":
 				if (partialMessage) {
 					partialMessage = event.partial;
 					context.messages[context.messages.length - 1] = partialMessage;
@@ -458,6 +479,8 @@ async function streamAssistantResponse(
 						assistantMessageEvent: event,
 						message: { ...partialMessage },
 					});
+					if (event.type === "observed_tools")
+						for (const report of observationEvents(event.tool, event.previous)) await emit(report);
 				}
 				break;
 

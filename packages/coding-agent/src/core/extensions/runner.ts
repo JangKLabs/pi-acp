@@ -381,6 +381,7 @@ export class ExtensionRunner {
 	private hasPendingMessagesFn: () => boolean = () => false;
 	private getContextUsageFn: () => ContextUsage | undefined = () => undefined;
 	private compactFn: (options?: CompactOptions) => void = () => {};
+	private reportObservedToolFn?: ExtensionContextActions["reportObservedTool"];
 	private commitIdleBoundaryFn?: ExtensionContextActions["commitIdleBoundary"];
 	private getSystemPromptFn: () => string = () => "";
 	private getSystemPromptOptionsFn: () => BuildSystemPromptOptions = () =>
@@ -465,6 +466,7 @@ export class ExtensionRunner {
 		this.shutdownHandler = contextActions.shutdown;
 		this.getContextUsageFn = contextActions.getContextUsage;
 		this.compactFn = contextActions.compact;
+		this.reportObservedToolFn = contextActions.reportObservedTool;
 		this.commitIdleBoundaryFn = contextActions.commitIdleBoundary;
 		this.getSystemPromptFn = contextActions.getSystemPrompt;
 		this.getSystemPromptOptionsFn =
@@ -972,6 +974,10 @@ export class ExtensionRunner {
 			compact: (options) => {
 				runner.assertActive();
 				runner.compactFn(options);
+			},
+			reportObservedTool: (owner, tool, previous) => {
+				runner.assertActive();
+				runner.reportObservedToolFn?.(owner, tool, previous);
 			},
 			commitIdleBoundary: (entries) => {
 				runner.assertActive();

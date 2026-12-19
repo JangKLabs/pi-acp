@@ -137,16 +137,44 @@ esac\n`,
 			"acp open acp2/muse/hydrogen",
 			"acp open acp1/agy/hydrogen",
 		]);
-		expect(harness.eventsOfType("tool_execution_start")).toHaveLength(0);
+		expect(harness.eventsOfType("tool_execution_start").map((e) => !!e.observation)).toEqual([true, true, true]);
 	});
 
-	it("does not pick a subprocess as an implicit fallback when no provider is configured", async () => {
+	it("refreshes capabilities without a label change and keeps registration lazy", async () => {
+		const runtime = harness.session.modelRuntime;
+		await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+		const row = {
+			...muse2,
+			supports_images: true,
+			input_modalities: ["text", "image"],
+			thinking_levels: ["low", "high"],
+			speed: { type: "boolean", config_id: "fast", current: false },
+			modes: [{ id: "safe", name: "Safe" }],
+			context_window: 12000,
+		};
+		const refresh = async (size: number) => {
+			writeFileSync(
+				join(dir, "catalog"),
+				JSON.stringify({ version: 1, models: [{ ...row, context_window: size }] }),
+			);
+			await runtime.refreshPickerModels(new AbortController().signal);
+			return runtime.getModel("ACP2", "muse/hydrogen");
+		};
+		expect(await refresh(12000)).toMatchObject({
+			input: ["text", "image"],
+			thinkingLevelMap: { high: "high", medium: null },
+			contextWindow: 12000,
+		});
+		expect(await refresh(24000)).toMatchObject({ contextWindow: 24000 });
+		expect(log().some((line) => line.includes(" open "))).toBe(false);
+	});
+	it("permits catalog fallback without launching a subprocess", async () => {
 		const modelRuntime = harness.session.modelRuntime;
 		const { provider } = harness.getModel();
 		modelRuntime.unregisterProvider(provider);
 		await modelRuntime.refresh({ allowNetwork: false });
 		const options = { modelRuntime, scopedModels: [], isContinuing: false };
-		expect((await findInitialModel(options)).model).toBeUndefined();
+		expect((await findInitialModel(options)).model?.id).toBe("agy/hydrogen");
 		const saved = await findInitialModel({ ...options, defaultProvider: "ACP1", defaultModelId: "agy/hydrogen" });
 		expect(saved.model?.id).toBe("agy/hydrogen");
 	});

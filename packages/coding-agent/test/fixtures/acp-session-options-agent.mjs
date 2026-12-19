@@ -33,7 +33,7 @@ for await (const line of createInterface({input:process.stdin})) {
 			...((scenario === "systemprompt" || scenario === "dirs") && {additionalDirectories:{}}),
 		}}});
 	} else if (method === "session/new" || method === "session/resume") {
-		trace({setup:method, meta:params._meta?.antigravity, systemPrompt:params.systemPrompt, dirs:params.additionalDirectories});
+		trace({setup:method, meta:params._meta, systemPrompt:params.systemPrompt, dirs:params.additionalDirectories});
 		reply(id, { ...(method === "session/new" && { sessionId }), configOptions: configOptions() });
 	} else if (method === "session/set_config_option") {
 		const {configId, type, value} = params;

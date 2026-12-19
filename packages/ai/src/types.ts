@@ -483,6 +483,9 @@ export interface ToolCall {
 }
 
 export interface Usage {
+	thoughtTokens?: number;
+	/** Non-USD charges remain denominated, outside Pi’s dollar total. */
+	workCost?: { currency: string; amount: number };
 	input: number;
 	output: number;
 	cacheRead: number;
@@ -639,6 +642,16 @@ export interface AssistantMessage {
 	 * Preserved for debugging and does not currently affect agent control flow.
 	 */
 	endTurn?: boolean;
+	/**
+	 * Actions another system reported while it did the work, as the provider relayed them. They are
+	 * observations, not requests: the agent loop never executes them and they are not part of `content`.
+	 */
+	observedTools?: readonly ObservedToolCall[];
+	/** Occupancy is a gauge, independent of the cost of this response. */
+	contextUsage?: { used?: number; size?: number; cost?: { currency: string; amount: number } };
+	workReceipt?: { sessionId: string; messageId: string };
+	/** Owner of post-completion observation patches. */
+	observationId?: string;
 	/** Unix timestamp in milliseconds when the request started. */
 	timestamp: number;
 	/**
@@ -647,6 +660,31 @@ export interface AssistantMessage {
 	 * for deferred results fetched later.
 	 */
 	durationMs?: number;
+}
+
+/** One reported action of the remote system, upserted by `id`; later reports for an id replace earlier fields. */
+export interface ObservedToolCall {
+	/** Local row identity, unique across connections even if a remote id is reused. */
+	key: string;
+	/** Orders full snapshots across streaming segments and the append-only late-update log. */
+	revision: number;
+	id: string;
+	localCallId?: string;
+	mcp?: { serverId: string; serverName: string; scope: "tool" | "server"; toolName?: string; requestId?: string };
+	kind?: string;
+	content?: readonly unknown[];
+	cancellable?: boolean;
+	name?: string;
+	title?: string;
+	/** Reported state, as given: for example pending, in_progress, completed, failed. */
+	status?: string;
+	/** Full structured input as reported. */
+	input?: unknown;
+	/** Full structured output or result as reported. */
+	output?: unknown;
+	error?: string;
+	/** Reported working locations, such as file paths. */
+	locations?: unknown[];
 }
 
 /** A tool call that another tool made while it ran, for example from a codemode script. */
@@ -870,6 +908,8 @@ export type AssistantMessageEvent =
 	| { type: "toolcall_start"; contentIndex: number; partial: AssistantMessage }
 	| { type: "toolcall_delta"; contentIndex: number; delta: string; partial: AssistantMessage }
 	| { type: "toolcall_end"; contentIndex: number; toolCall: ToolCall; partial: AssistantMessage }
+	| { type: "context_usage"; context: NonNullable<AssistantMessage["contextUsage"]>; partial: AssistantMessage }
+	| { type: "observed_tools"; previous?: ObservedToolCall; tool: ObservedToolCall; partial: AssistantMessage }
 	| {
 			type: "done";
 			reason: Extract<StopReason, "stop" | "length" | "toolUse" | "deferred">;

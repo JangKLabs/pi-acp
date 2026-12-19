@@ -4,6 +4,7 @@ import {
 	getCurrentSystemMessage,
 	type ImageContent,
 	type Message,
+	type ObservedToolCall,
 	type SystemMessage,
 	type TextContent,
 	type ToolResultMessage,
@@ -542,6 +543,44 @@ export function projectContextEntry(entry: SessionEntry, edit: ContextEditEntry 
 	});
 }
 
+/** The session log is append-only. Fold snapshots and late patches only on the selected
+ * branch, keeping the first row position or the actual local execution when linked. */
+export function observationSnapshots(messages: readonly AgentMessage[], branch: readonly SessionEntry[]) {
+	const owners = new Map<string, AssistantMessage>();
+	const loans = new Map<string, AssistantMessage>();
+	const rows = new Map<string, { message: AssistantMessage; tool: ObservedToolCall }>();
+	for (const message of messages) {
+		if (message.role !== "assistant" || !message.observationId) continue;
+		owners.set(message.observationId, message);
+		for (const block of message.content) if (block.type === "toolCall") loans.set(block.id, message);
+		for (const tool of message.observedTools ?? [])
+			rows.set(tool.key, { message: rows.get(tool.key)?.message ?? message, tool });
+	}
+	for (const sourceEntry of branch) {
+		if (sourceEntry.type !== "custom" || sourceEntry.customType !== "observed_tool") continue;
+		const patch = sourceEntry.data as { owner: string; tool: ObservedToolCall } | undefined;
+		if (!patch?.tool?.key) continue;
+		const message = owners.get(patch.owner);
+		const previous = rows.get(patch.tool.key);
+		if (message && (!previous || previous.tool.revision < patch.tool.revision))
+			rows.set(patch.tool.key, { message: previous?.message ?? message, tool: patch.tool });
+	}
+
+	const grouped = new Map<AssistantMessage, ObservedToolCall[]>();
+	for (const { tool, message } of rows.values()) {
+		const target = (tool.localCallId ? loans.get(tool.localCallId) : undefined) ?? message;
+		const tools = grouped.get(target) ?? [];
+		tools.push(tool);
+		grouped.set(target, tools);
+	}
+	return (message: AgentMessage): AgentMessage => {
+		if (message.role !== "assistant" || !message.observationId) return message;
+		const observedTools = grouped.get(message);
+		if (!observedTools && !message.observedTools) return message;
+		return { ...message, observedTools };
+	};
+}
+
 /** Build provenance-preserving, compaction-aware model context. */
 export function buildSessionProjection(
 	entries: SessionEntry[],
@@ -567,6 +606,11 @@ export function buildSessionProjection(
 					: projectContextEntry(sourceEntry, edits.get(sourceEntry.id)),
 		}),
 	);
+	const snapshot = observationSnapshots(
+		projectedEntries.flatMap((entry) => entry.messages),
+		contextEntries,
+	);
+	for (const entry of projectedEntries) entry.messages = entry.messages.map(snapshot);
 	return {
 		entries: projectedEntries,
 		messages: projectedEntries.flatMap((entry) => entry.messages),
