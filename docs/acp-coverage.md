@@ -32,9 +32,9 @@ Each cell ends with a verification stamp. File paths start in the directory in t
 | [P6] | `1a47c708b` | 2026-12-19 | Pi-ACP · `packages/coding-agent/src/extensions/roger/` · unified model picker and migration aliases; 285 tests across 21 files with [R8] configured for the Roger conformance tests |
 | [R9] | `9c03f21` | 2026-12-19 | Roger · `crates/roger-acp/src/` · Wave 5 ACPx routes and discovery, configured headless auth at runtime, v1 HTTP-MCP bridge with `acp: false`, NC-MCP-02 `<server>__<tool>` and `use_tool` attribution, terminal tool-call IDs evicted at idle |
 | [P7] | `e8e5930bc` | 2026-12-19 | Pi-ACP · `packages/coding-agent/src/` · Wave 5 ACPx provider, `explicitOnly` aliases and `/acpx-cancel`; FIFO MCP loans, completed-turn history, 5 s cancel deadline with resumable checkpoint, disposable summary fallback, cross-turn observation isolation and owner-scoped virtual-model cleanup; 300 tests across 22 files in the recheck with [R9] |
-| [R10] | `688feb604` | 2026-12-19 | Roger · `crates/roger-acp/src/` · Wave 6 hook projections, synthesized setup and session management, verified HTTP-MCP envelope IDs and tool-call attribution in both arrival orders |
-| [R11] | `688feb604` | 2026-12-19 | Roger · `crates/roger-acp/src/` · session files and picker defaults in new sessions; native and synthesized stdio peers, remote tunnel and Pi interoperability tests |
-| [R12] | `688feb604` | 2026-12-19 | Roger · `crates/roger-acp/src/` · subagent policy on local and remote opens, standalone launches, setup and child reports |
+| [R10] | `a824a80b1` | 2026-12-19 | Roger · `crates/roger-acp/src/` · Wave 6 hook projections, synthesized setup and session management, verified HTTP-MCP envelope IDs and tool-call attribution in both arrival orders |
+| [R11] | `a824a80b1` | 2026-12-19 | Roger · `crates/roger-acp/src/` · session files and picker defaults in new sessions; native and synthesized stdio peers, remote tunnel and Pi interoperability tests |
+| [R12] | `a824a80b1` | 2026-12-19 | Roger · `crates/roger-acp/src/` · subagent policy on local and remote opens, standalone launches, setup and child reports |
 | [P8] | `bce0204d7` | 2026-12-19 | Pi-ACP · `packages/coding-agent/src/extensions/acp/` · ACPv2 session and connection UI projections, terminal cancellation and URL elicitation; [controlled SDK stream tests](../packages/coding-agent/test/acp-projections.test.ts), not a live vendor claim |
 | [P9] | `8d321bb4d` | 2026-12-19 | Pi-ACP · `packages/coding-agent/src/` · ACPx provider badges, catalog and discovery; selector, footer and controlled SDK stream tests |
 | [P10] | `10c85c90a` | 2026-12-19 | Pi-ACP · `packages/coding-agent/src/` · observed tool display and thinking intervals; controlled stdio peers, offline tests and fullscreen checks at 80×24 and 120×34 |
@@ -56,9 +56,9 @@ Each cell ends with a verification stamp. File paths start in the directory in t
 [P6]: https://github.com/JangKLabs/pi-acp/tree/1a47c708baa5dd9d649015d7a55a92e869a74b57/packages/coding-agent/src/extensions/roger
 [R9]: https://github.com/JangMan-J/roger-wilco/tree/9c03f213941e011d296c444dd46ea23aad3a321c/crates/roger-acp/src
 [P7]: https://github.com/JangKLabs/pi-acp/tree/e8e5930bc7c6dadb9a5cf7e16d0723c428731406/packages/coding-agent/src/extensions/acp
-[R10]: https://github.com/JangMan-J/roger-wilco/tree/688feb6049344589953d655c2a98ae97cf04ccf2/crates/roger-acp/src
-[R11]: https://github.com/JangMan-J/roger-wilco/tree/688feb6049344589953d655c2a98ae97cf04ccf2/crates/roger-acp/src
-[R12]: https://github.com/JangMan-J/roger-wilco/tree/688feb6049344589953d655c2a98ae97cf04ccf2/crates/roger-acp/src
+[R10]: https://github.com/JangMan-J/roger-wilco/tree/a824a80b1854e5adc29cb9fcc85b88713c1c68c0/crates/roger-acp/src
+[R11]: https://github.com/JangMan-J/roger-wilco/tree/a824a80b1854e5adc29cb9fcc85b88713c1c68c0/crates/roger-acp/src
+[R12]: https://github.com/JangMan-J/roger-wilco/tree/a824a80b1854e5adc29cb9fcc85b88713c1c68c0/crates/roger-acp/src
 [P8]: https://github.com/JangKLabs/pi-acp/tree/bce0204d79de5271d832ac31f071a94db90749ff/packages/coding-agent/src/extensions/acp
 [P9]: https://github.com/JangKLabs/pi-acp/tree/8d321bb4df55118415912d907ec515c030017a50/packages/coding-agent/src
 [P10]: https://github.com/JangKLabs/pi-acp/tree/10c85c90acae288ab4f611ae8995991818e962b3/packages/coding-agent/src
