@@ -650,15 +650,17 @@ export class AgentSession {
 		headers?: Record<string, string>;
 		env?: Record<string, string>;
 		thinkingLevel: ThinkingLevel;
+		streamFn?: StreamFn;
 	}> {
 		// Route a virtual model first: summaries size their input and output from the model they get.
-		const { model, thinkingLevel } = isVirtualModel(selectedModel)
+		const { model, thinkingLevel, directStream } = isVirtualModel(selectedModel)
 			? await this._modelRuntime.resolveModel(selectedModel, convertToLlm(this.messages), {
 					reason: "direct",
 					thinkingLevel: this.thinkingLevel,
 					signal,
 				})
-			: { model: selectedModel, thinkingLevel: this.thinkingLevel };
+			: { model: selectedModel, thinkingLevel: this.thinkingLevel, directStream: undefined };
+		if (directStream) return { model, thinkingLevel, streamFn: directStream };
 		if (this.agent.streamFunction === streamSimple) {
 			return { ...(await this._getRequiredRequestAuth(model, signal)), thinkingLevel };
 		}
@@ -3032,6 +3034,15 @@ export class AgentSession {
 	): Promise<CompactionResult> {
 		// Resolve the request only when Pi summarizes itself: routing may call models or fail.
 		const request = await this._getSummarizationRequestAuth(model, signal);
+		// A standalone route owns a single ephemeral session. Include a split
+		// turn's prefix in the same summary rather than opening a second session.
+		if (request.streamFn && preparation.isSplitTurn)
+			preparation = {
+				...preparation,
+				isSplitTurn: false,
+				messagesToSummarize: [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages],
+				turnPrefixMessages: [],
+			};
 		return compact(
 			preparation,
 			request.model,
@@ -3040,7 +3051,7 @@ export class AgentSession {
 			customInstructions,
 			signal,
 			request.thinkingLevel,
-			this.agent.streamFunction,
+			request.streamFn ?? this.agent.streamFunction,
 			request.env,
 			this.settingsManager.getRetrySettings(),
 			this._summarizationRetryCallbacks({ source: "compaction", reason }),
@@ -3349,7 +3360,8 @@ export class AgentSession {
 			return retry;
 		}
 
-		// Case 3: threshold compaction without retry.
+		// Case 3: threshold compaction without retry. Unknown windows have no threshold.
+		if (contextWindow <= 0) return false;
 		// For error messages or all-zero usage messages, estimate from the last valid response.
 		// This ensures sessions that hit persistent API errors (e.g. 529) or malformed zero-usage
 		// responses can still compact and do not reset context accounting.
@@ -4392,12 +4404,12 @@ export class AgentSession {
 				const signal = abortController.signal;
 				const branchSummarySettings = this.settingsManager.getBranchSummarySettings();
 				const result = await generateBranchSummary(entriesToSummarize, {
+					streamFn: this.agent.streamFunction,
 					...(await this._getSummarizationRequestAuth(this.model!, signal)),
 					signal,
 					customInstructions,
 					replaceInstructions,
 					reserveTokens: branchSummarySettings.reserveTokens,
-					streamFn: this.agent.streamFunction,
 					retry: this.settingsManager.getRetrySettings(),
 					callbacks: this._summarizationRetryCallbacks({ source: "branchSummary" }),
 				});
@@ -4671,11 +4683,11 @@ export class AgentSession {
 			throw new Error("No model selected");
 		}
 		return generateBugReportSummary({
+			streamFn: this.agent.streamFunction,
 			...(await this._getSummarizationRequestAuth(model, options.signal)),
 			messages: this.messages,
 			hint: options.hint,
 			signal: options.signal,
-			streamFn: this.agent.streamFunction,
 			retry: this.settingsManager.getRetrySettings(),
 			sessionId: this.sessionId,
 		});

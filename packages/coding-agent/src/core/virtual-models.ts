@@ -8,7 +8,7 @@
  * separately and adds them to the provider's catalog with `withVirtualModels()`, so any provider,
  * including one with physical models, can list several virtual models.
  */
-import type { AgentMessage, AgentRequestUpdate } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, AgentRequestUpdate, StreamFn } from "@earendil-works/pi-agent-core";
 import {
 	type AnyModel,
 	type Api,
@@ -72,6 +72,8 @@ export interface ModelRouteRequest<TState = unknown> {
 export interface ModelRoute<TState = unknown> {
 	/** Use the selected model itself and execute this conversational request without a physical provider. */
 	stream?: AgentRequestUpdate["stream"];
+	/** Handles the actual standalone request, without the conversational agent loop. */
+	directStream?: StreamFn;
 	model: Model<Api>;
 	thinkingLevel: ModelThinkingLevel;
 	/**

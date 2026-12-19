@@ -314,6 +314,10 @@ export async function buildAcpMcpBackend(
 export function withMcpOverAcpHandler<T extends { onRequest(method: string, handler: unknown): T }>(
 	builder: T,
 	provider: McpOverAcpProvider,
+	blocked?: () => boolean,
 ): T {
-	return builder.onRequest(methods.client.mcp.message, provider.handleRequest);
+	return builder.onRequest(methods.client.mcp.message, (request: Parameters<typeof provider.handleRequest>[0]) => {
+		if (blocked?.()) throw rpcError(-32601, "MCP unavailable during summary");
+		return provider.handleRequest(request);
+	});
 }

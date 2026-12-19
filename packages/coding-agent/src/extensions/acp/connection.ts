@@ -80,6 +80,7 @@ export type LateAnswer = (text: string) => void;
 export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp" | "sessionOptions" | "mcpAccess"> {
 	notify?: (message: string) => void;
 	resumeId?: string;
+	ephemeral?: boolean;
 }
 
 interface AcpClient {
@@ -90,6 +91,7 @@ interface AcpClient {
 }
 
 interface AcpSession {
+	readonly resumed: boolean;
 	readonly resumableId?: string;
 	readonly imagePrompts?: boolean;
 	cancelTool?(key: string): Promise<void>;
@@ -105,9 +107,39 @@ interface AcpSession {
 	dispose(): void | Promise<void>;
 }
 
+function connect(
+	family: AcpFamily,
+	launch: Launch,
+	elicitation?: AcpElicitation,
+	loan?: PiToolLoan,
+	nativePermissions?: AcpNativePermissions,
+) {
+	const child = spawn(launch.command, launch.args, { stdio: ["pipe", "pipe", "inherit"] });
+
+	// Node's web stream declarations differ from the DOM's BYOB signatures. With
+	// no encoding set, stdout emits Buffer (Uint8Array) chunks.
+	const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
+	const stream = ndJsonStream(Writable.toWeb(child.stdin), input);
+	const client = family.connect(elicitation?.track(stream) ?? stream, elicitation, loan, nativePermissions);
+	child.on("error", (error) => client.close(error));
+	child.stdin.on("error", (error) => client.close(error));
+
+	return {
+		client,
+		close() {
+			client.close();
+			if (child.killed || child.exitCode !== null || !child.pid) return;
+			child.kill();
+			const timeout = setTimeout(() => child.kill("SIGKILL"), 1500);
+			timeout.unref();
+			child.once("exit", () => clearTimeout(timeout));
+		},
+	};
+}
+
 export class AcpConnection {
 	private readonly client: AcpClient;
-	private readonly child;
+	private readonly stopTransport: () => void;
 	private readonly elicitation?: AcpElicitation;
 	private readonly loan?: PiToolLoan;
 	private session?: AcpSession;
@@ -128,15 +160,9 @@ export class AcpConnection {
 	) {
 		this.elicitation = elicitation;
 		this.loan = loan;
-		const child = spawn(launch.command, launch.args, { stdio: ["pipe", "pipe", "inherit"] });
-		this.child = child;
-		// Node's web stream declarations differ from the DOM's BYOB signatures. With
-		// no encoding set, stdout emits Buffer (Uint8Array) chunks.
-		const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
-		const stream = ndJsonStream(Writable.toWeb(child.stdin), input);
-		this.client = family.connect(elicitation?.track(stream) ?? stream, elicitation, loan, nativePermissions);
-		child.on("error", (error) => this.client.close(error));
-		child.stdin.on("error", (error) => this.client.close(error));
+		const transport = connect(family, launch, elicitation, loan, nativePermissions);
+		this.client = transport.client;
+		this.stopTransport = transport.close;
 		this.ready = this.client
 			.start(
 				{
@@ -242,6 +268,53 @@ export class AcpConnection {
 		response.finish(aborted ? "cancelled" : stopReason);
 	}
 
+	/** A standalone request owns a fresh session, not a conversation or ledger binding. */
+	static async summarize(
+		live: AcpConnection | undefined,
+		family: AcpFamily,
+		launch: Launch,
+		prompt: AcpPrompt,
+		response: AcpResponse,
+		signal?: AbortSignal,
+		thinkingLevel?: ModelThinkingLevel,
+	) {
+		signal?.throwIfAborted();
+		if (live) await raceWithAbortSignal(live.ready, signal);
+		if (live?.pending) throw new Error("The previous ACP request is still settling");
+		const temporary = live ? undefined : connect(family, launch);
+		const client = live?.client ?? temporary!.client;
+		const run = async () => {
+			// Once session/new is sent, get its ID even on cancellation so we can close it.
+			const session = await client.start(
+				{ cwd: launch.cwd, ephemeral: true, sessionOptions: { config: launch.sessionOptions?.config } },
+				setupOptions(),
+			);
+			try {
+				signal?.throwIfAborted();
+				if (launch.modelId) await session.selectModel(launch.modelId, setupOptions(signal));
+				await session.configure?.(setupOptions(signal), thinkingLevel);
+				signal?.throwIfAborted();
+				try {
+					return await raceWithAbortSignal(session.prompt(prompt, response, undefined, signal), signal);
+				} catch (error) {
+					if (signal?.aborted) await session.cancel().catch(() => {});
+					throw error;
+				}
+			} finally {
+				await session.dispose();
+			}
+		};
+		const done = run();
+		if (live) live.pending = done;
+		try {
+			const reason = await done;
+			response.finish(signal?.aborted ? "cancelled" : reason);
+		} finally {
+			if (live?.pending === done) live.pending = undefined;
+			temporary?.close();
+		}
+	}
+
 	async close(): Promise<void> {
 		if (this.closed) return;
 		this.closed = true;
@@ -251,12 +324,7 @@ export class AcpConnection {
 		} catch {
 			// A disconnected or unresponsive peer cannot acknowledge session/close.
 		}
-		this.client.close();
-		if (this.child.killed || this.child.exitCode !== null || !this.child.pid) return;
-		this.child.kill();
-		const timeout = setTimeout(() => this.child.kill("SIGKILL"), 1500);
-		timeout.unref();
-		this.child.once("exit", () => clearTimeout(timeout));
+		this.stopTransport();
 	}
 }
 

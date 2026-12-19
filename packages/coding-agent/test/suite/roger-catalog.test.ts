@@ -129,7 +129,9 @@ esac\n`,
 		expect(getAssistantTexts(harness)).toEqual([
 			"answer 1: hydrogen: first",
 			"answer 2: hydrogen: second",
-			"v1 1: hydrogen: third",
+			expect.stringMatching(
+				/^v1 1: hydrogen: Prior conversation.*answer 2: hydrogen: second.*Current request:\nthird$/s,
+			),
 		]);
 		expect(log().map((line) => line.slice(line.indexOf(" ") + 1))).toEqual([
 			"acp list --json --no-probe",
@@ -140,6 +142,22 @@ esac\n`,
 		expect(harness.eventsOfType("tool_execution_start").map((e) => !!e.observation)).toEqual([true, true, true]);
 	});
 
+	it("accepts a Claude boolean fast selector with no sibling capability fields", async () => {
+		const row = {
+			...muse2,
+			target: "claude",
+			key: "acp2/claude/default",
+			model_id: "default",
+			harness: "claude",
+			harness_label: "Claude",
+			speed: { config_id: "fast", type: "boolean", current: false },
+		};
+		writeFileSync(join(dir, "catalog"), JSON.stringify({ version: 1, models: [row] }));
+		const runtime = harness.session.modelRuntime;
+		await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+		await runtime.refreshPickerModels(new AbortController().signal);
+		expect(runtime.getModel("ACP2", "claude/default")).toMatchObject({ input: ["text"], contextWindow: 0 });
+	});
 	it("refreshes capabilities without a label change and keeps registration lazy", async () => {
 		const runtime = harness.session.modelRuntime;
 		await harness.session.bindExtensions({ uiContext: createTestUiContext() });

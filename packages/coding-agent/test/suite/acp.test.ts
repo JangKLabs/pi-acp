@@ -96,7 +96,10 @@ describe("extension-controlled agent execution", () => {
 		await session.prompt("stale");
 		await session.extensionRunner.emit({ type: "session_tree", oldLeafId: null, newLeafId: null });
 		await session.prompt("new");
-		expect(getAssistantTexts(harness)).toEqual(["answer 1: stale", "answer 1: new"]);
+		expect(getAssistantTexts(harness)).toEqual([
+			"answer 1: stale",
+			expect.stringMatching(/^answer 1: Prior conversation.*answer 1: stale.*Current request:\nnew$/s),
+		]);
 	});
 
 	it("declines permission instead of approving it or treating requires_action as idle", async () => {

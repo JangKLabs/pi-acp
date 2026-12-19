@@ -5,6 +5,7 @@ import {
 	ContentBlock,
 	client,
 	IdleStateUpdate,
+	type InitializeResponse,
 	McpOverAcpProvider,
 	PROTOCOL_VERSION,
 	RequestError,
@@ -32,7 +33,10 @@ export const acpV2: AcpFamily = {
 	envAlias: "PI_ACP2_AGENTS",
 	allowLoan: true,
 	connect(stream, elicitation, loan, nativePermissions) {
-		let sessionId: string | undefined;
+		let primary: string | undefined;
+		let initialized: InitializeResponse | undefined;
+		let summary: SessionReader | undefined;
+		let summarizing = false;
 		const provider = new McpOverAcpProvider();
 		let reader: SessionReader | undefined;
 		let notify: ((message: string) => void) | undefined;
@@ -40,6 +44,7 @@ export const acpV2: AcpFamily = {
 		const setupUsage = new Map<string, AcpUsage>();
 		const app = client({ name: "pi" })
 			.onRequest("session/request_permission", ({ params, signal }) => {
+				if (summarizing) return { outcome: { outcome: "cancelled" as const } };
 				// Only a verified tool loan answers itself; anything else goes to review, never a name veto.
 				const borrowed = loan?.permission(params);
 				if (borrowed?.outcome.outcome === "selected") return borrowed;
@@ -50,7 +55,8 @@ export const acpV2: AcpFamily = {
 				return reader?.reviewPermission(params, signal) ?? { outcome: { outcome: "cancelled" } };
 			})
 			.onNotification("session/update", ({ params }) => {
-				if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
+				if (summary?.sessionId === params.sessionId) summary.receive(params.update);
+				else if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
 				else if (!reader && SessionUpdate.isUsageUpdate(params.update)) {
 					const usage = setupUsage.get(params.sessionId) ?? new AcpUsage();
 					usage.update(params.update);
@@ -58,8 +64,13 @@ export const acpV2: AcpFamily = {
 				}
 			});
 		if (elicitation)
-			app.onRequest("elicitation/create", ({ params, signal }) => elicitation.create(params, sessionId, signal));
-		const connection = withMcpOverAcpHandler(app, provider).connect(stream);
+			app.onRequest("elicitation/create", ({ params, signal }) => {
+				if (summarizing) throw RequestError.invalidParams(undefined, "Forms unavailable during summary");
+				return elicitation.create(params, primary, signal);
+			});
+		const connection = withMcpOverAcpHandler(app, provider, () => summarizing).connect(stream);
+		// The prompt receipt may have arrived before EOF, leaving no pending RPC to reject.
+		void connection.closed.then(() => summary?.stop());
 		const { agent } = connection;
 		return {
 			signal: connection.signal,
@@ -67,8 +78,9 @@ export const acpV2: AcpFamily = {
 			close: (error) => connection.close(error),
 			async start(target, options) {
 				const { cwd, resumeId } = target;
-				notify = target.notify;
-				const result = await agent.request(
+				let sessionId: string | undefined;
+				if (!target.ephemeral) notify = target.notify;
+				initialized ??= await agent.request(
 					"initialize",
 					{
 						protocolVersion: PROTOCOL_VERSION,
@@ -77,6 +89,7 @@ export const acpV2: AcpFamily = {
 					},
 					options,
 				);
+				const result = initialized;
 				if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error("The peer does not support ACPv2");
 				// Negotiation stays valid without optional capabilities. Block only session/new
 				// (and thus prompt) when capabilities.session is absent; never reject the connection
@@ -93,7 +106,7 @@ export const acpV2: AcpFamily = {
 				}
 				const caps = sessionCaps.mcp;
 				// Without in-band MCP there is nothing to lend; text prompts still work.
-				let lending = loan;
+				let lending = target.ephemeral ? undefined : loan;
 				if (lending && !caps?.acp) {
 					target.notify?.("ACPv2 agent does not offer MCP over ACP; Pi tools are not lent on this route");
 					lending = undefined;
@@ -113,8 +126,11 @@ export const acpV2: AcpFamily = {
 						systemPrompt: { mode: "append" as const, content: [{ type: "text" as const, text: append }] },
 					}),
 				};
-				const dispose = async () => {
-					reader?.stop();
+				const closeSession = async () => {
+					if (target.ephemeral) {
+						summary?.stop();
+						summary = undefined;
+					} else reader?.stop();
 					await tools.dispose();
 					if (sessionId) {
 						await agent.request(
@@ -124,6 +140,11 @@ export const acpV2: AcpFamily = {
 						);
 					}
 				};
+				const dispose = () =>
+					closeSession().finally(() => {
+						if (target.ephemeral) summarizing = false;
+					});
+				if (target.ephemeral) summarizing = true;
 				try {
 					const session = await openSession(
 						resumeId,
@@ -133,7 +154,10 @@ export const acpV2: AcpFamily = {
 						(mcpServers) => agent.request("session/new", { cwd, mcpServers, ...setup }, options),
 					);
 					const id = session.sessionId;
+					if (target.ephemeral && primary === id)
+						throw new Error("ACP returned the conversation ID for a summary");
 					sessionId = id;
+					if (!target.ephemeral) primary = id;
 					lending?.bind(id);
 					const selectors = new AcpSessionSelectors(agent, sessionId, session.configOptions);
 					const desired = target.sessionOptions?.config;
@@ -144,13 +168,15 @@ export const acpV2: AcpFamily = {
 					const active = new SessionReader(
 						agent,
 						sessionId,
-						nativePermissions,
+						target.ephemeral ? undefined : nativePermissions,
 						(updated) => selectors.update(updated),
 						setupUsage.get(id),
 					);
 					setupUsage.clear();
-					reader = active;
+					if (target.ephemeral) summary = active;
+					else reader = active;
 					return {
+						resumed: session.resumed,
 						resumableId: id,
 						cancelTool: (key) => active.cancelTool(key),
 						imagePrompts,

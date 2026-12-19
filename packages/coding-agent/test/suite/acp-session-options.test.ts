@@ -150,7 +150,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 				setting("model", "fixture"),
 				setting("mode", "review"),
 				setting("thought_level", "high"),
-				{ prompt: "changed" },
+				{ prompt: expect.stringMatching(/\[User\]: resumed.*Current request:\nchanged$/s) },
 			]);
 		} finally {
 			await f.cleanup();
@@ -220,7 +220,11 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 session options"
 				{ setup: "session/new" },
 				setting("model", "fixture"),
 				setting("mode", "review"),
-				{ prompt: "changed list" },
+				{
+					prompt: expect.stringMatching(
+						/^(?!.*do not dispatch).*low after rejection.*Current request:\nchanged list$/s,
+					),
+				},
 			]);
 		} finally {
 			await f.cleanup();

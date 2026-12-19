@@ -789,6 +789,7 @@ export class ModelRuntime implements Models {
 						thinkingLevel: options?.reasoning ?? "off",
 						signal: options?.signal,
 					});
+					if (route.directStream) return route.directStream(model, transcript, { signal: options?.signal });
 					const { maxTokens: limit } = route.model;
 					const maxTokens =
 						options?.maxTokens && limit > 0 ? Math.min(options.maxTokens, limit) : options?.maxTokens;
@@ -1085,7 +1086,7 @@ export class ModelRuntime implements Models {
 
 	/**
 	 * Resolve one request to a physical model with credentials, or to the selection itself
-	 * with a conversational stream. Direct requests require a physical target. Clamp the
+	 * with a conversational stream. Standalone streams are distinct from conversational ones. Clamp the
 	 * thinking level to the chosen model. Throws when routing fails.
 	 *
 	 * `previous` reports the latest successful response in `messages`. A retry passes the failed
@@ -1118,6 +1119,11 @@ export class ModelRuntime implements Models {
 			failed: failedModel && failed && { model: failedModel, thinkingLevel: failed.thinkingLevel, message: failed },
 			messages,
 		});
+		if (route.directStream) {
+			if (request.reason !== "direct" || route.stream || route.model !== model)
+				throw new Error(`${name} returned an invalid direct stream.`);
+			return { ...route, thinkingLevel: clampThinkingLevel(model, route.thinkingLevel) };
+		}
 		if (route.stream) {
 			if (request.reason === "direct")
 				throw new Error(`${name} cannot run a conversational stream for a direct request.`);

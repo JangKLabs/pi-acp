@@ -89,7 +89,12 @@ describe("ACP virtual model families", () => {
 		expect(session.messages.at(-1)).toMatchObject({ provider: "acp", model: "worker" });
 		await session.setModel(session.modelRuntime.getModel("acp-v1", "worker")!);
 		await session.prompt("back");
-		expect(getAssistantTexts(harness)).toEqual(["v1 1: first", "v1 2: again", "answer 1: second", "v1 1: back"]);
+		expect(getAssistantTexts(harness)).toEqual([
+			"v1 1: first",
+			"v1 2: again",
+			expect.stringMatching(/^answer 1: Prior conversation.*v1 2: again.*Current request:\nsecond$/s),
+			expect.stringMatching(/^v1 1: Prior conversation.*\[User\]: second.*Current request:\nback$/s),
+		]);
 		expect(harness.eventsOfType("tool_execution_start").every((e) => !!e.observation)).toBe(true);
 		expect(harness.eventsOfType("tool_execution_end").length).toBeGreaterThan(0);
 	});

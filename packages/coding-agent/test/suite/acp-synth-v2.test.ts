@@ -345,6 +345,41 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 		},
 	);
 
+	it.each([acpV1, acpV2])("$name: compacts through Roger with an independent native session", async (family) => {
+		const route = family === acpV1 ? "acp1/fixture/fixture" : key;
+		const h = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+			extensionFactories: [
+				(pi) =>
+					void registerAgent(pi, family, "synth", {
+						command: binary!,
+						args: ["acp", "open", route, "--config", config],
+						modelId: "fixture",
+						cwd: dir,
+					}),
+			],
+		});
+		try {
+			await h.session.setModel(h.session.modelRuntime.getModel(family.provider, "synth")!);
+			await h.session.prompt("marker-a");
+			await h.session.prompt("marker-b");
+			expect(h.eventsOfType("compaction_start")).toEqual([]);
+			const result = await h.session.compact("marker-c");
+			expect(result.summary).toContain("marker-a");
+			expect(result.summary).toContain("marker-c");
+			const frames = trace();
+			const prompts = frames.filter((f) => f.method === "session/prompt");
+			expect(prompts).toHaveLength(3);
+			expect(prompts[2].sessionId).not.toBe(prompts[0].sessionId);
+			expect(frames.filter((f) => f.method === "session/close").map((f) => f.sessionId)).toEqual([
+				prompts[2].sessionId,
+			]);
+			expect(frames.filter((f) => f.method === "initialize")).toHaveLength(1);
+		} finally {
+			await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			h.cleanup();
+		}
+	});
 	it("discovers both versioned model routes from Roger's real catalog without probing the agent", async () => {
 		symlinkSync(binary!, join(dir, "roger"));
 		vi.stubEnv("PATH", `${dir}:${dirname(binary!)}:${process.env.PATH}`);

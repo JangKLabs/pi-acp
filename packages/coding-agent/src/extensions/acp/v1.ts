@@ -2,6 +2,7 @@
 import {
 	client,
 	type InitializeRequest,
+	type InitializeResponse,
 	McpOverAcpProvider,
 	PROTOCOL_VERSION,
 	RequestError,
@@ -22,7 +23,9 @@ export const acpV1: AcpFamily = {
 	name: "ACP v1",
 	env: "PI_ACP_V1_AGENTS",
 	connect(stream, elicitation) {
-		let sessionId: string | undefined;
+		let initialized: InitializeResponse | undefined;
+		let primary: string | undefined;
+		let summarizing = false;
 		let promptForms: AbortController | undefined;
 		const provider = new McpOverAcpProvider();
 		let receive: ((notification: SessionNotification) => void) | undefined;
@@ -30,11 +33,13 @@ export const acpV1: AcpFamily = {
 			client({ name: "pi" })
 				.onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
 				.onRequest("elicitation/create", ({ params, signal }) => {
-					if (!elicitation) throw RequestError.invalidParams(undefined, "Pi does not advertise elicitation");
-					return elicitation.create(params, sessionId, signal, promptForms?.signal);
+					if (!elicitation || summarizing)
+						throw RequestError.invalidParams(undefined, "Pi does not advertise elicitation");
+					return elicitation.create(params, primary, signal, promptForms?.signal);
 				})
 				.onNotification("session/update", ({ params }) => receive?.(params)),
 			provider,
+			() => summarizing,
 		).connect(stream);
 		const { agent } = connection;
 		return {
@@ -48,17 +53,22 @@ export const acpV1: AcpFamily = {
 					clientInfo: { name: "pi", version: VERSION },
 					clientCapabilities: elicitation?.capabilities ?? {},
 				};
-				const result = await agent.request<"initialize">("initialize", initialize, options);
+				let sessionId: string | undefined;
+				initialized ??= await agent.request<"initialize">("initialize", initialize, options);
+				const result = initialized;
 				if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error("The peer does not support ACPv1");
 				const caps = result.agentCapabilities;
 				const lifecycle = caps?.sessionCapabilities;
+				if (target.ephemeral && !lifecycle?.close)
+					throw new Error("Cannot close a temporary ACPv1 session on this endpoint");
 				const tools = sessionTools(target, provider, agent, {
 					name: "ACP v1",
 					http: caps?.mcpCapabilities?.http === true,
 					acp: caps?.mcpCapabilities?.acp === true,
 				});
-				const dispose = async () => {
+				const closeSession = async () => {
 					receive = undefined;
+
 					await tools.dispose();
 					if (sessionId && lifecycle?.close) {
 						await agent.request(
@@ -68,6 +78,11 @@ export const acpV1: AcpFamily = {
 						);
 					}
 				};
+				const dispose = () =>
+					closeSession().finally(() => {
+						if (target.ephemeral) summarizing = false;
+					});
+				if (target.ephemeral) summarizing = true;
 				try {
 					const session = await openSession<ResumeSessionResponse>(
 						lifecycle?.resume ? resumeId : undefined,
@@ -76,9 +91,13 @@ export const acpV1: AcpFamily = {
 						(mcpServers) => agent.request("session/new", { cwd, mcpServers }, options),
 					);
 					const id = session.sessionId;
+					if (target.ephemeral && primary === id)
+						throw new Error("ACP returned the conversation ID for a summary");
 					sessionId = id;
+					if (!target.ephemeral) primary = id;
 					let configOptions = session.configOptions;
 					return {
+						resumed: session.resumed,
 						resumableId: lifecycle?.resume ? id : undefined,
 						async selectModel(modelId, options) {
 							const selector = configOptions?.find(

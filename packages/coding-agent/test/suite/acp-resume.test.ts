@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { contentText } from "@earendil-works/pi-ai";
+import { contentText, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { registerAgent } from "../../src/extensions/acp/index.ts";
@@ -130,13 +130,31 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 		expect(wire("session/resume")).toHaveLength(1);
 		expect(wire("session/new")).toHaveLength(2);
 		expect(wire("session/new")[1].mcpServers[0].serverId).not.toBe(wire("session/resume")[0].mcpServers[0].serverId);
+		expect(JSON.stringify(wire("session/prompt")[1].prompt)).toContain("read one");
+		await turn("after recovery");
+		expect(wire("session/prompt")[2].prompt).toEqual([{ type: "text", text: "after recovery" }]);
 		expect(await turn("fail")).toMatchObject({ stopReason: "error", retryable: false });
-		expect(wire("session/prompt")).toHaveLength(3);
+		expect(wire("session/prompt")).toHaveLength(4);
 		expect(wire("session/new")).toHaveLength(2);
 		await turn("after failure");
+		expect(JSON.stringify(wire("session/prompt").at(-1).prompt)).not.toContain("[User]: fail");
 		expect(wire("session/new")).toHaveLength(3);
 	});
 
+	it("resumes after intervening native work on disk, with only the unseen suffix", async () => {
+		await turn("prior");
+		const manager = SessionManager.open(file!);
+		manager.appendMessage({ role: "user", content: "native question", timestamp: Date.now() });
+		manager.appendMessage(fauxAssistantMessage("native reply"));
+		await turn("back");
+		expect(wire("session/resume")).toHaveLength(1);
+		const text = wire("session/prompt")[1].prompt[0].text;
+		expect(text).toContain("native question");
+		expect(text).toContain("native reply");
+		expect(text).not.toContain("prior");
+		await turn("after");
+		expect(wire("session/prompt")[2].prompt).toEqual([{ type: "text", text: "after" }]);
+	});
 	it("resumes on the next prompt if the peer exited between turns", async () => {
 		expect(await turn("one", "drop-idle", "two")).toMatchObject({ content: [{ text: "read two" }] });
 		expect(wire("session/new")).toHaveLength(1);
@@ -162,7 +180,8 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 		writeFileSync(file!, `${lines.slice(0, reply).join("\n")}\n`);
 		await turn("next");
 		expect(wire("session/new")).toHaveLength(2);
-		expect(wire("session/prompt")[2].prompt).toEqual([{ type: "text", text: "next" }]);
+		expect(JSON.stringify(wire("session/prompt")[2].prompt)).toContain("next");
+		expect(JSON.stringify(wire("session/prompt")[2].prompt)).not.toContain("accepted");
 	});
 
 	it("does not rewind a session that already advanced down a different branch", async () => {
@@ -173,6 +192,8 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 		manager.branch(tip);
 		manager.appendCustomEntry("branch-marker");
 		await turn("different");
+		expect(JSON.stringify(wire("session/prompt")[2].prompt)).toContain("read first");
+		expect(JSON.stringify(wire("session/prompt")[2].prompt)).not.toContain("second");
 		expect(wire("session/new")).toHaveLength(2);
 		expect(wire("session/resume")).toHaveLength(1);
 	});

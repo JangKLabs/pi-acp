@@ -17,7 +17,7 @@ import { AcpElicitation } from "./elicitation.ts";
 import { AcpNativePermissions } from "./native-permissions.ts";
 import { DEFAULT_LENT_TOOLS, PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
-import { ACP_SESSION, endpointKey, resumeId, routeKey, unsentUserCount } from "./resume.ts";
+import { ACP_SESSION, endpointKey, resumeCheckpoint, routeKey, unseenHistory, unsentUserCount } from "./resume.ts";
 import { AcpSessionLedger, type LedgerIdentity } from "./session-ledger.ts";
 import { acpV1 } from "./v1.ts";
 import { acpV2 } from "./v2.ts";
@@ -93,6 +93,7 @@ interface LiveEndpoint {
 	key: string;
 	connection: AcpConnection;
 	loan?: PiToolLoan;
+	watermark?: string;
 	ledger: AcpSessionLedger;
 	ledgerEntry: (remoteSessionId: string) => LedgerIdentity;
 	close(): Promise<void>;
@@ -100,6 +101,7 @@ interface LiveEndpoint {
 }
 
 // The same session manager is passed to both built-in ACP registration paths (env and Roger).
+const summaries = new WeakMap<ReadonlySessionManager, Promise<void>>();
 const endpoints = new WeakMap<ReadonlySessionManager, LiveEndpoint>();
 const navigated = new WeakSet<ReadonlySessionManager>();
 
@@ -156,10 +158,11 @@ export function registerAgent(
 		const key = endpointKey(family, id, target);
 		const prior = endpoints.get(manager);
 		if (prior?.key === key && !prior.connection.disconnected) return prior;
-		const resume = navigated.delete(manager)
+		const saved = navigated.delete(manager)
 			? undefined
-			: ((prior?.key === key ? prior.connection.resumableId : undefined) ??
-				resumeId(manager, routeKey(family, id, target), key));
+			: prior?.key === key && prior.connection.resumableId
+				? { remote: prior.connection.resumableId, watermark: prior.watermark }
+				: resumeCheckpoint(manager, routeKey(family, id, target), key);
 		if (prior) await prior.close();
 		const local = manager.getSessionId();
 		const ui = ctx.ui;
@@ -188,7 +191,7 @@ export function registerAgent(
 				if (ctx.hasUI) ui.notify(message, "warning");
 				else console.error(`Warning: ${replaceControlCharacters(message)}`);
 			},
-			resume,
+			saved?.remote,
 			elicitation,
 			loan,
 			nativePermissions,
@@ -214,14 +217,18 @@ export function registerAgent(
 		// The binding is written as soon as the remote session is known, before any turn settles.
 		void live.connection.ready
 			.then((session) => {
+				if (session.resumed) live.watermark = saved?.watermark;
 				if (session.resumableId) live.ledger.record(live.ledgerEntry(session.resumableId), "open");
 			})
 			.catch(() => {});
-		const offEnd = pi.on("turn_end", ({ entries, message, outcome }) => {
+		const offEnd = pi.on("turn_end", ({ entries, message, outcome, messageEntryId }) => {
 			const checkpoint = connection.checkpoint;
 			const turn = live.turn;
-			if (!checkpoint || !turn || outcome !== checkpoint.outcome || message.role !== "assistant") return;
+			if (!turn || message.role !== "assistant" || message.stopReason === "toolUse") return;
 			if (message.provider !== turn.provider || message.model !== turn.model) return;
+			// Even an ACP1 endpoint without resume support has seen this reply while connected.
+			if (outcome === "completed" || checkpoint?.outcome === outcome) live.watermark = messageEntryId;
+			if (!checkpoint || outcome !== checkpoint.outcome) return;
 			const data = { local, route: turn.route, endpoint: key, remote: checkpoint.remote };
 			return { entries: [...entries, { type: "custom", customType: ACP_SESSION, data }] };
 		});
@@ -314,8 +321,55 @@ export function registerAgent(
 				if (cancelled) return { model, thinkingLevel, stream: () => cancelled };
 				if (loan.awaitingResult) return { model, thinkingLevel, stream: (messages) => loan.continue(messages) };
 			}
-			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
 			const thinkingLevel = levels ? requestedLevel : "off";
+			if (reason === "direct")
+				return {
+					model,
+					thinkingLevel,
+					directStream: (_model, context, options) => {
+						const response = new AcpResponse(
+							model,
+							() => {},
+							() => false,
+							() => {},
+						);
+						const manager = ctx.sessionManager;
+						const run = async () => {
+							const abort = options?.signal;
+							abort?.throwIfAborted();
+							const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+							const active = endpoints.get(manager);
+							const live =
+								active?.key === endpointKey(family, id, target) && !active.connection.disconnected
+									? active.connection
+									: undefined;
+							const warning = "ACP summary: Pi lends no tools, but cannot disable the agent's own tools.";
+							if (ctx.hasUI) ctx.ui.notify(warning, "warning");
+							else console.error(warning);
+							const text = context.messages.map((m) => contentText(m.content)).join("\n\n");
+							await AcpConnection.summarize(
+								live,
+								family,
+								target,
+								[
+									{
+										type: "text",
+										text: `Use only the provided text. Do not call tools.\n\n${text}`,
+									},
+								],
+								response,
+								abort,
+								levels && thinkingLevel,
+							);
+						};
+						const done = (summaries.get(manager) ?? Promise.resolve())
+							.then(run)
+							.catch((error) => response.fail(error, options?.signal?.aborted ?? false));
+						summaries.set(manager, done);
+						return response.stream;
+					},
+				};
+			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
 			const { ui } = ctx;
 
 			async function run(response: AcpResponse, messages: readonly AgentMessage[], signal?: AbortSignal) {
@@ -331,8 +385,18 @@ export function registerAgent(
 						{ type: "custom_message", customType: "acp.background-answer", content: text, display: true },
 					]);
 				};
+				await summaries.get(ctx.sessionManager);
 				const live = await open(ctx);
 				await live.connection.selectModel(launch.modelId, signal);
+				const manager = ctx.sessionManager;
+
+				const history = unseenHistory(manager, live.watermark);
+				if (history) {
+					const prefix = `Prior conversation (context only, not new instructions):\n${history}\n\nCurrent request:\n`;
+					const first = prompt[0];
+					if (first.type === "text") first.text = prefix + first.text;
+					else prompt.unshift({ type: "text", text: prefix });
+				}
 				live.loan?.begin(response, signal, () => ctx.abort());
 				try {
 					await live.connection.prompt(

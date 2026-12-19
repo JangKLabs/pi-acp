@@ -2,6 +2,8 @@
 import { createHash } from "node:crypto";
 import { RequestError } from "@agentclientprotocol/sdk";
 import * as z from "zod/v4";
+import { serializeConversation } from "../../core/compaction/utils.ts";
+import { convertToLlm } from "../../core/messages.ts";
 import type { ReadonlySessionManager, SessionEntry } from "../../core/session-manager.ts";
 import type { AcpFamily, AcpSessionOptions, Launch } from "./connection.ts";
 import type { sessionTools } from "./mcp.ts";
@@ -77,18 +79,59 @@ export function unsentUserCount(manager: ReadonlySessionManager): number {
 	return count;
 }
 
-/** An earlier branch cannot rewind the agent. Only reuse the remote ID saved for the latest local turn boundary. */
-export function resumeId(manager: ReadonlySessionManager, route: string, endpoint: string): string | undefined {
-	const latest = manager.getEntries().findLast(isBoundary);
-	if (latest?.type !== "custom" || !manager.getBranch().some((entry) => entry.id === latest.id)) return;
-	const saved = checkpoint.safeParse(latest.data);
-	if (
-		saved.success &&
-		saved.data.local === manager.getSessionId() &&
-		(saved.data.route === route || saved.data.endpoint === endpoint)
-	) {
-		return saved.data.remote;
+/** A native reply does not advance the remote. A dispatch without a settlement
+ * invalidates the old checkpoint; a sibling's later checkpoint cannot be rewound. */
+export function resumeCheckpoint(manager: ReadonlySessionManager, route: string, endpoint: string) {
+	const entries = manager.getEntries();
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i];
+		if (entry.type !== "custom" || entry.customType !== ACP_SESSION) continue;
+		const saved = checkpoint.safeParse(entry.data);
+		if (!saved.success) return;
+		if (saved.data.route !== route && saved.data.endpoint !== endpoint) continue;
+		if (saved.data.local !== manager.getSessionId() || !manager.getBranch().some((e) => e.id === entry.id)) return;
+		return { remote: saved.data.remote, watermark: entry.id };
 	}
+}
+
+export function resumeId(manager: ReadonlySessionManager, route: string, endpoint: string) {
+	return resumeCheckpoint(manager, route, endpoint)?.remote;
+}
+
+/** Use branch order for the cursor, projection order for the text: a new
+ * compaction summary precedes retained messages even though it was written later. */
+export function unseenHistory(manager: ReadonlySessionManager, watermark?: string): string {
+	const branch = manager.getBranch();
+	const unseen = new Set<string>();
+	const users: string[] = [];
+	let submitted = false;
+	for (const entry of branch.slice(branch.findIndex((e) => e.id === watermark) + 1)) {
+		// A dispatch marker can survive a crash before the assistant is saved.
+		// Only include prior user input paired with a successful response.
+		if (entry.type === "custom" && entry.customType === ACP_SESSION && !entry.data) submitted = true;
+		if (entry.type === "message") {
+			const message = entry.message;
+			if (message.role === "user") {
+				if (submitted) users.length = 0;
+				submitted = false;
+				users.push(entry.id);
+				continue;
+			}
+			if (message.role === "assistant") {
+				const completed = message.stopReason !== "error" && message.stopReason !== "aborted";
+				if (completed) for (const id of users) unseen.add(id);
+				users.length = 0;
+				submitted = false;
+				if (!completed) continue;
+			}
+		} else if (entry.type !== "branch_summary" && entry.type !== "compaction") continue;
+		unseen.add(entry.id);
+	}
+	const messages = manager
+		.buildSessionProjection()
+		.entries.flatMap(({ sourceEntry, messages }) => (unseen.has(sourceEntry.id) ? messages : []));
+	// A handoff carries the projected results, not the shorter excerpts used for summaries.
+	return serializeConversation(convertToLlm(messages), Number.POSITIVE_INFINITY);
 }
 
 type Register = ReturnType<typeof sessionTools>["register"];
@@ -100,16 +143,16 @@ export async function openSession<T>(
 	register: Register,
 	resume: (id: string, servers: Servers) => Promise<T>,
 	create: (servers: Servers) => Promise<T & { sessionId: string }>,
-): Promise<T & { sessionId: string }> {
+): Promise<T & { sessionId: string; resumed: boolean }> {
 	if (id) {
 		const servers = await register();
 		try {
-			return { ...(await resume(id, servers)), sessionId: id };
+			return { ...(await resume(id, servers)), sessionId: id, resumed: true };
 		} catch (error) {
 			if (!(error instanceof RequestError) || error.code !== -32002) throw error;
 			const data = error.data;
 			if (!data || typeof data !== "object" || !("sessionId" in data) || data.sessionId !== id) throw error;
 		}
 	}
-	return create(await register());
+	return { ...(await create(await register())), resumed: false };
 }
