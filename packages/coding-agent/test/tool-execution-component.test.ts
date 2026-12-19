@@ -128,6 +128,25 @@ describe("ToolExecutionComponent parity", () => {
 		expect(component.render(120)).toEqual([]);
 	});
 
+	test("keeps a linked failure note when a self-rendered tool redraws", () => {
+		const component = new ToolExecutionComponent(
+			"edit",
+			"id",
+			{},
+			{},
+			{
+				...createBaseToolDefinition("edit"),
+				renderShell: "self",
+				renderCall: () => new Text("edit demo", 0, 0),
+			},
+			createFakeTui(),
+			".",
+		);
+		component.reportNotes.addChild(new Text("access denied", 0, 0));
+		component.updateResult({ content: [], details: {}, isError: false });
+		expect(stripAnsi(component.render(80).join("\n"))).toContain("access denied");
+	});
+
 	test("uses built-in rendering for built-in overrides without custom renderers", () => {
 		const overrideDefinition: ToolDefinition = {
 			...createBaseToolDefinition("edit"),

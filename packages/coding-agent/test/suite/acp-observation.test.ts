@@ -54,7 +54,7 @@ describe("ACP observed actions", () => {
 		reports.link("a", { serverId: "s", requestId: "r", name: "write", id: "local" });
 		view.attach("local", local);
 		expect(chat.render(80)).toHaveLength(0);
-		expect(local.render(80).join("")).toContain("Linked report");
+		expect(local.render(80)).toHaveLength(0);
 		reports.report({
 			toolCallId: "a",
 			status: "failed",

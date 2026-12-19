@@ -55,11 +55,11 @@ describe("extension-controlled agent execution", () => {
 			"thinking_start",
 			"thinking_delta",
 			"thinking_delta",
+			"thinking_end",
 			"observed_tools",
 			"text_start",
 			"text_delta",
 			"text_delta",
-			"thinking_end",
 			"text_end",
 		];
 		expect(harness.eventsOfType("message_update").map((e) => e.assistantMessageEvent.type)).toEqual([
@@ -84,7 +84,7 @@ describe("extension-controlled agent execution", () => {
 		},
 	);
 
-	it("applies late replacements before ending their content blocks", async () => {
+	it("applies late corrections without reopening the thinking timer", async () => {
 		const session = await connect();
 		await session.prompt("patch");
 		const ends = harness
@@ -92,7 +92,13 @@ describe("extension-controlled agent execution", () => {
 			.flatMap(({ assistantMessageEvent: e }) =>
 				e.type === "thinking_end" || e.type === "text_end" ? [e.content] : [],
 			);
-		expect(ends).toEqual(["corrected", "final"]);
+		expect(ends).toEqual(["fixture summary", "final"]);
+		expect(session.messages.at(-1)).toMatchObject({
+			content: [
+				{ type: "thinking", thinking: "corrected" },
+				{ type: "text", text: "final" },
+			],
+		});
 		expect(getAssistantTexts(harness)).toEqual(["final"]);
 	});
 

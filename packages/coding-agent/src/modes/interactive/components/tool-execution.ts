@@ -33,6 +33,8 @@ export class ToolExecutionComponent extends Container {
 	private contentText: Text;
 	private contentTextRegion: MouseRegion;
 	private selfRenderContainer: Container;
+	/** A linked failure belongs below the native result, outside its renderer. */
+	readonly reportNotes = new Container();
 	private selfRenderHeight = 0;
 	// Self-rendered output for the content lines it was built from, so an unchanged tool returns the same array.
 	private selfLines?: { source: readonly string[]; lines: readonly string[] };
@@ -101,6 +103,7 @@ export class ToolExecutionComponent extends Container {
 		} else {
 			this.addChild(this.contentTextRegion);
 		}
+		if (this.getRenderShell() !== "self") this.addChild(this.reportNotes);
 
 		this.updateDisplay();
 	}
@@ -355,6 +358,8 @@ export class ToolExecutionComponent extends Container {
 			this.contentText.setText(this.formatToolExecution());
 			hasContent = true;
 		}
+
+		if (this.getRenderShell() === "self") this.selfRenderContainer.addChild(this.reportNotes);
 
 		const previousImages = this.imageComponents;
 		const previousSources = this.imageSources;

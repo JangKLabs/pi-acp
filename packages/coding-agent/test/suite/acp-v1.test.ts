@@ -106,6 +106,18 @@ describe("ACP virtual model families", () => {
 	it("keeps anonymous thought and answer runs in arrival order", async () => {
 		const session = await connect();
 		await session.prompt("more");
+		const transitions = harness
+			.eventsOfType("message_update")
+			.map((e) => e.assistantMessageEvent.type)
+			.filter((type) => type === "thinking_end" || type === "observed_tools" || type === "text_start");
+		expect(transitions).toEqual([
+			"thinking_end",
+			"observed_tools",
+			"observed_tools",
+			"text_start",
+			"thinking_end",
+			"text_start",
+		]);
 		expect(session.messages.at(-1)).toMatchObject({
 			role: "assistant",
 			content: [

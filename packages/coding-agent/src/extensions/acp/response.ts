@@ -20,7 +20,9 @@ export class AcpResponse {
 	private output = createAssistantMessageEventStream();
 	private message: AssistantMessage;
 	private readonly model: Model<Api>;
-	private readonly blocks = new Map<string, { block: Block; index: number }>();
+	private readonly answers = new Map<string, { block: TextContent; index: number }>();
+	private readonly thoughts = new Map<string, { block: ThinkingContent; index: number }>();
+	private readonly closedThoughts = new Map<string, ThinkingContent[]>();
 
 	private settled = false;
 	private readonly owner = randomUUID();
@@ -75,7 +77,6 @@ export class AcpResponse {
 	yieldTool(toolCall: ToolCall): void {
 		if (this.settled) throw new Error("ACP turn has already settled");
 		this.finishBlocks();
-		this.blocks.clear();
 		const partial = this.message;
 		const contentIndex = partial.content.push(toolCall) - 1;
 		this.output.push({ type: "toolcall_start", contentIndex, partial });
@@ -91,18 +92,37 @@ export class AcpResponse {
 		if (this.settled) return;
 		const partial = this.message;
 		// Key entities by (type, id): a thought and an answer may share one messageId.
-		const key = `${kind}:${id}`;
-		let entry = this.blocks.get(key);
+		if (kind === "text") this.endThinking();
+		let entry = kind === "text" ? this.answers.get(id) : this.thoughts.get(id);
+		if (kind === "thinking" && mode === "replace") {
+			// A v2 snapshot covers the whole ID, even across a tool boundary. Correct
+			// completed segments in place without starting another timed interval.
+			const closed = this.closedThoughts.get(id) ?? [];
+			// Keep unchanged prefixes in their original slots. A rewrite need not
+			// share the old boundaries (which may now split a Unicode character).
+			for (const part of closed) {
+				if (!entry && part === closed.at(-1)) {
+					part.thinking = text;
+					return;
+				}
+				if (text.startsWith(part.thinking)) text = text.slice(part.thinking.length);
+				else part.thinking = "";
+			}
+		}
 		if (!entry) {
 			if (!text) return;
-			const block: Block = kind === "thinking" ? { type: kind, thinking: "" } : { type: kind, text: "" };
-			entry = { block, index: partial.content.length };
-			this.blocks.set(key, entry);
-			partial.content.push(block);
+			const index = partial.content.length;
+			if (kind === "thinking") {
+				entry = { block: { type: kind, thinking: "" }, index };
+				this.thoughts.set(id, entry);
+			} else {
+				entry = { block: { type: kind, text: "" }, index };
+				this.answers.set(id, entry);
+			}
+			partial.content.push(entry.block);
 			this.stream.push({ type: `${kind}_start`, contentIndex: entry.index, partial });
 		}
 		const { block, index } = entry;
-		if (kind !== block.type) throw new Error("ACP message changed kind");
 		const before = block.type === "text" ? block.text : block.thinking;
 		const after = mode === "append" ? before + text : text;
 		if (after === before) return;
@@ -118,6 +138,7 @@ export class AcpResponse {
 			this.onLate(this.owner, tool, previous);
 			return;
 		}
+		this.endThinking();
 		const partial = this.message;
 		const items = partial.observedTools ?? [];
 		partial.observedTools = items.some((t) => t.key === tool.key)
@@ -140,12 +161,29 @@ export class AcpResponse {
 		this.message.usage = usage;
 		this.message.workReceipt = { sessionId, messageId };
 	}
-	// A later snapshot can still replace a thought after the answer has started.
-	private finishBlocks(): void {
-		for (const { block, index } of this.blocks.values()) {
-			const content = block.type === "text" ? block.text : block.thinking;
-			this.stream.push({ type: `${block.type}_end`, contentIndex: index, content, partial: this.message });
+
+	endThinking(): void {
+		for (const [id, { block, index }] of this.thoughts) {
+			this.stream.push({
+				type: "thinking_end",
+				contentIndex: index,
+				content: block.thinking,
+				partial: this.message,
+			});
+			const closed = this.closedThoughts.get(id) ?? [];
+			closed.push(block);
+			this.closedThoughts.set(id, closed);
 		}
+		this.thoughts.clear();
+	}
+
+	private finishBlocks(): void {
+		this.endThinking();
+		for (const { block, index } of this.answers.values()) {
+			this.stream.push({ type: "text_end", contentIndex: index, content: block.text, partial: this.message });
+		}
+		this.answers.clear();
+		this.closedThoughts.clear();
 	}
 
 	finish(stopReason: string | null | undefined): void {

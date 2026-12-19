@@ -519,7 +519,10 @@ function update(response: AcpResponse, event: SessionUpdate): void {
 	} else if (SessionUpdate.isToolCallContentChunk(event)) {
 		response.observations.append(event.toolCallId, event.content);
 	} else if (SessionUpdate.isAgentMessageChunk(event) || SessionUpdate.isAgentThoughtChunk(event)) {
-		if (!ContentBlock.isText(event.content)) return;
+		if (!ContentBlock.isText(event.content)) {
+			if (SessionUpdate.isAgentMessageChunk(event)) response.endThinking();
+			return;
+		}
 		const kind = event.sessionUpdate === "agent_message_chunk" ? "text" : "thinking";
 		response.write(event.messageId, kind, event.content.text, "append");
 	} else if (SessionUpdate.isAgentMessage(event) || SessionUpdate.isAgentThought(event)) {

@@ -173,7 +173,10 @@ function project(response: AcpResponse) {
 			}
 			case "agent_message_chunk":
 			case "agent_thought_chunk": {
-				if (update.content.type !== "text") break;
+				if (update.content.type !== "text") {
+					if (update.sessionUpdate === "agent_message_chunk") response.endThinking();
+					break;
+				}
 				const kind = update.sessionUpdate === "agent_message_chunk" ? "text" : "thinking";
 				// V1 IDs are optional. Coalesce contiguous chunks, not all text or
 				// all thinking in the turn, to preserve interleaved answers and thoughts.
