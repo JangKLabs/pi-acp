@@ -26,11 +26,10 @@ export default function acp(pi: ExtensionAPI): void {
 }
 
 function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
-	const config = process.env[family.env];
-	if (!config) return;
-
 	const path = z.string().refine(isAbsolute, "Expected an absolute path");
 	const lent = z.array(z.string().min(1)).optional();
+	// Only a family that lends tools accepts piTools; ACP1's strict schema keeps rejecting it.
+	const loan = family.allowLoan ? { piTools: lent } : {};
 	const roger = z
 		.strictObject({
 			cwd: path,
@@ -39,13 +38,14 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 			socket: path.optional(),
 			mcp: z.array(z.string()).optional(),
 			mcpOverAcp: z.array(z.string()).optional(),
-			piTools: lent,
+			...loan,
 		})
-		.transform(({ cwd, peer, dataDir, socket, mcp, mcpOverAcp }): Launch => {
+		.transform(({ cwd, peer, dataDir, socket, mcp, mcpOverAcp, ...rest }): Launch => {
+			const piTools = family.allowLoan && "piTools" in rest ? (rest.piTools as string[] | undefined) : undefined;
 			const args = peer === "local" ? ["acp", "connect", "--local"] : ["acp", "connect", "--peer", peer];
 			if (dataDir) args.push("--data-dir", dataDir);
 			if (socket) args.push("--socket", socket);
-			return { command: "roger", args, cwd, mcp, mcpOverAcp };
+			return { command: "roger", args, cwd, mcp, mcpOverAcp, ...(piTools !== undefined && { piTools }) };
 		});
 	const stdio = z
 		.strictObject({
@@ -53,15 +53,29 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 			command: z.tuple([z.string().min(1)], z.string()),
 			mcp: z.array(z.string()).optional(),
 			mcpOverAcp: z.array(z.string()).optional(),
-			piTools: lent,
+			...loan,
 		})
-		.transform(
-			({ cwd, command: [command, ...args], mcp, mcpOverAcp }): Launch => ({ cwd, command, args, mcp, mcpOverAcp }),
-		);
+		.transform(({ cwd, command: [command, ...args], mcp, mcpOverAcp, ...rest }): Launch => {
+			const piTools = family.allowLoan && "piTools" in rest ? (rest.piTools as string[] | undefined) : undefined;
+			return { cwd, command, args, mcp, mcpOverAcp, ...(piTools !== undefined && { piTools }) };
+		});
 	const agents = z.record(z.string().regex(/^[\w.-]+$/), z.union([roger, stdio]));
-	const parsed = agents.safeParse(JSON.parse(config));
-	if (!parsed.success) throw new Error(`Invalid ${family.env}: ${z.prettifyError(parsed.error)}`);
-	for (const [id, launch] of Object.entries(parsed.data)) registerAgent(pi, family, id, launch);
+	const parse = (name: string, config: string) => {
+		let json: unknown;
+		try {
+			json = JSON.parse(config);
+		} catch {
+			throw new Error(`Invalid ${name}: not valid JSON`);
+		}
+		const parsed = agents.safeParse(json);
+		if (!parsed.success) throw new Error(`Invalid ${name}: ${z.prettifyError(parsed.error)}`);
+		return parsed.data;
+	};
+	// Each variable is read on its own so a malformed one is named; the alias wins on shared IDs.
+	const configs = [family.env, ...(family.envAlias ? [family.envAlias] : [])].filter((name) => process.env[name]);
+	if (!configs.length) return;
+	const merged: Record<string, Launch> = Object.assign({}, ...configs.map((name) => parse(name, process.env[name]!)));
+	for (const [id, launch] of Object.entries(merged)) registerAgent(pi, family, id, launch);
 }
 
 interface LiveEndpoint {

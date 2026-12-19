@@ -31,6 +31,8 @@ export const acpV2: AcpFamily = {
 	provider: "acp",
 	name: "ACP v2",
 	env: "PI_ACP_AGENTS",
+	envAlias: "PI_ACP2_AGENTS",
+	allowLoan: true,
 	connect(stream, elicitation, loan, nativePermissions) {
 		let sessionId: string | undefined;
 		const provider = new McpOverAcpProvider();

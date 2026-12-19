@@ -44,6 +44,10 @@ export interface AcpFamily {
 	provider: string;
 	name: string;
 	env: string;
+	/** A second environment variable naming the same agents; its entries override `env`'s on shared IDs. */
+	envAlias?: string;
+	/** Whether this family's direct endpoints may lend Pi tools (`piTools`). */
+	allowLoan?: boolean;
 	connect(
 		stream: Stream,
 		elicitation?: AcpElicitation,

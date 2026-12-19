@@ -1,10 +1,12 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxToolCall, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
 import { createTool } from "../../src/core/tools/index.ts";
+import acp from "../../src/extensions/acp/index.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import { createLoanFixture as fixture } from "./acp-loan-fixture.ts";
 import { createHarness, getAssistantTexts, getToolResult } from "./harness.ts";
@@ -443,6 +445,131 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			harness.cleanup();
 			faux.unregister();
 		}
+	});
+
+	// Direct endpoints registered from the environment (no Roger catalog) lend through piTools too.
+	describe("environment-registered ACP2 endpoints", () => {
+		const loanPeer = fileURLToPath(new URL("../fixtures/acp-pi-loan-agent.mjs", import.meta.url));
+		it.each([
+			{ variable: "PI_ACP_AGENTS", form: "stdio" },
+			{ variable: "PI_ACP2_AGENTS", form: "roger" },
+		])("lends tools from a $form endpoint named in $variable", async ({ variable, form }) => {
+			// The fixture writes its wire file next to the path it is given; read it back by the same name.
+			const dir = mkdtempSync(join(tmpdir(), "pi-acp-env-loan-"));
+			const wire = join(dir, "wire");
+			vi.stubEnv(
+				variable,
+				JSON.stringify({
+					direct:
+						form === "stdio"
+							? { cwd: dir, command: [process.execPath, loanPeer, wire], piTools: ["write"] }
+							: { cwd: dir, peer: "local", piTools: ["write"] },
+				}),
+			);
+			vi.stubEnv("PI_LOAN_FIXTURE", loanPeer);
+			vi.stubEnv("PI_LOAN_NODE", process.execPath);
+			writeFileSync(
+				join(dir, "roger"),
+				`#!/bin/sh
+[ "$1 $2 $3" = "acp connect --local" ] && exec "$PI_LOAN_NODE" "$PI_LOAN_FIXTURE" "${wire}"
+exit 1
+`,
+				{ mode: 0o755 },
+			);
+			vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+			const harness = await createHarness({
+				tools: [createTool("read", dir), createTool("write", dir)],
+				initialActiveToolNames: ["write"],
+				extensionFactories: [acp],
+			});
+			try {
+				await harness.session.setModel(harness.session.modelRuntime.getModel("acp", "direct")!);
+				await harness.session.prompt("allow");
+				const entries = readFileSync(wire, "utf8")
+					.trim()
+					.split("\n")
+					.map((line) => JSON.parse(line));
+				expect(entries).toContainEqual({ setup: true, loan: true, eager: ["pi"] });
+				expect(entries).toContainEqual(expect.objectContaining({ inventory: ["write"] }));
+				expect(entries).toContainEqual({ approval: { outcome: "selected", optionId: "allow" } });
+				expect(entries).toContainEqual({ returned: expect.objectContaining({ isError: false }) });
+				expect(readFileSync(join(dir, "allow.txt"), "utf8")).toBe("from Pi");
+				expect(getAssistantTexts(harness).filter(Boolean)).toEqual(["Pi accepted"]);
+			} finally {
+				await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+				harness.cleanup();
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+
+		it.each([{}, { piTools: [] }])("registers no loan when the endpoint is %j", async (options) => {
+			const dir = mkdtempSync(join(tmpdir(), "pi-acp-env-loan-"));
+			const wire = join(dir, "wire");
+			vi.stubEnv(
+				"PI_ACP2_AGENTS",
+				JSON.stringify({ plain: { cwd: dir, command: [process.execPath, loanPeer, wire], ...options } }),
+			);
+			const harness = await createHarness({
+				tools: [createTool("read", dir), createTool("write", dir)],
+				initialActiveToolNames: ["write"],
+				extensionFactories: [acp],
+			});
+			try {
+				await harness.session.setModel(harness.session.modelRuntime.getModel("acp", "plain")!);
+				await harness.session.prompt("allow");
+				expect(readFileSync(wire, "utf8")).toContain('"loan":false');
+				expect(getAssistantTexts(harness).filter(Boolean)).toEqual(["no loan"]);
+			} finally {
+				await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+				harness.cleanup();
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+
+		it("lets PI_ACP2_AGENTS override PI_ACP_AGENTS per agent ID and keeps the rest", async () => {
+			const dir = mkdtempSync(join(tmpdir(), "pi-acp-env-alias-"));
+			vi.stubEnv(
+				"PI_ACP_AGENTS",
+				JSON.stringify({
+					kept: { cwd: dir, command: [process.execPath, loanPeer, join(dir, "kept.wire")] },
+					shared: { cwd: dir, command: [process.execPath, loanPeer, join(dir, "shared.wire")] },
+				}),
+			);
+			vi.stubEnv(
+				"PI_ACP2_AGENTS",
+				JSON.stringify({
+					shared: {
+						cwd: dir,
+						command: [process.execPath, loanPeer, join(dir, "shared.wire")],
+						piTools: ["write"],
+					},
+				}),
+			);
+			const harness = await createHarness({
+				tools: [createTool("read", dir), createTool("write", dir)],
+				initialActiveToolNames: ["write"],
+				extensionFactories: [acp],
+			});
+			try {
+				expect(harness.session.modelRuntime.getModel("acp", "kept")).toBeDefined();
+				await harness.session.setModel(harness.session.modelRuntime.getModel("acp", "shared")!);
+				await harness.session.prompt("allow");
+				expect(readFileSync(join(dir, "shared.wire"), "utf8")).toContain('"loan":true');
+				expect(readFileSync(join(dir, "allow.txt"), "utf8")).toBe("from Pi");
+			} finally {
+				await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+				harness.cleanup();
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+
+		it("rejects piTools on a direct ACP1 endpoint", async () => {
+			vi.stubEnv(
+				"PI_ACP_V1_AGENTS",
+				JSON.stringify({ old: { cwd: tmpdir(), command: [process.execPath], piTools: ["write"] } }),
+			);
+			await expect(createHarness({ extensionFactories: [acp] })).rejects.toThrow(/Invalid PI_ACP_V1_AGENTS/);
+		});
 	});
 
 	it.each([{ loan: false }])("does not lend on non-opted-in routes (%j)", async (options) => {
