@@ -26,30 +26,23 @@ const row = z
 	})
 	.refine((r) => {
 		const id = `${r.target}/${r.model_id}`;
-		return r.key === id || r.key === `acpx/${id}` || r.key === `acp${r.acp_version}/${id}`;
+		return r.key === id || r.key === `acpx/${id}`;
 	});
 const listing = z.object({ version: z.literal(1), models: z.array(row) });
 
-export type LegacyAlias = { provider: "roger" | "ACP1" | "ACP2"; id: string };
-
-/** Register one visible model and its explicit legacy names with the same normalized launch. */
+/** Register an ACPx model; keep the explicit Roger name for saved selections. */
 export function registerRogerAgent(
 	pi: ExtensionAPI,
 	id: string,
 	launch: Parameters<typeof registerAgent>[3],
 	name: string,
-	aliases: LegacyAlias[],
 	label?: string,
 ): () => void {
-	const remove = [registerAgent(pi, acpV2, id, launch, name, label)];
-	const legacy = { ...acpV2, name: "ACP v2", explicitOnly: true };
-	remove.push(registerAgent(pi, { ...legacy, provider: "roger" }, id, launch, name, label));
-	for (const alias of aliases) {
-		if (alias.provider === "roger" && alias.id === id) continue;
-		remove.push(registerAgent(pi, { ...legacy, provider: alias.provider }, alias.id, launch, name, label));
-	}
+	const remove = registerAgent(pi, acpV2, id, launch, name, label);
+	const removeRoger = registerAgent(pi, { ...acpV2, provider: "roger", explicitOnly: true }, id, launch, name, label);
 	return () => {
-		for (const unregister of remove) unregister();
+		remove();
+		removeRoger();
 	};
 }
 
@@ -69,10 +62,8 @@ export async function registerCatalog(
 		{
 			name: string;
 			label: string;
-			route: string;
 			local: boolean;
-			legacyRemote: boolean;
-			legacyV1: boolean;
+			synthesize: boolean;
 			facts: ReturnType<typeof capabilitiesOf>;
 			remove: () => void;
 		}
@@ -99,12 +90,16 @@ export async function registerCatalog(
 			return;
 		}
 		const live = new Map<string, z.infer<typeof row>>();
-		const legacyV1s = new Set<string>();
 		for (const model of models) {
 			const id = `${model.target}/${model.model_id}`;
 			const current = live.get(id);
-			if (model.acp_version === 1) legacyV1s.add(id);
-			if (!current || model.acp_version > current.acp_version) live.set(id, model);
+			if (
+				!current ||
+				(model.key === id && current.key !== id) ||
+				(model.key === current.key && model.acp_version > current.acp_version)
+			) {
+				live.set(id, model);
+			}
 		}
 		for (const [id, entry] of registered) {
 			if (!live.has(id)) {
@@ -113,15 +108,11 @@ export async function registerCatalog(
 			}
 		}
 		for (const [id, model] of live) {
-			const { key, target, model_id: modelId, display_name: name, acp_version: version } = model;
+			const { target, model_id: modelId, display_name: name, acp_version: version } = model;
 			const facts = capabilitiesOf(model);
 			const local = model.transport === "local";
-			const legacyV1 = legacyV1s.has(id);
-			// Wave 3 open synthesizes local v1 via acp2/. For a legacy remote v1
-			// entry its open path is a passthrough, so adapt that stream here.
-			const normalized = key === id || key === `acpx/${id}`;
-			const legacyRemote = !normalized && version === 1 && !local;
-			const route = normalized ? target : `acp${legacyRemote ? 1 : 2}/${target}`;
+			// Roger adapts local v1 in open; remote v1 is forwarded as-is.
+			const synthesize = !local && version === 1;
 			const label = target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
 			const current = registered.get(id);
 			if (
@@ -129,24 +120,20 @@ export async function registerCatalog(
 				current.name === name &&
 				current.label === label &&
 				current.local === local &&
-				current.route === route &&
-				current.legacyRemote === legacyRemote &&
-				current.legacyV1 === legacyV1 &&
+				current.synthesize === synthesize &&
 				isDeepStrictEqual(current.facts, facts)
 			)
 				continue;
 			current?.remove();
-			const args = ["acp", "open", `${route}/${modelId}`];
-			const endpointArgs = ["acp", "open", route];
-			const aliases: LegacyAlias[] = [{ provider: "ACP2", id }];
-			if (legacyV1) aliases.push({ provider: "ACP1", id });
+			const args = ["acp", "open", id];
+			const endpointArgs = ["acp", "open", target];
 			const remove = registerRogerAgent(
 				pi,
 				id,
 				{
 					command: "roger",
-					args: legacyRemote ? synthesizeLegacy(args) : args,
-					endpointArgs: legacyRemote ? synthesizeLegacy(endpointArgs) : endpointArgs,
+					args: synthesize ? synthesizeLegacy(args) : args,
+					endpointArgs: synthesize ? synthesizeLegacy(endpointArgs) : endpointArgs,
 					cwd: local ? undefined : config.cwd,
 					modelId,
 					start: "select",
@@ -159,10 +146,9 @@ export async function registerCatalog(
 					capabilities: facts,
 				},
 				name,
-				aliases,
 				label,
 			);
-			registered.set(id, { name, label, route, local, legacyRemote, legacyV1, facts, remove });
+			registered.set(id, { name, label, local, synthesize, facts, remove });
 		}
 	}
 

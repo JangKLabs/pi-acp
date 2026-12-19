@@ -6,13 +6,13 @@ Register virtual models from an [extension](extensions.md). They appear in `/mod
 
 ## Pick a local ACP model through Roger
 
-With `roger` on `PATH`, open `/model` and search for a model or harness, for example `Gemini 4 Hydrogen`, `Grok` or `Muse`. The row shows the model name, harness and `ACP1` or `ACP2`. Local targets need neither Wilco nor a separate `serve` process.
+With `roger` on `PATH`, open `/model` and search for a model or harness, for example `Gemini 4 Hydrogen`, `Grok` or `Muse`. The row shows the model name, harness and `acpx` provider. Local targets need neither Wilco nor a separate `serve` process.
 
 Pi reads pinned and cached rows with `roger acp list --json --no-probe` before resolving saved defaults. Opening the picker runs `roger acp list --json`, which can probe uncached local targets. Roger owns the launch commands, environment and cache. Use `roger acp list --json --refresh` to reprobe, then reopen `/model`.
 
-For native ACP2 targets, search for `ACP2/claude/sonnet` or `ACP2/codex/gpt-6.3-astra` when Roger lists those IDs. The picker shows the adapter's model name and harness, for example `Sonnet 5.5 · Claude Agent [ACP2]`. Codex lists base models, not a separate row for each reasoning effort.
+Use `acpx/claude/sonnet` or `acpx/codex/gpt-6.3-astra` when Roger lists those IDs. Replace `ACP1` or `ACP2` in saved selections and CLI arguments with `acpx`; for discovered models, use the ID shown by the picker. Codex lists base models, not a separate row for each reasoning effort.
 
-Selecting `ACP1/agy/gemini-4-hydrogen`, for example, starts `roger acp open acp1/agy/gemini-4-hydrogen` and negotiates ACP1. Pi checks the model selection before sending any prompt. A refusal or protocol mismatch fails the request instead of using another model. Restored selections and `--model` open on the first prompt. The agent runs its own tools; Pi does not run them a second time.
+Selecting `acpx/agy/gemini-4-hydrogen`, for example, starts `roger acp open agy/gemini-4-hydrogen`. Pi speaks ACPv2 to Roger even when Roger adapts an ACPv1 agent. Pi checks model selection before prompting. A refusal or protocol mismatch stops the request rather than switching models.
 
 ## Discover ACP agents through Roger
 
@@ -24,20 +24,20 @@ roger acp serve --discoverable -- agy acp
 
 At startup, `roger acp serve --discoverable` opens one probe session and publishes
 the agent's model names and IDs. Run `/discover` in Pi, then open `/model` and
-search for a model such as `gemini-4-hydrogen` under `ACP1` or `ACP2`. Pi asks the
-agent to select that model before sending your first prompt. If another server
-offers the same model, its entry has a short client ID suffix. Advertised IDs
-containing a slash get a client ID prefix to keep them separate from direct targets.
+search for a model such as `gemini-4-hydrogen` under `acpx`. Pi asks the agent
+to select that model before sending your first prompt. When two listeners offer
+the same model, the first keeps the short ID and the other gets a listener ID
+prefix. Advertised IDs containing a slash also get a listener ID prefix.
 
-Agents without a model list appear under `roger` and use the agent's default.
-Explicit `--discoverable=1` or `--discoverable=2` skips the probe. Restart the
-serving process to refresh its advertised list.
+Agents without a model list appear under `acpx` and use the agent's default.
+Restart the serving process to refresh its advertised list.
 
-Run `/discover` to rescan immediately and list open offers. Pi subscribes to
-`lfg.acp1` and `lfg.acp2` on your home peer and live paired peers. It lists open
-offers, but registers models only for live ACP advertisements. Selecting a model
-does not claim the offer. Both Wilco endpoints need support for identity-targeted
-ACP connections.
+Run `/discover` to rescan immediately and list open offers. By default Pi scans
+only `lfg.acpx` on your home peer and live paired peers. Wire ACPv1 and ACPv2
+offers appear under the same provider. To find a server advertising only in
+`lfg.acp1` or `lfg.acp2`, set `groups.acp1` or `groups.acp2` in `roger.json`.
+Pi registers models only for live ACP advertisements. Selecting a model does not
+claim the offer. Both Wilco endpoints need identity-targeted ACP connections.
 
 Optional user settings in `~/.pi/agent/roger.json`:
 
@@ -45,7 +45,7 @@ Optional user settings in `~/.pi/agent/roger.json`:
 {
   "identity": "session",
   "nick": "pi",
-  "groups": { "acp1": "*.lfg.acp1", "acp2": "*.lfg.acp2" },
+  "groups": { "acpx": "*.lfg.acpx" },
   "autoDiscover": true,
   "refreshSeconds": 30
 }

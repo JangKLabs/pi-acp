@@ -14,7 +14,7 @@ import roger from "../../src/extensions/roger/index.ts";
 import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
 
 const peer = fileURLToPath(new URL("../fixtures/acp-session-options-agent.mjs", import.meta.url));
-const route = "acp2/fixture";
+const route = "fixture";
 const selected = { mode: "review", thought_level: "high" };
 const append = "fixture session instructions";
 // A decodable 1×1 PNG, also used by Pi's normalized input tests.
@@ -57,7 +57,7 @@ function fixture(scenario = "normal", remote = false) {
 D="$PI_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') exec cat "$D/catalog" ;;
-  'acp open acp2/fixture/'*) exec "$PI_OPTIONS_NODE" "$PI_OPTIONS_FIXTURE" "$D/wire" "$PI_OPTIONS_SCENARIO" ;;
+  'acp open fixture/'*) exec "$PI_OPTIONS_NODE" "$PI_OPTIONS_FIXTURE" "$D/wire" "$PI_OPTIONS_SCENARIO" ;;
   *) exit 1 ;;
 esac
 `,
@@ -97,7 +97,7 @@ esac
 			});
 			active = session;
 			await session.bindExtensions({ mode: "print" });
-			const model = session.modelRuntime.getModel("ACP2", `fixture/${modelId}`);
+			const model = session.modelRuntime.getModel("acpx", `fixture/${modelId}`);
 			expect(model).toBeDefined();
 			await session.setModel(model!);
 			return session;

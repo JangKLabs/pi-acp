@@ -380,13 +380,16 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 			h.cleanup();
 		}
 	});
-	it("discovers both versioned model routes from Roger's real catalog without probing the agent", async () => {
+	it("registers the real Roger wire v1 catalog row under ACPx without probing the agent", async () => {
 		symlinkSync(binary!, join(dir, "roger"));
 		vi.stubEnv("PATH", `${dir}:${dirname(binary!)}:${process.env.PATH}`);
 		const pi = await createHarness({ extensionFactories: [roger] });
 		try {
-			expect(pi.session.modelRuntime.getModel("ACP1", "fixture/fixture")).toBeDefined();
-			expect(pi.session.modelRuntime.getModel("ACP2", "fixture/fixture")).toBeDefined();
+			const runtime = pi.session.modelRuntime;
+			expect(runtime.getModel("acpx", "fixture/fixture")).toMatchObject({ provider: "acpx", id: "fixture/fixture" });
+			expect(runtime.getModels("ACP1")).toEqual([]);
+			expect(runtime.getModels("ACP2")).toEqual([]);
+			expect(() => trace()).toThrow(/ENOENT/);
 		} finally {
 			pi.cleanup();
 		}

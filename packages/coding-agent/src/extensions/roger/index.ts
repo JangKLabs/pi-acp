@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
-import { type LegacyAlias, registerCatalog, registerRogerAgent, synthesizeLegacy } from "./catalog.ts";
+import { registerCatalog, registerRogerAgent, synthesizeLegacy } from "./catalog.ts";
 import { capabilitiesOf, Discovery, readSettings, type Server } from "./discovery.ts";
 
 /** Keep short IDs with their first listener, even after the listener disappears. */
@@ -10,7 +10,6 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 		{
 			server: Server;
 			id: string;
-			aliases: LegacyAlias[];
 			name: string;
 			modelId?: string;
 			capabilities?: ReturnType<typeof capabilitiesOf>;
@@ -19,10 +18,9 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 	for (const server of servers) {
 		if (!server.models?.length) {
 			const { id, name } = server;
-			live.set(`acpx/${id}`, { server, id, name, aliases: [{ provider: "roger", id }] });
+			live.set(`acpx/${id}`, { server, id, name });
 			continue;
 		}
-		const provider = `ACP${server.version}` as const;
 		for (const model of server.models) {
 			const shortKey = `acpx/${model.id}`;
 			if (!owners.has(shortKey)) owners.set(shortKey, server.target);
@@ -32,23 +30,9 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 					: model.id;
 			const key = `acpx/${id}`;
 			const prior = live.get(key);
-			const aliases: LegacyAlias[] = prior?.aliases ?? [{ provider: "roger", id }];
-			// Saved discovery IDs used a separate short-ID owner per wire version.
-			const legacyKey = `${provider}/${model.id}`;
-			if (!owners.has(legacyKey)) owners.set(legacyKey, server.target);
-			const suffix = server.target.slice(0, 12);
-			const legacyId = model.id.includes("/")
-				? `@${suffix}/${model.id}`
-				: owners.get(legacyKey) === server.target
-					? model.id
-					: `${model.id}@${suffix}`;
-			if (!aliases.some((alias) => alias.provider === provider && alias.id === legacyId)) {
-				aliases.push({ provider, id: legacyId });
-			}
 			if (prior && prior.server.version >= server.version) continue;
 			live.set(key, {
 				server,
-				aliases,
 				id,
 				name: model.name,
 				modelId: model.id,
@@ -76,7 +60,6 @@ export default async function roger(pi: ExtensionAPI) {
 			target: string;
 			local: boolean;
 			version: Server["version"];
-			aliases: LegacyAlias[];
 			capabilities?: ReturnType<typeof capabilitiesOf>;
 			remove: () => void;
 		}
@@ -122,14 +105,13 @@ export default async function roger(pi: ExtensionAPI) {
 						next.server.target !== model.target ||
 						next.server.local !== model.local ||
 						next.server.version !== model.version ||
-						!isDeepStrictEqual(next.aliases, model.aliases) ||
 						!isDeepStrictEqual(next.capabilities, model.capabilities)
 					) {
 						model.remove();
 						models.delete(id);
 					}
 				}
-				for (const [key, { server, aliases, id, name, modelId, capabilities }] of live) {
+				for (const [key, { server, id, name, modelId, capabilities }] of live) {
 					const existing = models.get(key);
 					if (existing) {
 						existing.expires = server.expires;
@@ -154,7 +136,6 @@ export default async function roger(pi: ExtensionAPI) {
 							sessionOptions: config.sessionOptions?.[target],
 						},
 						name,
-						aliases,
 					);
 					models.set(key, {
 						expires: server.expires,
@@ -164,7 +145,6 @@ export default async function roger(pi: ExtensionAPI) {
 						target,
 						local: server.local,
 						version: server.version,
-						aliases,
 						capabilities,
 					});
 				}

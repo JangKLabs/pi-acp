@@ -55,19 +55,12 @@ describe("Roger discovery offers", () => {
 		expect(live.get(key)).toMatchObject({
 			name: "Gemini 4 Hydrogen",
 			server: { target: issuer, version: 2 },
-			aliases: [
-				{ provider: "roger", id: "gemini-4-hydrogen" },
-				{ provider: "ACP1", id: "gemini-4-hydrogen" },
-				{ provider: "ACP2", id: "gemini-4-hydrogen" },
-			],
+			id: "gemini-4-hydrogen",
 		});
 		expect(live.get(`acpx/${digest}/gemini-4-hydrogen`)).toMatchObject({
 			modelId: "gemini-4-hydrogen",
 			server: other,
-			aliases: [
-				{ provider: "roger", id: `${digest}/gemini-4-hydrogen` },
-				{ provider: "ACP1", id: `gemini-4-hydrogen@${digest.slice(0, 12)}` },
-			],
+			id: `${digest}/gemini-4-hydrogen`,
 		});
 		expect(catalog([other], owners).has(key)).toBe(false);
 	});
@@ -88,10 +81,7 @@ describe("Roger discovery offers", () => {
 		expect(live.get(`acpx/${issuer}/agy/hydrogen`)).toMatchObject({
 			server,
 			modelId: "agy/hydrogen",
-			aliases: [
-				{ provider: "roger", id: `${issuer}/agy/hydrogen` },
-				{ provider: "ACP1", id: `@${issuer.slice(0, 12)}/agy/hydrogen` },
-			],
+			id: `${issuer}/agy/hydrogen`,
 		});
 	});
 
@@ -143,56 +133,68 @@ describe("Roger discovery offers", () => {
 		}
 	});
 
-	it.each(["*.lfg.acp2", "*.lfg.acpx"])("scans ACPx and %s without registering the listener twice", async (acp2) => {
-		const prefixes: string[] = [];
-		const exec: ExtensionAPI["exec"] = async (_command, args) => {
-			const option = (flag: string) => args[args.indexOf(flag) + 1];
-			let payload: unknown;
-			if (args.includes("peers")) {
-				payload = {
-					self: host,
-					admitted: [],
-					boards: [{ peer: host, board: { peers: [], addresses: [{ address: issuer, connected: true }] } }],
-				};
-			} else if (args.includes("articles")) {
-				const name = option("--group");
-				payload = {
-					articles: [
-						{
-							...article,
-							group: name,
-							record: { body: JSON.stringify({ host, issuer, offer: name, opening_sha256: digest }) },
+	it.each([
+		{ version: 1, groups: {}, expected: ["lfg.acpx"] },
+		{ version: 2, groups: {}, expected: ["lfg.acpx"] },
+		{ version: 1, groups: { acp1: "*.lfg.acp1" }, expected: ["lfg.acpx", "lfg.acp1"] },
+		{ version: 2, groups: { acp2: "*.lfg.acpx" }, expected: ["lfg.acpx"] },
+	] as const)(
+		"scans $expected and keeps one wire v$version offer per listener",
+		async ({ version, groups, expected }) => {
+			const prefixes: string[] = [];
+			const exec: ExtensionAPI["exec"] = async (_command, args) => {
+				const option = (flag: string) => args[args.indexOf(flag) + 1];
+				let payload: unknown;
+				if (args.includes("peers")) {
+					payload = {
+						self: host,
+						admitted: [],
+						boards: [{ peer: host, board: { peers: [], addresses: [{ address: issuer, connected: true }] } }],
+					};
+				} else if (args.includes("articles")) {
+					const name = option("--group");
+					payload = {
+						articles: [
+							{
+								...article,
+								group: name,
+								record: { body: JSON.stringify({ host, issuer, offer: name, opening_sha256: digest }) },
+							},
+						],
+					};
+				} else if (args.includes("op-status")) {
+					const name = option("--op-id");
+					const model = { id: "hydrogen", name: "ACPx Hydrogen" };
+					const { proof } = result({ ...ad, acp: version, models: [model] });
+					payload = {
+						proof: {
+							body: { ...proof.body, id: name },
+							request: { body: { ...proof.request.body, group: name } },
 						},
-					],
-				};
-			} else if (args.includes("op-status")) {
-				const name = option("--op-id");
-				const model = { id: "hydrogen", name: name.endsWith(".acpx") ? "ACPx Hydrogen" : "Legacy Hydrogen" };
-				const { proof } = result({ ...ad, acp: 2, models: [model] });
-				payload = {
-					proof: { body: { ...proof.body, id: name }, request: { body: { ...proof.request.body, group: name } } },
-				};
-			} else if (args.includes("--prefix")) {
-				const prefix = option("--prefix");
-				prefixes.push(prefix);
-				payload = { groups: prefix === "lfg.acp1" ? [] : [{ group: `${host}.${prefix}`, high_water: 1 }] };
-			} else {
-				payload = {};
-			}
-			return { stdout: JSON.stringify(payload), stderr: "", code: 0, killed: false, truncated: false };
-		};
-		const pi = { exec } as ExtensionAPI;
-		const discovery = new Discovery(
-			pi,
-			{ ...readSettings(), identity: host, groups: { acp1: "*.lfg.acp1", acp2, acpx: "*.lfg.acpx" } },
-			"test",
-		);
-		const { servers } = await discovery.scan();
-		expect(prefixes).toEqual(acp2 === "*.lfg.acp2" ? ["lfg.acp1", "lfg.acpx", "lfg.acp2"] : ["lfg.acp1", "lfg.acpx"]);
-		expect(servers).toMatchObject([
-			{ target: issuer, version: 2, models: [{ id: "hydrogen", name: "ACPx Hydrogen" }] },
-		]);
-	});
+					};
+				} else if (args.includes("--prefix")) {
+					const prefix = option("--prefix");
+					prefixes.push(prefix);
+					payload = { groups: [{ group: `${host}.${prefix}`, high_water: 1 }] };
+				} else {
+					payload = {};
+				}
+				return { stdout: JSON.stringify(payload), stderr: "", code: 0, killed: false, truncated: false };
+			};
+			const pi = { exec } as ExtensionAPI;
+			const config = readSettings();
+			const discovery = new Discovery(
+				pi,
+				{ ...config, identity: host, groups: { ...config.groups, ...groups } },
+				"test",
+			);
+			const { servers } = await discovery.scan();
+			expect(prefixes).toEqual(expected);
+			expect(servers).toMatchObject([
+				{ target: issuer, version, models: [{ id: "hydrogen", name: "ACPx Hydrogen" }] },
+			]);
+		},
+	);
 
 	it("rejects stale, settled, or mismatched advertisements", () => {
 		expect(readOffer(article, result({ ...ad, expires_ms: 1 }), host, 1)).toBeUndefined();

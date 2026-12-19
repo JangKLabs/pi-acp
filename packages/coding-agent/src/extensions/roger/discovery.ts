@@ -53,10 +53,10 @@ const settings = z.strictObject({
 	groups: z
 		.strictObject({
 			acpx: group.default("*.lfg.acpx"),
-			acp2: group.default("*.lfg.acp2"),
-			acp1: group.default("*.lfg.acp1"),
+			acp2: group.optional(),
+			acp1: group.optional(),
 		})
-		.default({ acpx: "*.lfg.acpx", acp2: "*.lfg.acp2", acp1: "*.lfg.acp1" }),
+		.default({ acpx: "*.lfg.acpx" }),
 	autoDiscover: z.boolean().default(false),
 	refreshSeconds: z.number().int().min(0).default(30),
 	cwd: z.string().refine(isAbsolute).optional(),
@@ -181,7 +181,7 @@ export interface Server {
 	expires: number;
 }
 
-export function readOffer(item: z.infer<typeof article>, raw: unknown, peer: string, version: 1 | 2) {
+export function readOffer(item: z.infer<typeof article>, raw: unknown, peer: string, version?: 1 | 2) {
 	const entry = listing.safeParse(decode(item.record.body)).data;
 	const proof = decision.safeParse(raw).data?.proof;
 	if (
@@ -198,7 +198,13 @@ export function readOffer(item: z.infer<typeof article>, raw: unknown, peer: str
 		return;
 	const ad = advertisement.safeParse(decode(proof.request.body.body)).data;
 	if (!ad) return { offer: entry.offer };
-	if (ad.acp !== version || ad.peer !== peer || ad.id !== entry.issuer || ad.expires_ms <= Date.now()) return;
+	if (
+		(version !== undefined && ad.acp !== version) ||
+		ad.peer !== peer ||
+		ad.id !== entry.issuer ||
+		ad.expires_ms <= Date.now()
+	)
+		return;
 	return { offer: entry.offer, ad };
 }
 
@@ -260,12 +266,15 @@ export class Discovery {
 		const servers = new Map<string, Server>();
 		const offers: string[] = [];
 		const { acp1, acp2, acpx } = this.config.groups;
-		const patterns = [[acp1, 1], ...Array.from(new Set([acpx, acp2]), (pattern) => [pattern, 2] as const)] as const;
+		// ACPx accepts either wire version. A separately configured legacy group still pins its version.
+		const patterns = new Map<string, 1 | 2 | undefined>([[acpx, undefined]]);
+		if (acp2 && !patterns.has(acp2)) patterns.set(acp2, 2);
+		if (acp1 && !patterns.has(acp1)) patterns.set(acp1, 1);
 		for (const peer of live) {
 			const members = peers.boards.find((b) => b.peer === peer)?.board.addresses ?? [];
 			const local = peer === peers.self;
 			const where = local ? "local" : peer.slice(0, 12);
-			for (const [group, version] of patterns) {
+			for (const [group, expectedVersion] of patterns) {
 				const [owner] = group.split(".");
 				const qualified = address.safeParse(owner).success;
 				if (qualified && owner !== peer) continue;
@@ -300,7 +309,7 @@ export class Discovery {
 					const entry = listing.safeParse(decode(item.record.body)).data;
 					if (!entry || item.group !== name || entry.host !== peer || entry.issuer !== item.from) continue;
 					const raw = await this.client("op-status", "--host", peer, "--from", item.from, "--op-id", entry.offer);
-					const found = readOffer(item, raw, peer, version);
+					const found = readOffer(item, raw, peer, expectedVersion);
 					if (!found) continue;
 					const member = members.find((m) => m.address === item.from);
 					const nick = (member?.nick ?? found.ad?.nick ?? "")
@@ -311,6 +320,7 @@ export class Discovery {
 					if (!found.ad) {
 						offers.push(`${suffix} · ${label} · ${found.offer}`);
 					} else if (member?.connected) {
+						const version = found.ad.acp;
 						const key = `${version}/${item.from}`;
 						if (servers.has(key)) continue;
 						servers.set(key, {

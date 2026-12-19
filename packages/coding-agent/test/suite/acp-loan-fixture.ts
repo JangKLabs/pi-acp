@@ -16,7 +16,7 @@ import { createHarness, createTestUiContext } from "./harness.ts";
 
 const peer = fileURLToPath(new URL("../fixtures/acp-pi-loan-agent.mjs", import.meta.url));
 const row = {
-	key: "acp2/fixture/fixture",
+	key: "fixture/fixture",
 	target: "fixture",
 	harness: "fixture",
 	harness_label: "Fixture",
@@ -72,7 +72,7 @@ export async function createLoanFixture(options: {
 D="$PI_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') exec cat "$D/catalog" ;;
-  'acp open acp2/fixture/fixture') exec "$PI_LOAN_NODE" "$PI_LOAN_FIXTURE" "$D/wire" ;;
+  'acp open fixture/fixture') exec "$PI_LOAN_NODE" "$PI_LOAN_FIXTURE" "$D/wire" ;;
   *) exit 1 ;;
 esac
 `,
@@ -161,7 +161,7 @@ esac
 			await harness.session.bindExtensions(
 				ui === false ? { mode: "print" } : { mode, uiContext: createTestUiContext(ui) },
 			);
-			const model = harness.session.modelRuntime.getModel("ACP2", "fixture/fixture");
+			const model = harness.session.modelRuntime.getModel("acpx", "fixture/fixture");
 			expect(model).toBeDefined();
 			await harness.session.setModel(model!);
 		},
