@@ -5,6 +5,11 @@ export interface ModelSearchItem {
 	label?: string;
 }
 
+/** Provider badges use the display name; model keys keep the registered ID. */
+export function getModelProviderLabel(provider: string): string {
+	return provider === "acpx" ? "ACPx" : provider;
+}
+
 export function getModelSearchText(item: ModelSearchItem): string {
 	const { id, provider } = item;
 	return `${id} ${provider} ${provider}/${id} ${provider} ${id}${searchSuffix(item)}`;

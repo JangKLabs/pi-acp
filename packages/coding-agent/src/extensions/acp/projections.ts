@@ -247,9 +247,9 @@ export class ConnectionProjections {
 
 	auth({ state }: AuthStatusUpdateNotification): void {
 		const label = state === "unauthenticated" ? "login required" : state === "not_required" ? "not required" : state;
-		this.ui?.setStatus("acp-auth", compact(`ACP auth: ${label}`));
+		this.ui?.setStatus("acp-auth", compact(`ACPx auth: ${label}`));
 		if (state === "unauthenticated" && this.authState !== state)
-			showNotice(this.ui, this.notify, "ACP login required", "warning");
+			showNotice(this.ui, this.notify, "ACPx login required", "warning");
 		this.authState = state;
 	}
 
@@ -260,7 +260,7 @@ export class ConnectionProjections {
 				state && state !== "available" ? (state === "exhausted" ? state : "unavailable") : undefined;
 			return [label || poolId, availability, usage == null ? undefined : `${usage}% used`].filter(Boolean).join(" ");
 		});
-		if (labels.length) this.ui?.setStatus("acp-quota", compact(`ACP quota: ${labels.join(" · ")}`));
+		if (labels.length) this.ui?.setStatus("acp-quota", compact(`ACPx quota: ${labels.join(" · ")}`));
 		else if (this.quotaVisible) this.ui?.setStatus("acp-quota", undefined);
 		this.quotaVisible = !!labels.length;
 	}

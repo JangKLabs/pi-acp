@@ -39,8 +39,8 @@ describe("scoped models selector", () => {
 		harness = undefined;
 	});
 
-	async function createSelector(models: ModelState[]) {
-		harness = await createHarness({ models });
+	async function createSelector(models: ModelState[], providerId?: string) {
+		harness = await createHarness({ models, provider: providerId });
 		const provider = harness.models[0].provider;
 		const selector = new ScopedModelsSelectorComponent(
 			{
@@ -59,6 +59,11 @@ describe("scoped models selector", () => {
 		);
 		return selector;
 	}
+
+	it("shows the ACPx badge for a scoped acpx model", async () => {
+		const selector = await createSelector([{ id: "worker", name: "Worker", enabled: true }], "acpx");
+		expect(stripAnsi(selector.render(120).join("\n"))).toContain("worker [ACPx]");
+	});
 
 	// #5916
 	it("shows model names that differ from the ID", async () => {

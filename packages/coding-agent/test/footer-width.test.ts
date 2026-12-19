@@ -136,6 +136,12 @@ describe("FooterComponent width handling", () => {
 		}
 	});
 
+	it("shows the ACPx provider badge when space permits", () => {
+		const session = createSession({ sessionName: "", provider: "acpx", modelId: "agy/hydrogen" });
+		const footer = new FooterComponent(session, createFooterData(2));
+		expect(stripAnsi(footer.render(120)[1])).toContain("(ACPx) agy/hydrogen");
+	});
+
 	it("keeps stats line within width for wide model and provider names", () => {
 		const width = 60;
 		const session = createSession({

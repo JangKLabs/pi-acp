@@ -191,7 +191,12 @@ describe("Roger discovery offers", () => {
 			const { servers } = await discovery.scan();
 			expect(prefixes).toEqual(expected);
 			expect(servers).toMatchObject([
-				{ target: issuer, version, models: [{ id: "hydrogen", name: "ACPx Hydrogen" }] },
+				{
+					target: issuer,
+					version,
+					name: "ACPx · agy · bbbbbbbbbbbb · local",
+					models: [{ id: "hydrogen", name: "ACPx Hydrogen" }],
+				},
 			]);
 		},
 	);

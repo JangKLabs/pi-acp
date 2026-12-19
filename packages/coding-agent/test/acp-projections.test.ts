@@ -158,7 +158,7 @@ describe("ACPx host projections over the SDK stream", () => {
 		expect(f.widgets.get("acp-plan")?.join("\n")).toMatch(/\[x\] Inspect[\s\S]*\[ \] Review/);
 		expect(f.notify).toHaveBeenCalledWith("Agent  title\nnext step", "warning");
 		expect(f.setTitle).toHaveBeenLastCalledWith("Design  review");
-		expect(f.statuses.get("acp-commands")).toMatch(/2.*review.*audit/);
+		expect(f.statuses.get("acp-commands")).toMatch(/^ACPx commands .*2.*review.*audit/);
 		f.update({ sessionUpdate: "plan_removed", planId: "p" });
 		f.update({
 			sessionUpdate: "available_commands_update",
@@ -293,8 +293,8 @@ describe("ACPx host projections over the SDK stream", () => {
 		});
 		await f.flush();
 		expect(f.notify).toHaveBeenCalledTimes(1);
-		expect(f.statuses.get("acp-auth")).toMatch(/login required/i);
-		expect(f.statuses.get("acp-quota")).toMatch(/Plan usage.*exhausted/);
+		expect(f.statuses.get("acp-auth")).toBe("ACPx auth: login required");
+		expect(f.statuses.get("acp-quota")).toMatch(/^ACPx quota: Plan usage.*exhausted/);
 		f.select.mockResolvedValueOnce("Accept (opened URL)");
 		expect(await f.url("primary-open").reply()).toMatchObject({ result: { action: "accept" } });
 		const before = [f.setWidget, f.setStatus, f.setTitle, f.setWorkingMessage, f.notify].map(

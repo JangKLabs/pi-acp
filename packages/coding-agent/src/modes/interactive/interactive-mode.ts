@@ -202,7 +202,7 @@ import { UserMessageComponent } from "./components/user-message.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
 import { editInExternalEditor, stopForExternalEditor } from "./external-editor.ts";
 import { refreshModelCatalogs } from "./model-catalog-refresh.ts";
-import { getModelSearchPenalty, getModelSearchText } from "./model-search.ts";
+import { getModelProviderLabel, getModelSearchPenalty, getModelSearchText } from "./model-search.ts";
 import { ProgramResumeReporter } from "./program-resume-reporter.ts";
 import { type BlockedStatus, dialogBlockedStatus, ProgramStatusReporter } from "./program-status-reporter.ts";
 import { shareSession } from "./session-share.ts";
@@ -899,7 +899,7 @@ export class InteractiveMode {
 					(model) => ({
 						value: `${model.provider}/${model.id}`,
 						label: model.id,
-						description: model.label ? `${model.provider} · ${model.label}` : model.provider,
+						description: getModelProviderLabel(model.provider) + (model.label ? ` · ${model.label}` : ""),
 					}),
 					getModelSearchPenalty,
 				);

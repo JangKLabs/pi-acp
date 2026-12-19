@@ -13,7 +13,12 @@ import {
 import type { ModelRuntime } from "../../../core/model-runtime.ts";
 import { isVirtualModel } from "../../../core/virtual-models.ts";
 import { refreshModelCatalogs } from "../model-catalog-refresh.ts";
-import { getDistinctModelName, getModelSearchPenalty, getModelSelectorSearchText } from "../model-search.ts";
+import {
+	getDistinctModelName,
+	getModelProviderLabel,
+	getModelSearchPenalty,
+	getModelSelectorSearchText,
+} from "../model-search.ts";
 import { theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 import { keyDisplayText, keyHint } from "./keybinding-hints.ts";
@@ -348,7 +353,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			const name = getDistinctModelName({ id: title, name: item.model.name });
 			const nameText = name ? theme.fg("muted", ` (${name})`) : "";
 			const labelText = item.model.label ? theme.fg("muted", ` · ${item.model.label}`) : "";
-			const providerBadge = theme.fg("muted", `[${item.provider}]`);
+			const providerBadge = theme.fg("muted", `[${getModelProviderLabel(item.provider)}]`);
 			const line = `${cursor}${currentMarker}${modelText}${nameText}${labelText} ${providerBadge}${defaultBadge}`;
 
 			this.listContainer.addChild(new Text(line, 0, 0));

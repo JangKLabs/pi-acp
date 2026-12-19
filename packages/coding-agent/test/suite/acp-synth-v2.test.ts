@@ -23,7 +23,6 @@ import { createHarness, createTestUiContext, getAssistantTexts } from "./harness
 const binary = process.env.PI_TEST_ROGER_SYNTH_BIN;
 const peer = fileURLToPath(new URL("../fixtures/acp-synth-v1-agent.mjs", import.meta.url));
 const provider = fileURLToPath(new URL("../fixtures/acp-mrtr-provider.mjs", import.meta.url));
-const key = "acp2/fixture/fixture";
 const answer = { action: "accept", content: { seat: "aisle", count: 2 } } as const;
 
 interface NativeTrace {
@@ -71,6 +70,13 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+	function launchArgs(family: typeof acpV1) {
+		// Catalog open adapts local v1 to v2. Use the relay directly to exercise native v1.
+		return family === acpV1
+			? ["acpx", "agent", "--", process.execPath, peer, dir]
+			: ["acpx", "open", "acpx/fixture/fixture", "--config", config];
+	}
+
 	function trace(): NativeTrace[] {
 		return readFileSync(join(dir, "native.jsonl"), "utf8")
 			.trim()
@@ -81,7 +87,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 	async function raw(
 		form: (request: CreateElicitationRequest, signal: AbortSignal) => Promise<CreateElicitationResponse>,
 	) {
-		const child = spawn(binary!, ["acp", "open", key, "--config", config], { stdio: ["pipe", "pipe", "pipe"] });
+		const child = spawn(binary!, launchArgs(acpV2), { stdio: ["pipe", "pipe", "pipe"] });
 		let diagnostic = "";
 		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
 			diagnostic += chunk;
@@ -235,11 +241,11 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 	});
 
 	it.each([
-		{ label: "native ACP1", family: acpV1, route: "acp1/fixture/fixture" },
-		{ label: "synthesized ACP2", family: acpV2, route: key },
+		{ label: "native ACP1", family: acpV1 },
+		{ label: "synthesized ACP2", family: acpV2 },
 	])(
 		"$label: consumes the HTTP MCP bridge and form in Pi, then cancels, reuses, and reattaches",
-		async ({ family, route }) => {
+		async ({ family }) => {
 			writeFileSync(join(dir, "secret"), "the local scratch marker");
 			writeFileSync(
 				join(dir, "mcp.json"),
@@ -260,7 +266,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 						(pi) => {
 							registerAgent(pi, family, "synth", {
 								command: binary!,
-								args: ["acp", "open", route, "--config", config],
+								args: launchArgs(family),
 								modelId: "fixture",
 								cwd: dir,
 								mcpOverAcp: ["checks"],
@@ -346,14 +352,13 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 	);
 
 	it.each([acpV1, acpV2])("$name: compacts through Roger with an independent native session", async (family) => {
-		const route = family === acpV1 ? "acp1/fixture/fixture" : key;
 		const h = await createHarness({
 			settings: { compaction: { keepRecentTokens: 1 } },
 			extensionFactories: [
 				(pi) =>
 					void registerAgent(pi, family, "synth", {
 						command: binary!,
-						args: ["acp", "open", route, "--config", config],
+						args: launchArgs(family),
 						modelId: "fixture",
 						cwd: dir,
 					}),
@@ -387,6 +392,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 		try {
 			const runtime = pi.session.modelRuntime;
 			expect(runtime.getModel("acpx", "fixture/fixture")).toMatchObject({ provider: "acpx", id: "fixture/fixture" });
+			expect(runtime.getModels("roger")).toEqual([]);
 			expect(runtime.getModels("ACP1")).toEqual([]);
 			expect(runtime.getModels("ACP2")).toEqual([]);
 			expect(() => trace()).toThrow(/ENOENT/);

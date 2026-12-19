@@ -149,10 +149,7 @@ export default async function roger(pi: ExtensionAPI) {
 					});
 				}
 				if (notify) {
-					ctx.ui.notify(
-						[`${live.size} Roger ACPx model(s) in /model`, ...live.keys(), ...offers].join("\n"),
-						"info",
-					);
+					ctx.ui.notify([`${live.size} ACPx model(s) in /model`, ...live.keys(), ...offers].join("\n"), "info");
 				}
 			} catch (error) {
 				if (discovery !== current) return;
@@ -163,7 +160,7 @@ export default async function roger(pi: ExtensionAPI) {
 					}
 				}
 				if (notify)
-					ctx.ui.notify(`Roger discovery: ${error instanceof Error ? error.message : String(error)}`, "warning");
+					ctx.ui.notify(`ACPx discovery: ${error instanceof Error ? error.message : String(error)}`, "warning");
 			}
 		};
 		if (pending) await pending;
@@ -177,7 +174,7 @@ export default async function roger(pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand("discover", {
-		description: "Find Roger ACP agents and offers",
+		description: "Find ACPx agents and offers",
 		handler: async (_args, ctx) => scan(ctx, true),
 	});
 	pi.on("session_start", async (_event, ctx) => {

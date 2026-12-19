@@ -26,6 +26,7 @@ import {
 	type TuiMode,
 	type WarningSettings,
 } from "../../../core/settings-manager.ts";
+import { getModelProviderLabel } from "../model-search.ts";
 import {
 	getSettingsListTheme,
 	parseAutoThemeSetting,
@@ -229,7 +230,7 @@ function modelSettingKey(model: Model<any>): string {
 }
 
 function modelDisplayLabel(model: Model<any>): string {
-	return `${model.id} [${model.provider}]`;
+	return `${model.id} [${getModelProviderLabel(model.provider)}]`;
 }
 
 function modelThinkingOverridesSummary(overrides: Record<string, ThinkingLevel>): string {
@@ -239,7 +240,7 @@ function modelThinkingOverridesSummary(overrides: Record<string, ThinkingLevel>)
 }
 
 function modelItemLabel(model: Model<any>): string {
-	return `${model.id} ${theme.fg("muted", `[${model.provider}]`)}`;
+	return `${model.id} ${theme.fg("muted", `[${getModelProviderLabel(model.provider)}]`)}`;
 }
 
 function themeItems(availableThemes: string[], currentTheme: string): SelectItem[] {

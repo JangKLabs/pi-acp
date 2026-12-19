@@ -165,6 +165,7 @@ describe("SettingsSelectorComponent", () => {
 
 	it("keeps the configured per-model thinking level marked while browsing", async () => {
 		harness = await createHarness({
+			provider: "acpx",
 			models: [{ id: "thinking-model", reasoning: true }],
 		});
 		const model = harness.getModel("thinking-model")!;
@@ -180,9 +181,11 @@ describe("SettingsSelectorComponent", () => {
 
 		list.selectItem("model-thinking");
 		list.handleInput("\r");
+		expect(stripAnsi(list.render(120).join("\n"))).toContain("thinking-model [ACPx]");
 		list.handleInput("\r");
 
 		let output = stripAnsi(list.render(120).join("\n"));
+		expect(output).toContain("Thinking Level for thinking-model [ACPx]");
 		expect(output).toContain("→ ✓ medium");
 		expect(output).toContain("    (clear override)");
 

@@ -239,7 +239,7 @@ export class Discovery {
 			signal: this.abort.signal,
 			maxBuffer: 8 * 1024 * 1024,
 		});
-		if (result.code !== 0) throw new Error(result.stderr.trim() || "Roger did not respond");
+		if (result.code !== 0) throw new Error(result.stderr.trim() || "No response from the discovery service");
 		return JSON.parse(result.stdout);
 	}
 
@@ -329,7 +329,7 @@ export class Discovery {
 							target: item.from,
 							version,
 							local,
-							name: `Roger ACPx · ${label}`,
+							name: `ACPx · ${label}`,
 							expires: found.ad.expires_ms,
 							models: found.ad.models,
 						});

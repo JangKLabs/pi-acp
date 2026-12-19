@@ -365,7 +365,7 @@ class SessionReader {
 				.slice(0, 4)
 				.map(({ name }) => `/${name}`)
 				.join(", ");
-			this.ui?.setStatus("acp-commands", count ? compact(`ACP commands (${count}): ${names}`) : undefined);
+			this.ui?.setStatus("acp-commands", count ? compact(`ACPx commands (${count}): ${names}`) : undefined);
 			return true;
 		}
 		return this.projections.receive(event);

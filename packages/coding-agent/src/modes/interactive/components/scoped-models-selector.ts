@@ -11,7 +11,12 @@ import {
 	Spacer,
 	Text,
 } from "@earendil-works/pi-tui";
-import { getDistinctModelName, getModelSearchPenalty, getModelSearchText } from "../model-search.ts";
+import {
+	getDistinctModelName,
+	getModelProviderLabel,
+	getModelSearchPenalty,
+	getModelSearchText,
+} from "../model-search.ts";
 import { theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 import { keyDisplayText } from "./keybinding-hints.ts";
@@ -258,7 +263,10 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
 			const name = item.model ? getDistinctModelName(item.model) : undefined;
 			const nameText = name ? theme.fg("muted", ` (${name})`) : "";
 			const labelText = item.model?.label ? theme.fg("muted", ` · ${item.model.label}`) : "";
-			const providerBadge = theme.fg("muted", item.model ? ` [${item.model.provider}]` : " [unavailable]");
+			const providerBadge = theme.fg(
+				"muted",
+				item.model ? ` [${getModelProviderLabel(item.model.provider)}]` : " [unavailable]",
+			);
 			const status = item.model && item.enabled ? theme.fg("accent", "✓ ") : "  ";
 			this.listContainer.addChild(
 				new Text(`${prefix}${status}${modelText}${nameText}${labelText}${providerBadge}`, 0, 0),

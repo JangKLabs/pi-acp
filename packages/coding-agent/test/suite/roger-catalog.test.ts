@@ -151,8 +151,8 @@ esac\n`,
 		);
 		await vi.waitFor(() => {
 			const rows = stripAnsi(selector!.render(140).join("\n"));
-			expect(rows).toMatch(/Gemini 4 Hydrogen.*Antigravity.*\[acpx\]/);
-			expect(rows).toMatch(/Gemini 4 Hydrogen \(preferred\).*Muse.*\[acpx\]/);
+			expect(rows).toMatch(/Gemini 4 Hydrogen.*Antigravity.*\[ACPx\]/);
+			expect(rows).toMatch(/Gemini 4 Hydrogen \(preferred\).*Muse.*\[ACPx\]/);
 			expect(rows).not.toMatch(/\[(?:roger|ACP[12])\]/);
 		});
 		expect(log()).toHaveLength(2);
@@ -164,7 +164,7 @@ esac\n`,
 		const pid = Number(log().at(-1)!.split(" ")[0]);
 		await session.prompt("first");
 		await session.prompt("second");
-		await session.setModel(runtime.getModel("roger", "agy/hydrogen")!);
+		await session.setModel(runtime.getModel("acpx", "agy/hydrogen")!);
 		await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
 		expect(readFileSync(join(dir, "closed"), "utf8")).toBe("test-session");
 		await session.prompt("third");
@@ -211,7 +211,7 @@ esac\n`,
 		expect(readFileSync(join(dir, "wire"), "utf8")).toContain('"setup":true,"loan":true');
 	});
 
-	it("prefers the bare catalog row and registers no versioned provider aliases", async () => {
+	it("prefers the bare catalog row and registers only ACPx", async () => {
 		const { session } = harness;
 		const modelRuntime = session.modelRuntime;
 		const id = "agy/gemini-4-neon";
@@ -226,14 +226,13 @@ esac\n`,
 		await modelRuntime.refreshPickerModels(new AbortController().signal);
 		expect([...registered.values()].filter((row) => row.id === id)).toEqual([
 			{ provider: "acpx", id, explicitOnly: false },
-			{ provider: "roger", id, explicitOnly: true },
 		]);
 		expect(modelRuntime.getModel("acpx", id)).toMatchObject({ id, name: neon.display_name });
-		for (const provider of ["ACP1", "ACP2"]) {
+		for (const provider of ["roger", "ACP1", "ACP2"]) {
 			expect(modelRuntime.getModel(provider, id)).toBeUndefined();
 		}
 		for (const [provider, modelId] of [
-			["roger", id],
+			["acpx", id],
 			["acp", "direct"],
 			["acp-v1", "direct"],
 		]) {
@@ -252,7 +251,7 @@ esac\n`,
 			expect(saved.model).toEqual(model);
 			expect(scoped[0]?.model).toEqual(model);
 		}
-		await session.setModel(modelRuntime.getModel("roger", id)!);
+		await session.setModel(modelRuntime.getModel("acpx", id)!);
 		expect(log().at(-1)).toMatch(/ open agy\/gemini-4-neon$/);
 		// The per-target override disables the default loan on this connection.
 		expect(readFileSync(join(dir, "wire"), "utf8")).toContain('"setup":true,"loan":false');
@@ -292,7 +291,7 @@ esac\n`,
 			JSON.stringify({ version: 1, models: [{ ...neon, key: `acp${version}/${neon.key}`, acp_version: version }] }),
 		);
 		await expect(runtime.refreshPickerModels(new AbortController().signal)).rejects.toThrow(
-			"Invalid roger acp list --json response",
+			"Invalid ACPx catalog response",
 		);
 		expect(runtime.getModel("acpx", "agy/hydrogen")).toBe(pinned);
 		expect(runtime.getModel("acpx", neon.key)).toBeUndefined();
@@ -311,7 +310,7 @@ esac\n`,
 			"direct",
 		);
 		const rows = stripAnsi(selector.render(140).join("\n"));
-		expect(rows).toMatch(/ACPx · direct.*\[acpx\]/);
+		expect(rows).toMatch(/ACPx · direct.*\[ACPx\]/);
 		expect(rows).not.toMatch(/\[(?:acp|acp-v1)\]/);
 		const visible = runtime.getAvailableSnapshot("fallback");
 		expect(
@@ -399,8 +398,8 @@ esac\n`,
 		await modelRuntime.refresh({ allowNetwork: false });
 		const options = { modelRuntime, scopedModels: [], isContinuing: false };
 		expect((await findInitialModel(options)).model).toMatchObject({ provider: "acpx", id: "agy/hydrogen" });
-		const saved = await findInitialModel({ ...options, defaultProvider: "roger", defaultModelId: "agy/hydrogen" });
-		expect(saved.model).toMatchObject({ provider: "roger", id: "agy/hydrogen" });
+		const saved = await findInitialModel({ ...options, defaultProvider: "acpx", defaultModelId: "agy/hydrogen" });
+		expect(saved.model).toMatchObject({ provider: "acpx", id: "agy/hydrogen" });
 	});
 
 	it.each(refused)("rejects $key before prompting when the agent returns another currentValue", async (row) => {

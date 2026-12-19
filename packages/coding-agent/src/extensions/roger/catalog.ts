@@ -30,7 +30,7 @@ const row = z
 	});
 const listing = z.object({ version: z.literal(1), models: z.array(row) });
 
-/** Register an ACPx model; keep the explicit Roger name for saved selections. */
+/** Register catalog and discovered models under ACPx. */
 export function registerRogerAgent(
 	pi: ExtensionAPI,
 	id: string,
@@ -38,12 +38,7 @@ export function registerRogerAgent(
 	name: string,
 	label?: string,
 ): () => void {
-	const remove = registerAgent(pi, acpV2, id, launch, name, label);
-	const removeRoger = registerAgent(pi, { ...acpV2, provider: "roger", explicitOnly: true }, id, launch, name, label);
-	return () => {
-		remove();
-		removeRoger();
-	};
+	return registerAgent(pi, acpV2, id, launch, name, label);
 }
 
 /** Adapt a legacy ACP1 stream in Roger before presenting it to Pi's ACP2 client. */
@@ -86,7 +81,7 @@ export async function registerCatalog(
 			models = listing.parse(JSON.parse(result.stdout)).models;
 		} catch {
 			// A bad local catalog should not prevent explicit /discover from loading.
-			if (signal) throw new Error("Invalid roger acp list --json response");
+			if (signal) throw new Error("Invalid ACPx catalog response");
 			return;
 		}
 		const live = new Map<string, z.infer<typeof row>>();
