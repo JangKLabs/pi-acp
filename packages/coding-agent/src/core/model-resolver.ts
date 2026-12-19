@@ -89,6 +89,8 @@ export interface ModelReferenceRequest {
 	thinkingSuffix: "none" | "strict" | "lenient";
 	/** Match id and name substrings when no exact match exists. */
 	fuzzy: boolean;
+	/** Explicit-only compatibility routes yield to primary providers when unambiguous. */
+	isExplicitOnly?: (model: Model<Api>) => boolean;
 }
 
 export type ModelReferenceResult =
@@ -125,28 +127,54 @@ function splitThinkingSuffix(text: string): { base: string; thinkingLevel: Think
 	return { base: text.substring(0, colonIndex), thinkingLevel: suffix };
 }
 
+function dropExplicitOnly(
+	candidates: readonly Model<Api>[],
+	isExplicitOnly?: (model: Model<Api>) => boolean,
+): readonly Model<Api>[] {
+	if (!isExplicitOnly || new Set(candidates.map((model) => model.provider)).size <= 1) return candidates;
+	const primary = candidates.filter((model) => !isExplicitOnly(model));
+	return primary.length > 0 ? primary : candidates;
+}
+
+function pickProvider(
+	requested: string,
+	models: readonly Model<Api>[],
+	isExplicitOnly?: (model: Model<Api>) => boolean,
+): string | undefined {
+	const exact = models.find((model) => model.provider === requested);
+	if (exact) return exact.provider;
+	const lower = requested.toLowerCase();
+	const insensitive = models.filter((model) => model.provider.toLowerCase() === lower);
+	return (insensitive.find((model) => !isExplicitOnly?.(model)) ?? insensitive[0])?.provider;
+}
+
 function splitProviderPrefix(
 	text: string,
 	models: readonly Model<Api>[],
+	isExplicitOnly?: (model: Model<Api>) => boolean,
 ): { provider: string; modelText: string } | undefined {
 	// Provider ids may contain "/" themselves (e.g. URL-derived ids), so match known ids, longest first
 	const lowerText = text.toLowerCase();
-	let best: { provider: string; modelText: string; exactCase: boolean } | undefined;
-	for (const { provider } of models) {
+	let best: { provider: string; modelText: string; exactCase: boolean; explicitOnly: boolean } | undefined;
+	for (const model of models) {
+		const { provider } = model;
 		const trimmedProvider = provider.trim();
 		const prefix = trimmedProvider.toLowerCase();
 		if (!prefix) continue;
 		const slashIndex = lowerText.indexOf("/", prefix.length);
 		if (slashIndex === -1 || lowerText.substring(0, slashIndex).trim() !== prefix) continue;
 		const exactCase = text.substring(0, slashIndex).trim() === trimmedProvider;
+		const explicitOnly = isExplicitOnly?.(model) ?? false;
 		if (
 			best &&
 			(best.provider.length > provider.length ||
-				(best.provider.length === provider.length && (best.exactCase || !exactCase)))
+				(best.provider.length === provider.length &&
+					((best.exactCase && !exactCase) ||
+						(best.exactCase === exactCase && (!best.explicitOnly || explicitOnly)))))
 		)
 			continue;
 		const modelText = text.substring(slashIndex + 1).trim();
-		if (modelText) best = { provider, modelText, exactCase };
+		if (modelText) best = { provider, modelText, exactCase, explicitOnly };
 	}
 	return best ? { provider: best.provider, modelText: best.modelText } : undefined;
 }
@@ -159,16 +187,31 @@ export function resolveModelReference(
 	request: ModelReferenceRequest,
 	models: readonly Model<Api>[],
 	usable: (provider: string) => boolean,
+	options?: { isExplicitOnly?: (model: Model<Api>) => boolean },
 ): ModelReferenceResult {
 	const text = request.text.trim();
 	if (!text) return { status: "not-found" };
-	const constraint = request.provider?.toLowerCase();
-	const pool = constraint ? models.filter((model) => model.provider.toLowerCase() === constraint) : models;
-	const result = resolveText(text, request, pool, usable);
+	const isExplicitOnly = options?.isExplicitOnly ?? request.isExplicitOnly;
+	let pool: readonly Model<Api>[];
+	if (request.provider) {
+		if (models.some((model) => model.provider === request.provider)) {
+			pool = models.filter((model) => model.provider === request.provider);
+		} else {
+			const constraint = request.provider.toLowerCase();
+			pool = dropExplicitOnly(
+				models.filter((model) => model.provider.toLowerCase() === constraint),
+				isExplicitOnly,
+			);
+		}
+	} else {
+		pool = models;
+	}
+	const resolvedRequest = isExplicitOnly && !request.isExplicitOnly ? { ...request, isExplicitOnly } : request;
+	const result = resolveText(text, resolvedRequest, pool, usable);
 	if (result.status !== "not-found") return result;
 
-	const split = splitProviderPrefix(text, pool);
-	const anchor = constraint ? pool[0] : pool.find((model) => model.provider === split?.provider);
+	const split = splitProviderPrefix(text, pool, isExplicitOnly);
+	const anchor = request.provider ? pool[0] : pool.find((model) => model.provider === split?.provider);
 	if (!anchor) return result;
 	const modelText = split?.modelText ?? text;
 	const suffix = request.thinkingSuffix === "none" ? undefined : splitThinkingSuffix(modelText);
@@ -188,9 +231,10 @@ export function resolveModelReference(
 export function findExactModelReferenceMatch(
 	modelReference: string,
 	models: readonly Model<Api>[],
+	options?: { isExplicitOnly?: (model: Model<Api>) => boolean },
 ): Model<Api> | undefined {
 	const result = resolveModelReference(
-		{ text: modelReference, thinkingSuffix: "none", fuzzy: false },
+		{ text: modelReference, thinkingSuffix: "none", fuzzy: false, isExplicitOnly: options?.isExplicitOnly },
 		models,
 		() => true,
 	);
@@ -203,11 +247,11 @@ function resolveText(
 	pool: readonly Model<Api>[],
 	usable: (provider: string) => boolean,
 ): ModelReferenceResult {
-	const reference = selectReference(text, pool, request.fuzzy, usable);
+	const reference = selectReference(text, pool, request.fuzzy, usable, request.isExplicitOnly);
 	if (reference) return reference;
 
 	if (request.fuzzy) {
-		const fuzzy = selectFuzzy(fuzzyMatches(text, pool), usable);
+		const fuzzy = selectFuzzy(fuzzyMatches(text, pool), usable, request.isExplicitOnly);
 		if (fuzzy) return fuzzy;
 	}
 
@@ -246,10 +290,11 @@ function selectReference(
 	pool: readonly Model<Api>[],
 	fuzzy: boolean,
 	usable: (provider: string) => boolean,
+	isExplicitOnly?: (model: Model<Api>) => boolean,
 ): ResolvedOrAmbiguous | undefined {
 	const lowerText = text.toLowerCase();
 	const raw = pool.filter((model) => model.id.toLowerCase() === lowerText);
-	const split = splitProviderPrefix(text, pool);
+	const split = splitProviderPrefix(text, pool, isExplicitOnly);
 	let named: Model<Api> | undefined;
 	if (split) {
 		const providerModels = pool.filter((model) => model.provider === split.provider);
@@ -262,15 +307,20 @@ function selectReference(
 	}
 
 	const others = raw.filter((model) => model !== named);
-	const candidates = named ? [named, ...others] : others;
+	const candidates = named ? [named, ...others] : dropExplicitOnly(others, isExplicitOnly);
 	if (candidates.length === 0) return undefined;
 	if (new Set(candidates.map((model) => model.provider)).size === 1)
 		return { status: "resolved", model: candidates[0] };
 	if (named && usable(named.provider)) return { status: "resolved", model: named };
-	const usableOthers = others.filter((model) => usable(model.provider));
+	const fallbackOthers = named ? dropExplicitOnly(others, isExplicitOnly) : others;
+	const usableOthers = fallbackOthers.filter((model) => usable(model.provider));
 	if (usableOthers.length === 1) return { status: "resolved", model: usableOthers[0] };
 	if (usableOthers.length === 0 && named) return { status: "resolved", model: named };
-	return { status: "ambiguous", candidates, usableCount: usableOthers.length };
+	return {
+		status: "ambiguous",
+		candidates: named ? [named, ...fallbackOthers] : [...candidates],
+		usableCount: usableOthers.length,
+	};
 }
 
 function fuzzyMatches(text: string, models: readonly Model<Api>[]): Model<Api>[] {
@@ -280,11 +330,16 @@ function fuzzyMatches(text: string, models: readonly Model<Api>[]): Model<Api>[]
 	);
 }
 
-function selectFuzzy(matches: Model<Api>[], usable: (provider: string) => boolean): ResolvedOrAmbiguous | undefined {
-	if (matches.length === 0) return undefined;
-	const multipleProviders = new Set(matches.map((model) => model.provider)).size > 1;
-	const usableMatches = multipleProviders ? matches.filter((model) => usable(model.provider)) : [];
-	const pool = usableMatches.length > 0 ? usableMatches : matches;
+function selectFuzzy(
+	matches: Model<Api>[],
+	usable: (provider: string) => boolean,
+	isExplicitOnly?: (model: Model<Api>) => boolean,
+): ResolvedOrAmbiguous | undefined {
+	const filtered = dropExplicitOnly(matches, isExplicitOnly);
+	if (filtered.length === 0) return undefined;
+	const multipleProviders = new Set(filtered.map((model) => model.provider)).size > 1;
+	const usableMatches = multipleProviders ? filtered.filter((model) => usable(model.provider)) : [];
+	const pool = usableMatches.length > 0 ? usableMatches : filtered;
 	const best = bestFuzzyMatch(pool);
 	if (!best) return undefined;
 	// The same id on several providers would otherwise be decided by catalog order
@@ -344,7 +399,9 @@ export interface ResolveModelScopeResult {
 export function resolveModelScopeFromModels(
 	patterns: string[],
 	models: readonly Model<Api>[],
+	options?: { isExplicitOnly?: (model: Model<Api>) => boolean },
 ): ResolveModelScopeResult {
+	const isExplicitOnly = options?.isExplicitOnly;
 	const scopedModels: ScopedModel[] = [];
 	const diagnostics: ModelScopeDiagnostic[] = [];
 	const add = (model: Model<Api>, thinkingLevel: ThinkingLevel | undefined) => {
@@ -374,7 +431,7 @@ export function resolveModelScopeFromModels(
 
 			// Ids such as `bracketed-model[1m]` are not globs
 			const exact = resolveModelReference(
-				{ text: globPattern, thinkingSuffix: "none", fuzzy: false },
+				{ text: globPattern, thinkingSuffix: "none", fuzzy: false, isExplicitOnly },
 				models,
 				() => true,
 			);
@@ -386,10 +443,13 @@ export function resolveModelScopeFromModels(
 			} else {
 				// Match against "provider/modelId" format OR just model ID
 				// This allows "*sonnet*" to match without requiring "anthropic/*sonnet*"
-				matches = models.filter(
-					(m) =>
-						minimatch(`${m.provider}/${m.id}`, globPattern, { nocase: true }) ||
-						minimatch(m.id, globPattern, { nocase: true }),
+				matches = dropExplicitOnly(
+					models.filter(
+						(m) =>
+							minimatch(`${m.provider}/${m.id}`, globPattern, { nocase: true }) ||
+							minimatch(m.id, globPattern, { nocase: true }),
+					),
+					isExplicitOnly,
 				);
 			}
 			if (matches.length === 0) noMatch(pattern);
@@ -398,7 +458,7 @@ export function resolveModelScopeFromModels(
 		}
 
 		const result = resolveModelReference(
-			{ text: pattern, thinkingSuffix: "lenient", fuzzy: true },
+			{ text: pattern, thinkingSuffix: "lenient", fuzzy: true, isExplicitOnly },
 			models,
 			() => true,
 		);
@@ -422,7 +482,9 @@ export async function resolveModelScopeWithDiagnostics(
 	modelRuntime: ModelRuntime,
 	options?: AuthOperationOptions,
 ): Promise<ResolveModelScopeResult> {
-	return resolveModelScopeFromModels(patterns, await modelRuntime.getAvailable(undefined, options));
+	return resolveModelScopeFromModels(patterns, await modelRuntime.getAvailable(undefined, options), {
+		isExplicitOnly: (model) => Boolean(modelRuntime.isExplicitOnly?.(model)),
+	});
 }
 
 export interface ResolveCliModelResult {
@@ -453,9 +515,12 @@ export function resolveCliModel(options: {
 	cliThinking?: ThinkingLevel;
 	/** `--api-key` was supplied for the selected provider. */
 	inlineApiKey?: boolean;
+	isExplicitOnly?: (model: Model<Api>) => boolean;
 	modelRuntime: ModelRuntime;
 }): ResolveCliModelResult {
 	const { cliProvider, cliModel, cliThinking, inlineApiKey, modelRuntime } = options;
+	const isExplicitOnly =
+		options.isExplicitOnly ?? ((model: Model<Api>) => Boolean(modelRuntime.isExplicitOnly?.(model)));
 
 	if (!cliModel) {
 		return { model: undefined, warning: undefined, error: undefined };
@@ -472,9 +537,7 @@ export function resolveCliModel(options: {
 		};
 	}
 
-	const provider = cliProvider
-		? models.find((m) => m.provider.toLowerCase() === cliProvider.toLowerCase())?.provider
-		: undefined;
+	const provider = cliProvider ? pickProvider(cliProvider, models, isExplicitOnly) : undefined;
 	if (cliProvider && !provider) {
 		return {
 			model: undefined,
@@ -484,7 +547,7 @@ export function resolveCliModel(options: {
 	}
 
 	const result = resolveModelReference(
-		{ text: cliModel, provider, thinkingSuffix: "strict", fuzzy: true },
+		{ text: cliModel, provider, thinkingSuffix: "strict", fuzzy: true, isExplicitOnly },
 		models,
 		// An inline key goes to whichever provider is selected, so stored credentials must not choose it
 		inlineApiKey ? () => false : (providerId) => modelRuntime.hasConfiguredAuth(providerId),

@@ -513,11 +513,13 @@ export class ModelRuntime implements Models {
 		return this.snapshot.available;
 	}
 
+	isExplicitOnly(model: Pick<Model<Api>, "provider" | "id">): boolean {
+		return Boolean(this.virtualModels.get(model.provider)?.get(model.id)?.explicitOnly);
+	}
+
 	getAvailableSnapshot(purpose: "all" | "fallback" = "all"): readonly Model<Api>[] {
 		if (purpose === "fallback") {
-			return this.snapshot.available.filter(
-				(model) => !this.virtualModels.get(model.provider)?.get(model.id)?.explicitOnly,
-			);
+			return this.snapshot.available.filter((model) => !this.isExplicitOnly(model));
 		}
 		return this.snapshot.available;
 	}

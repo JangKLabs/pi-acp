@@ -108,6 +108,7 @@ import {
 	defaultModelPerProvider,
 	findExactModelReferenceMatch,
 	resolveModelScopeFromModels,
+	type ScopedModel,
 } from "../../core/model-resolver.ts";
 import { CredentialSynchronizationError } from "../../core/model-runtime.ts";
 import { DefaultPackageManager } from "../../core/package-manager.ts";
@@ -5590,11 +5591,12 @@ export class InteractiveMode {
 	}
 
 	private async findExactModelMatch(searchTerm: string): Promise<Model<any> | undefined> {
+		const isExplicitOnly = (model: Model<any>) => this.session.modelRuntime.isExplicitOnly(model);
 		const cachedModels =
 			this.session.scopedModels.length > 0
 				? this.session.scopedModels.map((scoped) => scoped.model)
 				: [...this.session.modelRuntime.getAvailableSnapshot()];
-		const cachedMatch = findExactModelReferenceMatch(searchTerm, cachedModels);
+		const cachedMatch = findExactModelReferenceMatch(searchTerm, cachedModels, { isExplicitOnly });
 		if (cachedMatch || this.session.scopedModels.length > 0) return cachedMatch;
 
 		this.showStatus("Refreshing model catalogs…");
@@ -5620,7 +5622,9 @@ export class InteractiveMode {
 		} finally {
 			clearTimeout(timeout);
 		}
-		return findExactModelReferenceMatch(searchTerm, [...this.session.modelRuntime.getAvailableSnapshot()]);
+		return findExactModelReferenceMatch(searchTerm, [...this.session.modelRuntime.getAvailableSnapshot()], {
+			isExplicitOnly,
+		});
 	}
 
 	/** Update the footer's available provider count from the current snapshot without refreshing catalogs. */
@@ -5628,7 +5632,7 @@ export class InteractiveMode {
 		const models =
 			this.session.scopedModels.length > 0
 				? this.session.scopedModels.map((scoped) => scoped.model)
-				: this.session.modelRuntime.getAvailableSnapshot();
+				: this.session.modelRuntime.getAvailableSnapshot("fallback");
 		const uniqueProviders = new Set(models.map((model) => model.provider));
 		this.footerDataProvider.setAvailableProviderCount(uniqueProviders.size);
 	}
@@ -5751,23 +5755,50 @@ export class InteractiveMode {
 	}
 
 	private showModelsSelector(): void {
-		let availableModels = [...this.session.modelRuntime.getAvailableSnapshot()];
+		let availableModels = [...this.session.modelRuntime.getAvailableSnapshot("fallback")];
 		let availableModelIds = new Set(availableModels.map((model) => `${model.provider}/${model.id}`));
 		const configuredPatterns = this.settingsManager.getEnabledModels();
 		const sessionScopedModels = this.session.scopedModels;
+		const canonicalLegacyId = (pattern: string, models: readonly Model<any>[]): string | undefined => {
+			if (!pattern.startsWith("acp/")) return undefined;
+			const id = pattern.slice(4);
+			const primary = models.find((model) => model.provider === "ACPx" && model.id === id);
+			return primary ? `${primary.provider}/${primary.id}` : undefined;
+		};
 		const configuredEnabledIds = (models: readonly Model<any>[]): string[] | null => {
 			if (!configuredPatterns?.length) return null;
 			const resolved = resolveModelScopeFromModels(configuredPatterns, models);
 			const ids = resolved.scopedModels.map((scoped) => `${scoped.model.provider}/${scoped.model.id}`);
 			for (const diagnostic of resolved.diagnostics) {
-				if (diagnostic.code === "no-match" && !ids.includes(diagnostic.pattern)) ids.push(diagnostic.pattern);
+				if (diagnostic.code !== "no-match") continue;
+				const fallbackId = canonicalLegacyId(diagnostic.pattern, models) ?? diagnostic.pattern;
+				if (!ids.includes(fallbackId)) ids.push(fallbackId);
+			}
+			return ids;
+		};
+		const canonicalScopedIds = (
+			models: readonly Model<any>[],
+			modelIds: ReadonlySet<string>,
+			scoped: readonly ScopedModel[],
+		): string[] => {
+			const ids: string[] = [];
+			for (const entry of scoped) {
+				const id = `${entry.model.provider}/${entry.model.id}`;
+				let next = id;
+				if (!modelIds.has(id) && this.session.modelRuntime.isExplicitOnly(entry.model)) {
+					const resolved = resolveModelScopeFromModels([id], models).scopedModels[0];
+					next = resolved
+						? `${resolved.model.provider}/${resolved.model.id}`
+						: (canonicalLegacyId(id, models) ?? id);
+				}
+				if (!ids.includes(next)) ids.push(next);
 			}
 			return ids;
 		};
 
 		let currentEnabledIds =
 			sessionScopedModels.length > 0
-				? sessionScopedModels.map((scoped) => `${scoped.model.provider}/${scoped.model.id}`)
+				? canonicalScopedIds(availableModels, availableModelIds, sessionScopedModels)
 				: configuredEnabledIds(availableModels);
 		let selectionChanged = false;
 
@@ -5828,10 +5859,13 @@ export class InteractiveMode {
 			void refreshModelCatalogs(this.session.modelRuntime, controller.signal)
 				.then((result) => {
 					if (disposed) return;
-					availableModels = [...this.session.modelRuntime.getAvailableSnapshot()];
+					availableModels = [...this.session.modelRuntime.getAvailableSnapshot("fallback")];
 					availableModelIds = new Set(availableModels.map((model) => `${model.provider}/${model.id}`));
-					if (!selectionChanged && sessionScopedModels.length === 0) {
-						currentEnabledIds = configuredEnabledIds(availableModels);
+					if (!selectionChanged) {
+						currentEnabledIds =
+							sessionScopedModels.length > 0
+								? canonicalScopedIds(availableModels, availableModelIds, sessionScopedModels)
+								: configuredEnabledIds(availableModels);
 						selector.updateModels(availableModels, currentEnabledIds);
 					} else {
 						selector.updateModels(availableModels);

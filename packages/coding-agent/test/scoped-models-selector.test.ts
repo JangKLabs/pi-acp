@@ -1,7 +1,11 @@
 import { setKeybindings } from "@earendil-works/pi-tui";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExtensionAPI } from "../src/core/extensions/types.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
+import { resolveCliModel, type ScopedModel } from "../src/core/model-resolver.ts";
+import { registerRogerAgent } from "../src/extensions/roger/catalog.ts";
 import { ScopedModelsSelectorComponent } from "../src/modes/interactive/components/scoped-models-selector.ts";
+import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 import { createHarness, type Harness } from "./suite/harness.ts";
@@ -199,5 +203,163 @@ describe("scoped models selector", () => {
 		selector.handleInput("\r");
 
 		expect(models.map((model) => model.enabled)).toEqual([true, false, true]);
+	});
+
+	it("renders a single ACPx row for paired registerRogerAgent routes, counts 1 provider, and canonicalizes legacy acpx scopes", async () => {
+		let rogerPi!: ExtensionAPI;
+		let unregisterSecond: (() => void) | undefined;
+		harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					rogerPi = pi;
+					registerRogerAgent(
+						pi,
+						"agy/hydrogen",
+						{ cwd: process.cwd(), command: process.execPath, args: [] },
+						"Gemini 4 Hydrogen",
+					);
+				},
+			],
+		});
+		const modelRuntime = harness.session.modelRuntime;
+		const { provider } = harness.getModel();
+		modelRuntime.unregisterProvider(provider);
+		await modelRuntime.refresh({ allowNetwork: false });
+
+		const primary = modelRuntime.getModel("ACPx", "agy/hydrogen")!;
+		const legacy = modelRuntime.getModel("acpx", "agy/hydrogen")!;
+		expect(modelRuntime.isExplicitOnly(primary)).toBe(false);
+		expect(modelRuntime.isExplicitOnly(legacy)).toBe(true);
+		expect(resolveCliModel({ cliModel: "agy/hydrogen", modelRuntime }).model).toEqual(primary);
+		expect(resolveCliModel({ cliModel: "hydrogen", modelRuntime }).model).toEqual(primary);
+		expect(resolveCliModel({ cliProvider: "ACPx", cliModel: "agy/hydrogen", modelRuntime }).model).toEqual(primary);
+		expect(resolveCliModel({ cliProvider: "acpx", cliModel: "agy/hydrogen", modelRuntime }).model).toEqual(legacy);
+		expect(resolveCliModel({ cliProvider: "ACPX", cliModel: "agy/hydrogen", modelRuntime }).model).toEqual(primary);
+		expect(resolveCliModel({ cliModel: "ACPx/agy/hydrogen", modelRuntime }).model).toEqual(primary);
+		expect(resolveCliModel({ cliModel: "acpx/agy/hydrogen", modelRuntime }).model).toEqual(legacy);
+
+		const unregisterCustom = modelRuntime.registerVirtualModel({
+			provider: "custom",
+			id: "agy/hydrogen",
+			name: "Custom Hydrogen",
+			route() {
+				throw new Error("unused");
+			},
+			explicitOnly: false,
+		});
+		const ambiguous = resolveCliModel({ cliModel: "agy/hydrogen", modelRuntime });
+		expect(ambiguous.model).toBeUndefined();
+		expect(ambiguous.error).toContain("ambiguous across providers: ACPx/agy/hydrogen, custom/agy/hydrogen");
+		unregisterCustom();
+		await modelRuntime.refresh({ allowNetwork: false });
+
+		const providerCounts: number[] = [];
+		const setScopedModels = vi.fn((next: ScopedModel[]) => {
+			context.session.scopedModels = next;
+		});
+		let enabledPatterns: string[] | undefined = ["acpx/agy/hydrogen"];
+		let activeSelector: ScopedModelsSelectorComponent | undefined;
+		let disposeSelector: (() => void) | undefined;
+		const proto = InteractiveMode.prototype as unknown as {
+			updateAvailableProviderCount(this: typeof context): void;
+			showModelsSelector(this: typeof context): void;
+		};
+		const context = {
+			session: {
+				modelRuntime,
+				scopedModels: [] as ScopedModel[],
+				setScopedModels,
+			},
+			settingsManager: {
+				getEnabledModels: () => enabledPatterns,
+				setEnabledModels: (next: string[] | undefined) => {
+					enabledPatterns = next;
+				},
+			},
+			footerDataProvider: {
+				setAvailableProviderCount: (count: number) => providerCounts.push(count),
+			},
+			ui: { requestRender: vi.fn() },
+			updateAvailableProviderCount() {
+				return proto.updateAvailableProviderCount.call(this);
+			},
+			showStatus: vi.fn(),
+			showSelector(
+				build: (done: () => void) => {
+					component: ScopedModelsSelectorComponent;
+					focus: ScopedModelsSelectorComponent;
+					dispose?: () => void;
+				},
+			) {
+				const view = build(() => {});
+				activeSelector = view.component;
+				disposeSelector = view.dispose;
+			},
+		};
+
+		try {
+			proto.updateAvailableProviderCount.call(context);
+			expect(providerCounts).toEqual([1]);
+
+			const origRefresh = modelRuntime.refresh.bind(modelRuntime);
+			let resolveRefresh!: () => void;
+			let call = 0;
+			const refreshSpy = vi.spyOn(modelRuntime, "refresh").mockImplementation(() => {
+				if (call++ > 0) return origRefresh({ allowNetwork: false });
+				return new Promise((resolve) => {
+					resolveRefresh = async () => {
+						resolve(await origRefresh({ allowNetwork: false }));
+					};
+				});
+			});
+
+			proto.showModelsSelector.call(context);
+			expect(activeSelector).toBeInstanceOf(ScopedModelsSelectorComponent);
+			const initialText = stripAnsi(activeSelector!.render(120).join("\n"));
+			const initialHydrogenRows = initialText.split("\n").filter((line) => line.includes("agy/hydrogen"));
+			expect(initialHydrogenRows).toHaveLength(1);
+			expect(initialHydrogenRows[0]).toContain("✓ ");
+			expect(initialHydrogenRows[0]).toContain("[ACPx]");
+			expect(initialText).toContain("1/1 enabled");
+			expect(initialText).not.toContain("unavailable");
+
+			unregisterSecond = registerRogerAgent(
+				rogerPi,
+				"codex/gpt-6.3-astra",
+				{ cwd: process.cwd(), command: process.execPath, args: [] },
+				"GPT 6.3 Astra",
+			);
+			resolveRefresh();
+			await vi.waitFor(() => {
+				expect(stripAnsi(activeSelector!.render(120).join("\n"))).toContain("codex/gpt-6.3-astra");
+			});
+			const refreshedText = stripAnsi(activeSelector!.render(120).join("\n"));
+			expect(refreshedText.split("\n").filter((line) => line.includes("agy/hydrogen"))).toHaveLength(1);
+			expect(refreshedText.split("\n").filter((line) => line.includes("codex/gpt-6.3-astra"))).toHaveLength(1);
+			expect(refreshedText).toContain("1/2 enabled");
+			expect(refreshedText).not.toContain("unavailable");
+			expect(context.session.scopedModels.map((entry) => `${entry.model.provider}/${entry.model.id}`)).toEqual([
+				"ACPx/agy/hydrogen",
+			]);
+			expect(providerCounts.at(-1)).toBe(1);
+
+			// Also verify legacy session.scopedModels starting on explicitOnly acpx canonicalizes in showModelsSelector.
+			disposeSelector?.();
+			context.session.scopedModels = [{ model: legacy }];
+			enabledPatterns = undefined;
+			proto.showModelsSelector.call(context);
+			await vi.waitFor(() => {
+				expect(stripAnsi(activeSelector!.render(120).join("\n"))).toContain("Model catalogs refreshed.");
+			});
+			const reopenedText = stripAnsi(activeSelector!.render(120).join("\n"));
+			const reopenedHydrogenRows = reopenedText.split("\n").filter((line) => line.includes("agy/hydrogen"));
+			expect(reopenedHydrogenRows).toHaveLength(1);
+			expect(reopenedHydrogenRows[0]).toContain("✓ ");
+			expect(reopenedText).not.toContain("unavailable");
+			refreshSpy.mockRestore();
+		} finally {
+			disposeSelector?.();
+			unregisterSecond?.();
+		}
 	});
 });

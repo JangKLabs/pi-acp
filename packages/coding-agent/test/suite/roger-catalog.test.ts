@@ -7,7 +7,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { ENV_AGENT_DIR } from "../../src/config.ts";
 import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
-import { findInitialModel, resolveCliModel, resolveModelScopeFromModels } from "../../src/core/model-resolver.ts";
+import {
+	findInitialModel,
+	resolveCliModel,
+	resolveModelScopeFromModels,
+	resolveModelScopeWithDiagnostics,
+} from "../../src/core/model-resolver.ts";
 import acp from "../../src/extensions/acp/index.ts";
 import roger from "../../src/extensions/roger/index.ts";
 import { ModelSelectorComponent } from "../../src/modes/interactive/components/model-selector.ts";
@@ -428,5 +433,43 @@ esac\n`,
 		expect(log().filter((line) => line.includes("open"))).toEqual([
 			expect.stringContaining(` open ${row.target}/${row.model_id}`),
 		]);
+	});
+
+	it("resolves bare, prefixed, case-variant, and truly ambiguous CLI selections on paired ACPx/acpx routes", async () => {
+		const modelRuntime = harness.session.modelRuntime;
+		await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+		const primary = modelRuntime.getModel("ACPx", "agy/hydrogen")!;
+		const legacy = modelRuntime.getModel("acpx", "agy/hydrogen")!;
+		expect(modelRuntime.isExplicitOnly(primary)).toBe(false);
+		expect(modelRuntime.isExplicitOnly(legacy)).toBe(true);
+
+		expect(resolveCliModel({ cliModel: "agy/hydrogen", modelRuntime }).model).toEqual(primary);
+		expect(resolveCliModel({ cliProvider: "ACPx", cliModel: "agy/hydrogen", modelRuntime }).model).toEqual(primary);
+		expect(resolveCliModel({ cliProvider: "acpx", cliModel: "agy/hydrogen", modelRuntime }).model).toEqual(legacy);
+		expect(resolveCliModel({ cliProvider: "ACPX", cliModel: "agy/hydrogen", modelRuntime }).model).toEqual(primary);
+		expect(resolveCliModel({ cliModel: "ACPx/agy/hydrogen", modelRuntime }).model).toEqual(primary);
+		expect(resolveCliModel({ cliModel: "acpx/agy/hydrogen", modelRuntime }).model).toEqual(legacy);
+		expect(resolveCliModel({ cliModel: "ACPX/agy/hydrogen", modelRuntime }).model).toEqual(primary);
+
+		const scoped = await resolveModelScopeWithDiagnostics(["agy/hydrogen"], modelRuntime);
+		expect(scoped.diagnostics).toEqual([]);
+		expect(scoped.scopedModels.map((entry) => entry.model)).toEqual([primary]);
+
+		const unregisterOther = modelRuntime.registerVirtualModel({
+			provider: "other-acp",
+			id: "agy/hydrogen",
+			name: "Other Hydrogen",
+			route() {
+				throw new Error("unused");
+			},
+			explicitOnly: false,
+		});
+		try {
+			const ambiguous = resolveCliModel({ cliModel: "agy/hydrogen", modelRuntime });
+			expect(ambiguous.model).toBeUndefined();
+			expect(ambiguous.error).toContain("ambiguous across providers: ACPx/agy/hydrogen, other-acp/agy/hydrogen");
+		} finally {
+			unregisterOther();
+		}
 	});
 });
