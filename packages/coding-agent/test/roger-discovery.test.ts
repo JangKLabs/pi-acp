@@ -194,7 +194,7 @@ describe("Roger discovery offers", () => {
 				{
 					target: issuer,
 					version,
-					name: "ACPx · agy · bbbbbbbbbbbb · local",
+					name: "agy · bbbbbbbbbbbb · local",
 					models: [{ id: "hydrogen", name: "ACPx Hydrogen" }],
 				},
 			]);

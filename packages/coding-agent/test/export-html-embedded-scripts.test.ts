@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { exportFromFile } from "../src/core/export-html/index.ts";
 import { CURRENT_SESSION_VERSION, type SessionHeader } from "../src/core/session-manager.ts";
@@ -25,12 +26,43 @@ describe("HTML export embedded scripts", () => {
 			cwd: tempDir,
 		} satisfies SessionHeader;
 		const sessionPath = join(tempDir, "session.jsonl");
-		writeFileSync(sessionPath, `${JSON.stringify(header)}\n`);
+		const change = {
+			type: "model_change",
+			id: "a",
+			parentId: null,
+			timestamp: header.timestamp,
+			provider: "acp",
+			modelId: "worker",
+		};
+		const reply = {
+			type: "message",
+			id: "b",
+			parentId: "a",
+			timestamp: header.timestamp,
+			message: { role: "assistant", provider: "acpx", model: "agy/hydrogen", content: [] },
+		};
+		writeFileSync(sessionPath, [header, change, reply].map((entry) => JSON.stringify(entry)).join("\n"));
 		html = readFileSync(await exportFromFile(sessionPath, join(tempDir, "out.html")), "utf8");
 	});
 
 	afterAll(() => {
 		rmSync(tempDir, { recursive: true, force: true });
+	});
+
+	it("shows ACPx in model changes and statistics without rewriting either stored provider", () => {
+		const sessionData = html.match(/<script id="session-data" type="application\/json">([^<]+)<\/script>/)?.[1];
+		const viewer = readTemplateFile("template.js").replace(
+			"function renderHeader()",
+			"return [renderEntry(entries[0]), globalStats.models, entries[0].provider, entries[1].message.provider]; function renderHeader()",
+		);
+		const result = runInNewContext(viewer, {
+			atob,
+			TextDecoder,
+			URLSearchParams,
+			document: { getElementById: () => ({ textContent: sessionData }), querySelector: () => null },
+			window: { location: { search: "" } },
+		});
+		expect(result).toEqual([expect.stringContaining("ACPx/worker"), ["ACPx/agy/hydrogen"], "acp", "acpx"]);
 	});
 
 	it("keeps the dollar sign in the header cost", () => {

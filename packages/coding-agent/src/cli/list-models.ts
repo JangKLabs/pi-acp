@@ -5,6 +5,7 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { fuzzyFilter } from "@earendil-works/pi-tui";
 import { formatNoModelsAvailableMessage } from "../core/auth-guidance.ts";
+import { getModelProviderLabel } from "../core/model-display.ts";
 import type { ModelRuntime } from "../core/model-runtime.ts";
 
 /**
@@ -61,7 +62,7 @@ export async function listModels(
 
 	// Calculate column widths
 	const rows = filteredModels.map((m) => ({
-		provider: m.provider,
+		provider: getModelProviderLabel(m.provider),
 		model: m.id,
 		context: formatTokenCount(m.contextWindow),
 		maxOut: formatTokenCount(m.maxTokens),

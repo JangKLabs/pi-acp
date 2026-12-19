@@ -13,6 +13,8 @@
       }
       const data = JSON.parse(new TextDecoder('utf-8').decode(bytes));
       const { header, entries, leafId: defaultLeafId, systemPrompt, tools, renderedTools } = data;
+      const providerLabels = new Map(data.providerLabels);
+      const providerLabel = id => providerLabels.get(id) ?? id;
 
       // ============================================================
       // URL PARAMETER HANDLING
@@ -1420,7 +1422,7 @@
         }
 
         if (entry.type === 'model_change') {
-          return `<div class="model-change" id="${entryDomId}">${tsHtml}Switched to model: <span class="model-name">${escapeHtml(entry.provider)}/${escapeHtml(entry.modelId)}</span></div>`;
+          return `<div class="model-change" id="${entryDomId}">${tsHtml}Switched to model: <span class="model-name">${escapeHtml(providerLabel(entry.provider))}/${escapeHtml(entry.modelId)}</span></div>`;
         }
 
         if (entry.type === 'compaction') {
@@ -1489,7 +1491,7 @@
             if (msg.role === 'user') userMessages++;
             if (msg.role === 'assistant') {
               assistantMessages++;
-              if (msg.model) models.add(msg.provider ? `${msg.provider}/${msg.model}` : msg.model);
+              if (msg.model) models.add(msg.provider ? `${providerLabel(msg.provider)}/${msg.model}` : msg.model);
               addUsage(msg.usage);
               toolCalls += msg.content.filter(c => c.type === 'toolCall').length;
             }

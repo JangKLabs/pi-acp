@@ -379,7 +379,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			this.listContainer.addChild(new Spacer(1));
 			const detail =
 				isVirtualModel(selected.model) && selected.model.label
-					? `Model ID: ${selected.provider}/${selected.id}`
+					? `Model ID: ${getModelProviderLabel(selected.provider)}/${selected.id}`
 					: `Model Name: ${selected.model.name}`;
 			this.listContainer.addChild(new Text(theme.fg("muted", `  ${detail}`), 0, 0));
 		}

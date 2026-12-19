@@ -22,6 +22,7 @@ import {
 	type Provider,
 	type ThinkingLevelMap,
 } from "@earendil-works/pi-ai";
+import { getModelProviderLabel } from "./model-display.ts";
 import type { SessionEntry } from "./session-manager.ts";
 
 /** API id of virtual catalog entries. Requests for it fail unless routed first. */
@@ -214,7 +215,7 @@ export function withVirtualModels(
 	if (!provider) {
 		return {
 			id: providerId,
-			name: providerId,
+			name: getModelProviderLabel(providerId),
 			auth: { apiKey: { name: "Virtual model", resolve: async () => ({ auth: {}, source: "virtual" }) } },
 			getModels: () => virtualModels,
 			stream: unroutedStream,

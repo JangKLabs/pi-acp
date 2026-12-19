@@ -10,7 +10,7 @@ With `roger` on `PATH`, open `/model` and search for a model or harness, for exa
 
 Pi reads pinned and cached rows with `roger acp list --json --no-probe` before resolving saved defaults. Opening the picker runs `roger acp list --json`, which can probe uncached local targets. Roger owns the launch commands, environment and cache. Use `roger acp list --json --refresh` to reprobe, then reopen `/model`.
 
-Use `ACPx/claude/sonnet` or `ACPx/codex/gpt-6.3-astra` when Roger lists those IDs. Replace `roger`, `ACP1` or `ACP2` in saved selections and CLI arguments with `ACPx` (`acpx` also resolves for compatibility); for discovered models, use the ID shown by the picker. Codex lists base models, not a separate row for each reasoning effort.
+Select `ACPx/<id>`, for example `ACPx/claude/sonnet` or `ACPx/codex/gpt-6.3-astra`. Use the ID shown in the picker or the model column of `--list-models`. Replace `roger`, `ACP1` or `ACP2` in older selections with `ACPx`. Saved `acpx/<id>` selections still resolve without adding a second row. Codex lists base models, not a separate row for each reasoning effort.
 
 Selecting `ACPx/agy/gemini-4-hydrogen`, for example, starts `roger acp open agy/gemini-4-hydrogen`. Pi speaks ACPv2 to Roger even when Roger adapts an ACPv1 agent. Pi checks model selection before prompting. A refusal or protocol mismatch stops the request rather than switching models.
 
@@ -60,14 +60,14 @@ valid there. Use `roger acp serve --discover-group` to advertise to a custom gro
 
 ## Use an ACP agent as a model
 
-The built-in `acp` extension registers two virtual model families. Set either or both environment variables before starting Pi. Each key adds a model to `/model` without requiring a provider API key or backing model in Pi.
+Set either or both environment variables before starting Pi. Each ACPv2 key appears in `/model` as `<name> [ACPx]`. Direct ACPv1 agents require an explicit selection. Neither protocol needs a provider API key or backing model in Pi.
 
 | Protocol | Environment variable | Selection | Turn ends when |
 |---|---|---|---|
-| ACPv2 | `PI_ACP_AGENTS` | `acp/<name>` | The agent echoes the inserted message and active foreground work returns to idle |
+| ACPv2 | `PI_ACP_AGENTS` | `ACPx/<name>` | The agent echoes the inserted message and active foreground work returns to idle |
 | ACPv1 | `PI_ACP_V1_AGENTS` | `acp-v1/<name>` | The agent replies to `session/prompt` with a stop reason |
 
-Both families accept the same launch settings. You can use the same name in both: `acp/worker` and `acp-v1/worker` are separate selections. A protocol mismatch fails the request without trying the other family.
+For direct ACPv2 agents, `acp/<name>` and `acpx/<name>` still work in saved sessions, settings and CLI arguments. Pi hides these aliases from the picker and `--list-models`. Both protocols accept the same launch settings, but `ACPx/worker` and `acp-v1/worker` select separate agents. A protocol mismatch fails the request without trying the other protocol.
 
 To use a server on the same Wilco socket, set `peer` to `"local"` or the home peer's ID. Start Wilco, run `roger acp serve -- agy acp` in a separate terminal, then launch Pi:
 
@@ -75,13 +75,13 @@ To use a server on the same Wilco socket, set `peer` to `"local"` or the home pe
 env PI_ACP_V1_AGENTS='{"agy":{"peer":"local","cwd":"/work"}}' pi --model acp-v1/agy
 ```
 
-Pi starts `roger acp connect --local`. Wilco connects the two clients through `peer.sock` without pairing. The server starts a fresh agent for each connection. Use `PI_ACP_AGENTS` and `acp/<name>` for a v2 agent. Both clients need the same socket; the server, not Pi, chooses the program.
+Pi starts `roger acp connect --local`. Wilco connects the two clients through `peer.sock` without pairing. The server starts a fresh agent for each connection. Use `PI_ACP_AGENTS` and `ACPx/<name>` for a v2 agent. Both clients need the same socket; the server, not Pi, chooses the program.
 
 For a paired Wilco peer running `roger acp serve -- <agent> [args...]`, put `roger` on Pi's PATH. Replace the example ID with the peer's 64 lowercase hex digits. `cwd` is an absolute path **on the agent host**.
 
 ```sh
 export PI_ACP_AGENTS='{"worker":{"peer":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","cwd":"/work"}}'
-pi --model acp/worker
+pi --model ACPx/worker
 ```
 
 Optional `dataDir` and `socket` are absolute paths on Pi's host, passed to `roger acp connect` as `--data-dir` and `--socket`.

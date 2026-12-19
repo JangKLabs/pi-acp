@@ -11,6 +11,7 @@ import {
 	Spacer,
 	Text,
 } from "@earendil-works/pi-tui";
+import { getModelKeyLabel } from "../../../core/model-display.ts";
 import {
 	getDistinctModelName,
 	getModelProviderLabel,
@@ -257,7 +258,7 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
 			const item = this.filteredItems[i]!;
 			const isSelected = i === this.selectedIndex;
 			const prefix = isSelected ? theme.fg("accent", "→ ") : "  ";
-			const id = item.model?.id ?? item.fullId;
+			const id = item.model?.id ?? getModelKeyLabel(item.fullId);
 			const styledId = item.model ? id : theme.strikethrough(id);
 			const modelText = isSelected ? theme.fg("accent", styledId) : styledId;
 			const name = item.model ? getDistinctModelName(item.model) : undefined;

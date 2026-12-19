@@ -13,6 +13,7 @@ import { DEFAULT_THINKING_LEVEL } from "./defaults.ts";
 import type { ExtensionRunner, LoadExtensionsResult, SessionStartEvent, ToolDefinition } from "./extensions/index.ts";
 import { createToolNameMatcher } from "./mcp-servers.ts";
 import { convertToLlm } from "./messages.ts";
+import { getModelProviderLabel } from "./model-display.ts";
 import { findInitialModel } from "./model-resolver.ts";
 import { ModelRuntime } from "./model-runtime.ts";
 import type { ResourceLoader } from "./resource-loader.ts";
@@ -228,7 +229,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			model = restoredModel;
 		}
 		if (!model) {
-			modelFallbackMessage = `Could not restore model ${sessionModel.provider}/${sessionModel.modelId}`;
+			modelFallbackMessage = `Could not restore model ${getModelProviderLabel(sessionModel.provider)}/${sessionModel.modelId}`;
 		}
 	}
 
@@ -249,7 +250,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				? "No model selected. Use /model to choose one."
 				: formatNoModelsAvailableMessage();
 		} else if (modelFallbackMessage) {
-			modelFallbackMessage += `. Using ${model.provider}/${model.id}`;
+			modelFallbackMessage += `. Using ${getModelProviderLabel(model.provider)}/${model.id}`;
 		}
 	}
 

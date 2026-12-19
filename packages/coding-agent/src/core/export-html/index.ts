@@ -5,6 +5,7 @@ import { APP_NAME, getExportTemplateDir } from "../../config.ts";
 import { getResolvedThemeColors, getThemeExportColors } from "../../modes/interactive/theme/theme.ts";
 import { normalizePath, resolvePath } from "../../utils/paths.ts";
 import type { ToolDefinition } from "../extensions/types.ts";
+import { MODEL_PROVIDER_LABELS } from "../model-display.ts";
 import type { SessionEntry } from "../session-manager.ts";
 import { SessionManager } from "../session-manager.ts";
 
@@ -158,7 +159,9 @@ function generateHtml(sessionData: SessionData, themeName?: string): string {
 	const infoBg = themeExport.infoBg ?? derivedExportColors.infoBg;
 
 	// Base64 encode session data to avoid escaping issues
-	const sessionDataBase64 = Buffer.from(JSON.stringify(sessionData)).toString("base64");
+	const sessionDataBase64 = Buffer.from(
+		JSON.stringify({ ...sessionData, providerLabels: [...MODEL_PROVIDER_LABELS] }),
+	).toString("base64");
 
 	// Every value is passed through a function: a replacement string expands "$$" and "$&", which the
 	// viewer script ("$${totalCost...}") and highlight.js contain, so they would be inserted changed.

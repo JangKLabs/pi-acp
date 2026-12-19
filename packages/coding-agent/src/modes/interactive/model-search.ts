@@ -1,13 +1,10 @@
+export { getModelProviderLabel } from "../../core/model-display.ts";
+
 export interface ModelSearchItem {
 	id: string;
 	provider: string;
 	name?: string;
 	label?: string;
-}
-
-/** Provider badges use the display name; model keys keep the registered ID. */
-export function getModelProviderLabel(provider: string): string {
-	return provider === "acpx" ? "ACPx" : provider;
 }
 
 export function getModelSearchText(item: ModelSearchItem): string {

@@ -137,18 +137,15 @@ describe("FooterComponent width handling", () => {
 		}
 	});
 
-	it("shows the ACPx provider badge when space permits and preserves ACPx casing", () => {
-		expect(getModelProviderLabel("ACPx")).toBe("ACPx");
-		expect(getModelProviderLabel("acpx")).toBe("ACPx");
-		const formatProviderLabel = (provider: string) =>
-			provider.replace(/[-_]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
-		expect(formatProviderLabel("ACPx")).toBe("ACPx");
-		const primary = createSession({ sessionName: "", provider: "ACPx", modelId: "agy/hydrogen" });
-		const primaryFooter = new FooterComponent(primary, createFooterData(2));
-		expect(stripAnsi(primaryFooter.render(120)[1])).toContain("(ACPx) agy/hydrogen");
-		const legacy = createSession({ sessionName: "", provider: "acpx", modelId: "agy/hydrogen" });
-		const legacyFooter = new FooterComponent(legacy, createFooterData(2));
-		expect(stripAnsi(legacyFooter.render(120)[1])).toContain("(ACPx) agy/hydrogen");
+	it.each(["ACPx", "acpx", "acp"])("shows the ACPx badge for %s without changing the provider ID", (provider) => {
+		const session = createSession({ sessionName: "", provider, modelId: "agy/hydrogen" });
+		const footer = new FooterComponent(session, createFooterData(2));
+		expect(stripAnsi(footer.render(120)[1])).toContain("(ACPx) agy/hydrogen");
+		expect(session.state.model?.provider).toBe(provider);
+	});
+
+	it("keeps unrelated provider names intact", () => {
+		expect(getModelProviderLabel("other-acp")).toBe("other-acp");
 	});
 
 	it("keeps stats line within width for wide model and provider names", () => {

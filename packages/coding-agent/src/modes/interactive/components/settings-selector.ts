@@ -13,6 +13,7 @@ import {
 	type WheelScrollLines,
 } from "@earendil-works/pi-tui";
 import { formatHttpIdleTimeoutMs, HTTP_IDLE_TIMEOUT_CHOICES } from "../../../core/http-dispatcher.ts";
+import { getModelKeyLabel, getModelProviderLabel } from "../../../core/model-display.ts";
 import { SETTINGS_DEFAULTS } from "../../../core/settings-defaults.ts";
 import {
 	CACHE_WARMING_MODES,
@@ -26,7 +27,6 @@ import {
 	type TuiMode,
 	type WarningSettings,
 } from "../../../core/settings-manager.ts";
-import { getModelProviderLabel } from "../model-search.ts";
 import {
 	getSettingsListTheme,
 	parseAutoThemeSetting,
@@ -707,7 +707,7 @@ export class SettingsSelectorComponent extends Container {
 							key: "level",
 							title: (ctx) => {
 								const m = defaultModelByValue.get(ctx.model);
-								return `Thinking Level for ${m ? modelDisplayLabel(m) : ctx.model}`;
+								return `Thinking Level for ${m ? modelDisplayLabel(m) : getModelKeyLabel(ctx.model)}`;
 							},
 							description: "Select default thinking level for this model",
 							options: (ctx) => {

@@ -39,7 +39,7 @@ describe("extension-controlled agent execution", () => {
 		});
 		const { session } = harness;
 		const model = session.modelRuntime.getModel("ACPx", "test");
-		expect(model).toMatchObject({ provider: "ACPx", name: "ACPx · test" });
+		expect(model).toMatchObject({ provider: "ACPx", name: "test" });
 		await session.setModel(model!);
 		return session;
 	}

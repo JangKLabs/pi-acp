@@ -329,7 +329,7 @@ export class Discovery {
 							target: item.from,
 							version,
 							local,
-							name: `ACPx · ${label}`,
+							name: label,
 							expires: found.ad.expires_ms,
 							models: found.ad.models,
 						});

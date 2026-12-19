@@ -15,6 +15,7 @@ import {
 	resolveModelScopeWithDiagnostics,
 } from "../../src/core/model-resolver.ts";
 import acp from "../../src/extensions/acp/index.ts";
+import { Discovery } from "../../src/extensions/roger/discovery.ts";
 import roger from "../../src/extensions/roger/index.ts";
 import { ModelSelectorComponent } from "../../src/modes/interactive/components/model-selector.ts";
 import { getModelProviderLabel } from "../../src/modes/interactive/model-search.ts";
@@ -309,6 +310,58 @@ esac\n`,
 		expect(runtime.getModel("ACPx", neon.key)).toBeUndefined();
 	});
 
+	it("shows one ACPx badge per route for the same agent from the environment, catalog and discovery", async () => {
+		const { session } = harness;
+		const runtime = session.modelRuntime;
+		const row = { ...agy, key: "agy/direct", model_id: "direct", display_name: "direct" };
+		writeFileSync(join(dir, "catalog"), JSON.stringify({ version: 1, models: [row] }));
+		await session.bindExtensions({ uiContext: createTestUiContext() });
+		await runtime.refreshPickerModels(new AbortController().signal);
+		vi.spyOn(Discovery.prototype, "scan").mockResolvedValueOnce({
+			servers: [
+				{
+					id: "listener",
+					peer: "a".repeat(64),
+					target: "b".repeat(64),
+					local: false,
+					version: 2,
+					name: "direct",
+					expires: Date.now() + 60_000,
+					models: [{ id: "remote", name: "direct" }],
+				},
+			],
+			offers: [],
+		});
+		await session.prompt("/discover");
+
+		const ids = ["agy/direct", "direct", "remote"];
+		for (const id of ids) {
+			expect(runtime.getModel("ACPx", id)?.name).toBe("direct");
+			expect(runtime.getModel("acpx", id)?.name).toBe("direct");
+		}
+		expect(runtime.getModel("acp", "direct")?.name).toBe("direct");
+		expect(runtime.getProvider("acp")).toMatchObject({ id: "acp", name: "ACPx" });
+		selector = new ModelSelectorComponent(
+			{ requestRender() {} } as TUI,
+			session.model,
+			runtime,
+			[],
+			() => {},
+			() => {},
+			"direct",
+		);
+		const rows = stripAnsi(selector.render(140).join("\n"));
+		expect(rows).toContain("direct [ACPx]");
+		expect(rows).toContain("direct · Antigravity [ACPx]");
+		expect(rows).toContain("remote (direct) [ACPx]");
+		expect(rows.match(/\[ACPx\]/g)).toHaveLength(3);
+
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		await listModels(runtime);
+		const routes = log.mock.calls.map(([line]) => String(line).split(/\s+/, 2));
+		expect(routes.filter(([provider]) => /^acp/i.test(provider))).toEqual(ids.map((id) => ["ACPx", id]));
+	});
+
 	it("omits migration aliases from the unscoped picker, model cycle and fallback snapshot", async () => {
 		const { session } = harness;
 		const runtime = session.modelRuntime;
@@ -322,7 +375,7 @@ esac\n`,
 			"direct",
 		);
 		const rows = stripAnsi(selector.render(140).join("\n"));
-		expect(rows).toMatch(/ACPx · direct.*\[ACPx\]/);
+		expect(rows).toContain("direct [ACPx]");
 		expect(rows).not.toMatch(/\[(?:acp|acpx|acp-v1)\]/);
 		const visible = runtime.getAvailableSnapshot("fallback");
 		expect(
