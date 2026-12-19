@@ -2884,7 +2884,7 @@ export class AgentSession {
 		direction: "forward" | "backward",
 		options: ModelMutationOptions,
 	): Promise<ModelCycleResult | undefined> {
-		const availableModels = this._modelRuntime.getAvailableSnapshot();
+		const availableModels = this._modelRuntime.getAvailableSnapshot("fallback");
 		const currentModel = this.model;
 		const currentIndex = availableModels.findIndex((m) => modelsAreEqual(m, currentModel));
 		const nextIndex = getNextCycleIndex(currentIndex, availableModels.length, direction);

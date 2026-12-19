@@ -164,7 +164,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
 	}
 
 	private loadModelsFromSnapshot(): void {
-		const models = this.modelRuntime.getAvailableSnapshot().map((model: Model<any>) => ({
+		const models = this.modelRuntime.getAvailableSnapshot("fallback").map((model: Model<any>) => ({
 			provider: model.provider,
 			id: model.id,
 			model,
