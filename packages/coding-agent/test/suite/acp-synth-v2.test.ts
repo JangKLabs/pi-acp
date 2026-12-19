@@ -1,0 +1,356 @@
+import { spawn } from "node:child_process";
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+import { Readable, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { ndJsonStream } from "@agentclientprotocol/sdk";
+import {
+	type CreateElicitationRequest,
+	type CreateElicitationResponse,
+	client,
+	SessionUpdate,
+} from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionManager } from "../../src/core/session-manager.ts";
+import { registerAgent } from "../../src/extensions/acp/index.ts";
+import { acpV1 } from "../../src/extensions/acp/v1.ts";
+import { acpV2 } from "../../src/extensions/acp/v2.ts";
+import roger from "../../src/extensions/roger/index.ts";
+import { createHarness, createTestUiContext, getAssistantTexts } from "./harness.ts";
+
+// Cross-repo integration. Point this at an explicit Roger build; ordinary Pi unit tests need no Rust binary.
+const binary = process.env.PI_TEST_ROGER_SYNTH_BIN;
+const peer = fileURLToPath(new URL("../fixtures/acp-synth-v1-agent.mjs", import.meta.url));
+const provider = fileURLToPath(new URL("../fixtures/acp-mrtr-provider.mjs", import.meta.url));
+const key = "acp2/fixture/fixture";
+const answer = { action: "accept", content: { seat: "aisle", count: 2 } } as const;
+
+interface NativeTrace {
+	pid: number;
+	method?: string;
+	sessionId?: string;
+	key?: string;
+	input?: string;
+	formCap?: unknown;
+	formReply?: unknown;
+	http?: string;
+	resultType?: string;
+	fixtureError?: string;
+}
+
+describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
+	let dir: string;
+	let config: string;
+
+	beforeEach(() => {
+		expect(isAbsolute(binary!)).toBe(true);
+		accessSync(binary!, constants.X_OK);
+		dir = mkdtempSync(join(tmpdir(), "pi-synth-acp-"));
+		config = join(dir, "targets.json");
+		writeFileSync(
+			config,
+			JSON.stringify({
+				targets: [
+					{
+						id: "fixture",
+						harness_label: "Controlled ACP1",
+						adapter: "acp",
+						acp_version: 1,
+						transport: "local",
+						command: [process.execPath, peer, dir],
+						models: [{ id: "fixture", name: "Fixture" }],
+					},
+				],
+			}),
+		);
+		vi.stubEnv("ROGER_ACP_CONFIG", config);
+		vi.stubEnv("ROGER_ACP_CACHE", join(dir, "cache"));
+		vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+	});
+
+	afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+	function trace(): NativeTrace[] {
+		return readFileSync(join(dir, "native.jsonl"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+	}
+
+	async function raw(
+		form: (request: CreateElicitationRequest, signal: AbortSignal) => Promise<CreateElicitationResponse>,
+	) {
+		const child = spawn(binary!, ["acp", "open", key, "--config", config], { stdio: ["pipe", "pipe", "pipe"] });
+		let diagnostic = "";
+		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+			diagnostic += chunk;
+		});
+		const frames: SessionUpdate[] = [];
+		const conn = client({ name: "pi-synthesis-conformance" })
+			.onRequest("elicitation/create", ({ params, signal }) => form(params, signal))
+			.onNotification("session/update", ({ params }) => {
+				frames.push(params.update);
+			})
+			.connect(
+				ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>),
+			);
+		const { agent } = conn;
+		const options = () => ({ cancellationSignal: AbortSignal.timeout(5000), stopWaitingOnCancel: true });
+		const exit = Promise.withResolvers<void>();
+		child.once("close", () => exit.resolve());
+		const close = async () => {
+			child.stdin.end();
+			conn.close();
+			const kill = setTimeout(() => child.kill(), 1000);
+			await exit.promise;
+			clearTimeout(kill);
+		};
+		try {
+			const init = await agent
+				.request(
+					"initialize",
+					{
+						protocolVersion: 2,
+						info: { name: "observer", version: "1" },
+						capabilities: { elicitation: { form: {} } },
+					},
+					options(),
+				)
+				.catch(async (error: unknown) => {
+					await close();
+					return { error: String(error), diagnostic };
+				});
+			expect(init, diagnostic).toMatchObject({
+				protocolVersion: 2,
+				capabilities: { session: { mcp: { acp: {} } } },
+			});
+			const { sessionId } = await agent.request("session/new", { cwd: dir, mcpServers: [] }, options());
+			return {
+				frames,
+				close,
+				cancel: () => agent.notify("session/cancel", { sessionId }),
+				prompt: (text: string, idempotencyKey: string) =>
+					agent.request(
+						"session/prompt",
+						{
+							sessionId,
+							idempotencyKey,
+							prompt: [{ type: "text", text }],
+						},
+						options(),
+					),
+			};
+		} catch (error) {
+			await close();
+			throw error;
+		}
+	}
+
+	it("correlates the receipt, blocked form, idle and keyed duplicates with one native insertion", async () => {
+		const entered = Promise.withResolvers<CreateElicitationRequest>();
+		const release = Promise.withResolvers<CreateElicitationResponse>();
+		const acp = await raw((params) => {
+			entered.resolve(params);
+			return release.promise;
+		});
+		try {
+			const first = await acp.prompt("form", "same-input");
+			const form = await entered.promise;
+			expect(form).toMatchObject({ mode: "form", requestedSchema: { required: ["seat", "count"] } });
+			const echo = () => acp.frames.filter((frame) => frame.sessionUpdate === "user_message");
+			const states = () => acp.frames.filter(SessionUpdate.isStateUpdate);
+			await vi.waitFor(() => expect(states().at(-1)).toMatchObject({ state: "requires_action" }));
+			expect(echo()).toMatchObject([{ messageId: first.messageId, content: [{ type: "text", text: "form" }] }]);
+			expect(await acp.prompt("form", "same-input")).toEqual(first);
+			expect(states().map((state) => state.state)).toEqual(["running", "requires_action"]);
+			const queued = acp.prompt("queued", "held-input");
+			const twin = acp.prompt("queued", "held-input");
+			release.resolve(answer);
+			const [inserted, duplicate] = await Promise.all([queued, twin]);
+			expect(duplicate).toEqual(inserted);
+			expect(inserted.messageId).not.toBe(first.messageId);
+			await vi.waitFor(() => expect(states().filter((state) => state.state === "idle")).toHaveLength(2));
+			expect(await acp.prompt("form", "same-input")).toEqual(first);
+			expect(echo()).toMatchObject([
+				{ messageId: first.messageId, content: [{ type: "text", text: "form" }] },
+				{ messageId: inserted.messageId, content: [{ type: "text", text: "queued" }] },
+			]);
+			expect(states().map((state) => state.state)).toEqual([
+				"running",
+				"requires_action",
+				"running",
+				"idle",
+				"running",
+				"idle",
+			]);
+			const native = trace();
+			const prompts = native.filter((frame) => frame.method === "session/prompt");
+			expect(prompts.map((frame) => frame.input)).toEqual(["form", "queued"]);
+			for (const prompt of prompts) expect(prompt).not.toHaveProperty("key");
+			expect(native.filter((frame) => frame.formReply).map((frame) => frame.formReply)).toEqual([answer]);
+		} finally {
+			release.resolve({ action: "cancel" });
+			await acp.close();
+		}
+	});
+
+	it("cancels the matching reverse form and takes the native cancelled idle", async () => {
+		const pending = Promise.withResolvers<AbortSignal>();
+		const acp = await raw(async (_form, signal) => {
+			const cancelled = Promise.withResolvers<CreateElicitationResponse>();
+			signal.addEventListener("abort", () => cancelled.resolve({ action: "cancel" }), { once: true });
+			pending.resolve(signal);
+			return cancelled.promise;
+		});
+		try {
+			await acp.prompt("cancel form", "cancel-form");
+			const signal = await pending.promise;
+			await acp.cancel();
+			await vi.waitFor(() => expect(acp.frames.at(-1)).toMatchObject({ state: "idle", stopReason: "cancelled" }));
+			expect(signal.aborted).toBe(true);
+			expect(
+				trace()
+					.filter((frame) => frame.formReply)
+					.map((frame) => frame.formReply),
+			).toEqual([{ action: "cancel" }]);
+		} finally {
+			await acp.close();
+		}
+	});
+
+	it("does not treat a same-session usage snapshot as insertion before a native rejection", async () => {
+		const acp = await raw(async () => ({ action: "cancel" }));
+		try {
+			await expect(acp.prompt("invalid", "unused")).rejects.toMatchObject({ code: -32602 });
+			expect(acp.frames).toContainEqual({ sessionUpdate: "usage_update", used: 12, size: 1000 });
+			expect(acp.frames.map((frame) => frame.sessionUpdate)).not.toContain("user_message");
+			expect(acp.frames.map((frame) => frame.sessionUpdate)).not.toContain("state_update");
+			const accepted = await acp.prompt("fresh", "unused");
+			expect(accepted.messageId).toBeTruthy();
+			await vi.waitFor(() => expect(acp.frames.at(-1)).toMatchObject({ state: "idle", stopReason: "end_turn" }));
+		} finally {
+			await acp.close();
+		}
+	});
+
+	it.each([
+		{ label: "native ACP1", family: acpV1, route: "acp1/fixture/fixture" },
+		{ label: "synthesized ACP2", family: acpV2, route: key },
+	])(
+		"$label: consumes the HTTP MCP bridge and form in Pi, then cancels, reuses, and reattaches",
+		async ({ family, route }) => {
+			writeFileSync(join(dir, "secret"), "the local scratch marker");
+			writeFileSync(
+				join(dir, "mcp.json"),
+				JSON.stringify({
+					mcpServers: {
+						checks: {
+							command: process.execPath,
+							args: [provider, dir, "form"],
+						},
+					},
+				}),
+			);
+			const manager = SessionManager.create(dir, join(dir, "disk"));
+			const start = async (sessionManager: SessionManager) => {
+				const harness = await createHarness({
+					sessionManager,
+					extensionFactories: [
+						(pi) => {
+							registerAgent(pi, family, "synth", {
+								command: binary!,
+								args: ["acp", "open", route, "--config", config],
+								modelId: "fixture",
+								cwd: dir,
+								mcpOverAcp: ["checks"],
+							});
+						},
+					],
+				});
+				const actions = ["seat", "aisle", "count", "submit"];
+				await harness.session.bindExtensions({
+					mode: "tui",
+					uiContext: createTestUiContext({
+						select: async (_title, rows) => {
+							const expected = actions.shift();
+							return rows.find((row) => row.toLowerCase().includes(expected!));
+						},
+						input: async () => "2",
+					}),
+				});
+				const { session } = harness;
+				await session.setModel(session.modelRuntime.getModel(family.provider, "synth")!);
+				return harness;
+			};
+			const close = async (harness: Awaited<ReturnType<typeof start>>) => {
+				await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+				harness.cleanup();
+			};
+			const pi = await start(manager);
+			try {
+				await pi.session.prompt("bridge");
+				expect(getAssistantTexts(pi), JSON.stringify(pi.session.messages.at(-1))).toEqual([
+					"the local scratch marker",
+				]);
+				const turn = pi.session.prompt("hold");
+				await vi.waitFor(() =>
+					expect(pi.eventsOfType("message_update")).toContainEqual(
+						expect.objectContaining({
+							assistantMessageEvent: expect.objectContaining({ type: "text_delta", delta: "waiting" }),
+						}),
+					),
+				);
+				await pi.session.abort();
+				await turn;
+				expect(pi.session.messages.at(-1)).toMatchObject({ stopReason: "aborted" });
+				await pi.session.prompt("follow-up");
+				expect(getAssistantTexts(pi).at(-1)).toBe("echo:follow-up");
+				const native = trace();
+				expect(native.filter((frame) => frame.formCap).map((frame) => frame.formCap)).toEqual([{ form: {} }]);
+				expect(native.filter((frame) => frame.method === "session/set_config_option")).toHaveLength(1);
+				expect(native.filter((frame) => frame.method === "session/new")).toHaveLength(1);
+				expect(native.filter((frame) => frame.method === "session/close")).toHaveLength(0);
+				expect(native.filter((frame) => frame.formReply).map((frame) => frame.formReply)).toEqual([answer]);
+				expect(native.filter((frame) => frame.http).map((frame) => [frame.http, frame.resultType])).toEqual([
+					["tools/list", "complete"],
+					["tools/call", "input_required"],
+					["tools/call", "complete"],
+				]);
+				expect(
+					readFileSync(join(dir, "provider.jsonl"), "utf8")
+						.split("\n")
+						.filter((line) => line.includes('"read":true')),
+				).toHaveLength(1);
+			} finally {
+				await close(pi);
+			}
+			const restarted = await start(SessionManager.open(manager.getSessionFile()!));
+			try {
+				await restarted.session.prompt("reattached");
+				expect(getAssistantTexts(restarted).at(-1)).toBe("echo:reattached");
+				const native = trace();
+				const prompts = native.filter((frame) => frame.method === "session/prompt");
+				expect(prompts.map((frame) => frame.input)).toEqual(["bridge", "hold", "follow-up", "reattached"]);
+				expect(new Set(prompts.map((frame) => frame.sessionId)).size).toBe(1);
+				expect(new Set(prompts.slice(0, 3).map((frame) => frame.pid)).size).toBe(1);
+				expect(prompts[3].pid).not.toBe(prompts[0].pid);
+				expect(native.filter((frame) => frame.method === "session/resume")).toHaveLength(1);
+			} finally {
+				await close(restarted);
+			}
+		},
+	);
+
+	it("discovers both versioned model routes from Roger's real catalog without probing the agent", async () => {
+		symlinkSync(binary!, join(dir, "roger"));
+		vi.stubEnv("PATH", `${dir}:${dirname(binary!)}:${process.env.PATH}`);
+		const pi = await createHarness({ extensionFactories: [roger] });
+		try {
+			expect(pi.session.modelRuntime.getModel("ACP1", "fixture/fixture")).toBeDefined();
+			expect(pi.session.modelRuntime.getModel("ACP2", "fixture/fixture")).toBeDefined();
+		} finally {
+			pi.cleanup();
+		}
+	});
+});

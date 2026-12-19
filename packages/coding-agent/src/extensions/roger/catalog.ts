@@ -4,6 +4,7 @@ import type { ExtensionAPI } from "../../core/extensions/types.ts";
 import { registerAgent } from "../acp/index.ts";
 import { acpV1 } from "../acp/v1.ts";
 import { acpV2 } from "../acp/v2.ts";
+import type { RogerSettings } from "./discovery.ts";
 
 const text = z
 	.string()
@@ -26,11 +27,9 @@ const listing = z.object({ version: z.literal(1), models: z.array(row) });
 
 export async function registerCatalog(
 	pi: ExtensionAPI,
-	remoteCwd?: string,
-	mcpRoutes?: Record<string, string[]>,
-	mcpOverAcpRoutes?: Record<string, string[]>,
+	config: Pick<RogerSettings, "cwd" | "mcp" | "mcpOverAcp" | "piTools" | "piNativePermissions" | "sessionOptions">,
 ): Promise<void> {
-	const registered = new Map<string, { name: string; label: string; cwd?: string; remove: () => void }>();
+	const registered = new Map<string, { name: string; label: string; local: boolean; remove: () => void }>();
 
 	async function list(signal?: AbortSignal) {
 		const args = ["acp", "list", "--json"];
@@ -60,10 +59,12 @@ export async function registerCatalog(
 		}
 		for (const model of models) {
 			const { key, target, model_id: modelId, display_name: name, acp_version: version } = model;
-			const cwd = model.transport === "remote" ? remoteCwd : undefined;
+			const local = model.transport === "local";
+			const localV2 = local && version === 2;
+			const route = `acp${version}/${target}`;
 			const label = model.target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
 			const current = registered.get(key);
-			if (current && current.name === name && current.label === label && current.cwd === cwd) continue;
+			if (current && current.name === name && current.label === label && current.local === local) continue;
 			current?.remove();
 			const family = version === 1 ? acpV1 : acpV2;
 			const remove = registerAgent(
@@ -74,16 +75,19 @@ export async function registerCatalog(
 					command: "roger",
 					args: ["acp", "open", key],
 					endpointArgs: ["acp", "open", `acp${version}/${target}`],
-					cwd,
+					cwd: local ? undefined : config.cwd,
 					modelId,
 					start: "select",
-					mcp: mcpRoutes?.[`acp${version}/${target}`],
-					mcpOverAcp: mcpOverAcpRoutes?.[`acp${version}/${target}`],
+					mcp: config.mcp?.[route],
+					mcpOverAcp: config.mcpOverAcp?.[route],
+					piTools: localV2 ? config.piTools?.[route] : undefined,
+					piNativePermissions: localV2 ? config.piNativePermissions?.[route] : undefined,
+					sessionOptions: localV2 ? config.sessionOptions?.[route] : undefined,
 				},
 				name,
 				label,
 			);
-			registered.set(key, { name, label, cwd, remove });
+			registered.set(key, { name, label, local, remove });
 		}
 	}
 

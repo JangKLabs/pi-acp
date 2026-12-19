@@ -54,6 +54,7 @@ test_env=(
 	"TEMP=$test_root/tmp"
 	"XDG_CONFIG_HOME=$test_root/home/.config"
 	"XDG_CACHE_HOME=$test_root/cache"
+	"XDG_STATE_HOME=$test_root/state"
 	"LANG=C"
 	"LC_ALL=C"
 	"TZ=UTC"

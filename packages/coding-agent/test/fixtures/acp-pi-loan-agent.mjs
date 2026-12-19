@@ -1,0 +1,179 @@
+// A local ACP2 peer that discovers and exercises a Pi tool loan.
+import { appendFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const trace = (entry) => appendFileSync(process.argv[2], `${JSON.stringify(entry)}\n`);
+const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
+const sessionId = "loan-fixture";
+const model = { configId: "model", category: "model", name: "Model", type: "select", currentValue: "fixture", options: [{ value: "fixture", name: "Fixture" }] };
+const thought = { configId: "thought_level", category: "thought_level", name: "Thought level", type: "select", currentValue: "low", options: ["low", "medium", "high"].map((value) => ({value, name:value})) };
+let server;
+let turn = 0;
+let next = 0;
+let cancelled = false;
+const pending = new Map();
+const watched = new Set();
+const nativeWatched = new Set();
+let withdrawal;
+const update = (sessionUpdate, fields) => send({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...fields } } });
+const request = (method, params) => {
+	const id = `peer-${++next}`;
+	const {promise, resolve} = Promise.withResolvers();
+	pending.set(id, resolve);
+	send({ id, method, params });
+	return promise;
+};
+const mcp = (method, params) => request("mcp/message", {
+	serverId: server.serverId,
+	requestId: `mcp-${next+1}`,
+	method,
+	// Deliberately no sessionId/toolCallId: the local bridge may omit both.
+	params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } },
+});
+const permission = (name, input, whichSession = sessionId) => request("session/request_permission", {
+	sessionId: whichSession, title: "Fixture tool", options: [{optionId: "allow", name: "Allow", kind: "allow_once"}],
+	subject: {type: "tool_call", toolCall: {toolCallId: `tool-${next+1}`, name, rawInput: input}},
+});
+const nativeOptions = [
+	{optionId: "guest-grant-all", name: "Grant all", kind: "allow_always"},
+	{optionId: "guest-once", name: "Guest allow label", kind: "allow_once"},
+	{optionId: "guest-deny", name: "Guest reject label", kind: "reject_once"},
+];
+const nativeArgs = { Path: "native.txt", Content: "line one\nline two" };
+const nativeRequest = (name, { whichSession = sessionId, rawInput = nativeArgs, options = nativeOptions } = {}) =>
+	request("session/request_permission", {
+		sessionId: whichSession, title: "Untrusted guest title", options,
+		subject: {type: "tool_call", toolCall: {toolCallId: `tool-${next+1}`, name, rawInput, status: "pending"}},
+	});
+
+async function nativePrompt(text) {
+	if (text === "native-review") {
+		const invalid = [
+			await nativeRequest("write_file", {whichSession: "wrong-session"}),
+			await nativeRequest("write_file_extra"),
+			await nativeRequest("call_mcp_tool"),
+			await nativeRequest("mcp_other_write_file"),
+			await nativeRequest("write_file", {rawInput: null}),
+			await nativeRequest("write_file", {options: nativeOptions.slice(0, 1)}),
+		];
+		trace({ nativeInvalid: invalid.map((reply) => reply.result?.outcome?.outcome) });
+		const allow = await nativeRequest("write_file");
+		const reject = await nativeRequest("write_file", {
+			rawInput: {Path: "other.txt", Content: `${"abc ".repeat(400)}\u001b[2J\u202eend`},
+		});
+		trace({ nativeDecisions: [allow.result?.outcome, reject.result?.outcome] });
+		textReply("native review complete", `answer-${turn}`);
+		const idle = await nativeRequest("write_file");
+		trace({ nativeIdle: idle.result?.outcome });
+		return;
+	}
+	const decision = nativeRequest("write_file");
+	const requestId = `peer-${next}`;
+	nativeWatched.add(requestId);
+	if (text === "native-cancel-withdraw" || text === "native-close-withdraw") {
+		withdrawal = { requestId, when: text === "native-cancel-withdraw" ? "cancel" : "close" };
+	}
+	if (text === "native-idle" || text === "native-reverse") {
+		const marker = join(dirname(process.argv[2]), "cancel-native-review");
+		while (!existsSync(marker)) await sleep(10);
+		if (text === "native-reverse") send({method:"$/cancel_request", params:{requestId}});
+		else update("state_update", {state:"idle", stopReason:"cancelled"});
+	}
+	const result = await decision;
+	trace({ nativeCancelled: result.error?.code ?? result.result?.outcome?.outcome });
+	if (!["native-local", "native-idle", "native-cancel-withdraw", "native-close-withdraw"].includes(text))
+		textReply("native finished", `answer-${turn}`);
+}
+
+function textReply(text, messageId) {
+	update("agent_message_chunk", { messageId, content: {type:"text", text} });
+	update("state_update", {state:"idle", stopReason:"end_turn"});
+}
+async function prompt(id, params) {
+	const text = params.prompt[0].text;
+	cancelled = false;
+	const messageId = `input-${++turn}`;
+	const blocks = params.prompt.some((block) => block.type === "image") ? params.prompt : undefined;
+	trace({ prompt: text, blocks });
+	send({id, result:{messageId}});
+	update("user_message", {messageId, content:params.prompt});
+	update("state_update", {state:"running"});
+	if (text.startsWith("native-")) return nativePrompt(text);
+	const args = {path:`${text}.txt`, content:"from Pi"};
+	const unrelated = await permission("write", args);
+	trace({ unrelated: unrelated.result?.outcome });
+	if (!server) return textReply("no loan", `answer-${turn}`);
+	const discovery = (await mcp("server/discover", {})).result?.result;
+	const inventory = (await mcp("tools/list", {})).result?.result?.tools;
+	trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inventory?.[0]?.inputSchema?.properties?.path?.type === "string", toolsCapability: !!discovery?.capabilities?.tools });
+	const wrongSession = await permission("mcp_pi_write", args, "wrong-session");
+	trace({ wrongSession: wrongSession.result?.outcome });
+	const lazy = await permission("call_mcp_tool", {ServerName:"pi",ToolName:"write",Arguments:args});
+	trace({ lazy: lazy.result?.outcome });
+	const approval = await permission("mcp_pi_write", { ...args, toolSummary: "Pi write" });
+	trace({ approval: approval.result?.outcome });
+	const unlisted = await mcp("tools/call", {name: "read", arguments: {path:"hidden.txt"}});
+	trace({ unlistedRejected: !!unlisted.error || !!unlisted.result?.error || !!unlisted.result?.result?.isError });
+	const invalid = await mcp("tools/call", {name:"write", arguments:{}});
+	trace({ invalidRejected: !!invalid.result?.result?.isError });
+	const call = mcp("tools/call", {name:"write", arguments:args});
+	if (text === "remote-cancel" || text === "reverse-cancel" || text === "cancel-withdraw" || text === "close-withdraw") {
+		const requestId = `peer-${next}`;
+		watched.add(requestId);
+		if (text === "cancel-withdraw" || text === "close-withdraw") {
+			withdrawal = { requestId, when: text === "cancel-withdraw" ? "cancel" : "close" };
+		} else {
+			const marker = join(dirname(process.argv[2]), "cancel-parked-call");
+			while (!existsSync(marker)) await sleep(10);
+			for (let i = 0; i < 2; i++) {
+				if (text === "remote-cancel") update("state_update", {state:"idle", stopReason:"cancelled"});
+				else send({method:"$/cancel_request", params:{requestId}});
+			}
+		}
+		await call;
+		return;
+	}
+	const result = await call;
+	if (cancelled || text === "cancel") return;
+	trace({ returned: result.result?.result });
+	textReply(result.result?.result?.isError ? "Pi veto" : "Pi accepted", `answer-${turn}`);
+}
+for await (const line of createInterface({ input: process.stdin })) {
+	const {id, method, params, ...reply} = JSON.parse(line);
+	if (method === "initialize") {
+		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}},prompt:{image:{}}}}}});
+	} else if (method === "session/new") {
+		server = params.mcpServers.find((s) => s.type === "acp" && s.name === "pi");
+		trace({ setup: true, loan: !!server, eager: params._meta?.antigravity?.eagerMcpServers });
+		send({id,result:{sessionId,configOptions:[model,thought]}});
+	} else if (method === "session/set_config_option") {
+		if (params.configId !== "thought_level") throw new Error("Unexpected fixture option");
+		thought.currentValue = params.value;
+		trace({ thought: params.value });
+		send({id,result:{configOptions:[model,thought]}});
+	} else if (method === "session/prompt") {
+		void prompt(id,params).catch((error) => { console.error(error); process.exit(1); });
+	} else if (method === "session/cancel") {
+		cancelled = true;
+		trace({ cancel: true });
+		if (withdrawal?.when === "cancel") {
+			send({method:"$/cancel_request", params:{requestId:withdrawal.requestId}});
+			withdrawal = undefined;
+		}
+		update("state_update", {state:"idle", stopReason:"cancelled"});
+	} else if (method === "session/close") {
+		if (withdrawal?.when === "close") send({method:"$/cancel_request", params:{requestId:withdrawal.requestId}});
+		trace({ closeWithdrawn: withdrawal?.requestId });
+		withdrawal = undefined;
+		send({id,result:{}});
+	} else if (!method) {
+		if (watched.has(id)) trace({ remoteCancelReply: reply.error?.code ?? reply.result?.error?.code });
+		if (nativeWatched.has(id)) trace({ nativeReply: reply.error?.code ?? reply.result?.outcome?.outcome });
+		if (pending.has(id)) {
+			pending.get(id)(reply);
+			pending.delete(id);
+		}
+	}
+}

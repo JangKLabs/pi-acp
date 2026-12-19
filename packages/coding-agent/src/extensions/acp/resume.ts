@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { RequestError } from "@agentclientprotocol/sdk";
 import * as z from "zod/v4";
 import type { ReadonlySessionManager, SessionEntry } from "../../core/session-manager.ts";
-import type { AcpFamily, Launch } from "./connection.ts";
+import type { AcpFamily, AcpSessionOptions, Launch } from "./connection.ts";
 import type { sessionTools } from "./mcp.ts";
 
 export const ACP_SESSION = "acp.session";
@@ -15,14 +15,29 @@ const checkpoint = z.object({
 	remote: z.string().min(1),
 });
 
+function sessionOptionKey(options?: AcpSessionOptions): string[] | undefined {
+	const values = [
+		options?.config?.mode ?? "",
+		options?.config?.thought_level ?? "",
+		options?.systemPromptAppend ?? "",
+		...(options?.thinkingLevels ?? []),
+		...(options?.images ? ["images"] : []),
+	];
+	return values.some(Boolean) ? values : undefined;
+}
+
 /** Bind the id to the launch without copying command arguments or MCP credentials into Pi's log. */
 export function routeKey(family: AcpFamily, id: string, launch: Launch): string {
 	const digest = createHash("sha256");
+	const sessionOptions = sessionOptionKey(launch.sessionOptions);
 	for (const group of [
 		[family.name, family.provider, id, launch.cwd, launch.command, launch.modelId ?? ""],
 		launch.args,
 		launch.mcp ?? [],
 		launch.mcpOverAcp ?? [],
+		...(launch.piTools?.length ? [launch.piTools] : []),
+		...(launch.piNativePermissions?.length ? [["piNativePermissions"], launch.piNativePermissions] : []),
+		...(sessionOptions ? [["sessionOptions"], sessionOptions] : []),
 	]) {
 		digest.update(`${group.length}:`);
 		for (const item of group) digest.update(`${item.length}:`).update(item);
@@ -32,7 +47,13 @@ export function routeKey(family: AcpFamily, id: string, launch: Launch): string 
 
 /** Routing and tool grants identify an endpoint; a selectable model does not. */
 export function endpointKey(family: AcpFamily, id: string, launch: Launch): string {
-	if (!launch.modelId) return routeKey(family, id, launch);
+	if (
+		!launch.modelId ||
+		launch.piTools?.length ||
+		launch.piNativePermissions?.length ||
+		sessionOptionKey(launch.sessionOptions)
+	)
+		return routeKey(family, id, launch);
 	return routeKey(family, "", { ...launch, args: launch.endpointArgs ?? launch.args, modelId: undefined });
 }
 

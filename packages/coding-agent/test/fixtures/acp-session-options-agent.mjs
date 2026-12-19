@@ -1,0 +1,47 @@
+// ACP2 peer with per-session selectors and Agy-shaped metadata, no inference.
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const [wire, scenario] = process.argv.slice(2);
+const trace = (frame) => appendFileSync(wire, `${JSON.stringify(frame)}\n`);
+const send = (frame) => console.log(JSON.stringify({jsonrpc:"2.0", ...frame}));
+const sessionId = "fixture-options";
+const values = {model:"other", mode:"default", thought_level:"low"};
+const allowed = {model:["other","fixture"], mode:["default","review"], thought_level:["low","medium","high"]};
+const configOptions = () => Object.entries(values).map(([key, currentValue]) => ({
+	configId:key, category:key, name:key, type:"select", currentValue,
+	options: allowed[key].map((value) => ({value, name:value})),
+}));
+const reply = (id, result) => send({id, result});
+const update = (sessionUpdate, fields) => send({method:"session/update", params:{sessionId, update:{sessionUpdate, ...fields}}});
+let count = 0;
+for await (const line of createInterface({input:process.stdin})) {
+	const {id, method, params} = JSON.parse(line);
+	if (method === "initialize") {
+		reply(id, {protocolVersion:2, info:{name:"fixture",version:"1"}, capabilities:{session:{
+			resume:{}, mcp:{acp:{}}, ...(scenario === "images" && {prompt:{image:{}}}),
+		}}});
+	} else if (method === "session/new" || method === "session/resume") {
+		trace({setup:method, meta:params._meta?.antigravity});
+		reply(id, { ...(method === "session/new" && { sessionId }), configOptions: configOptions() });
+	} else if (method === "session/set_config_option") {
+		const {configId, type, value} = params;
+		trace({set:configId, type, value});
+		if (scenario !== "mismatch" || configId !== "thought_level") values[configId] = value;
+		if (configId === "mode") values.thought_level = "low";
+		reply(id, {configOptions:configOptions()});
+	} else if (method === "session/prompt") {
+		const messageId = `input-${++count}`;
+		const input = params.prompt[0].text;
+		trace(params.prompt.some((block) => block.type === "image") ? {blocks:params.prompt} : {prompt:input});
+		reply(id, {messageId});
+		update("user_message", {messageId,content:params.prompt});
+		update("state_update", {state:"running"});
+		if (input === "drift") {
+			values.thought_level = "low";
+			update("config_option_update", {configOptions:configOptions()});
+		}
+		update("agent_message_chunk", {messageId:`reply-${count}`, content:{type:"text",text:"fixture answer"}});
+		update("state_update", {state:"idle", stopReason:"end_turn"});
+	} else if (method === "session/close") reply(id, {});
+}

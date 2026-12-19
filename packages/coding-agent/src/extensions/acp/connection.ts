@@ -2,9 +2,21 @@
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { ndJsonStream, type SendRequestOptions, type Stream } from "@agentclientprotocol/sdk";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
 import type { AcpElicitation } from "./elicitation.ts";
+import type { AcpNativePermissions } from "./native-permissions.ts";
+import type { PiToolLoan } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
+
+export interface AcpSessionOptions {
+	config?: { mode?: string; thought_level?: string };
+	systemPromptAppend?: string;
+	thinkingLevels?: readonly ModelThinkingLevel[];
+	images?: boolean;
+}
+
+export type AcpPrompt = Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
 
 export interface Launch {
 	command: string;
@@ -17,19 +29,30 @@ export interface Launch {
 	mcp?: string[];
 	/** Explicitly opted-in named MCP providers exposed over ACP type:acp (gated on negotiated acp marker). */
 	mcpOverAcp?: string[];
+	/** Explicit active Pi tools lent to a direct local ACP2 model. */
+	piTools?: string[];
+	/** Exact native guest tool names whose requests Pi can review on direct local ACP2. */
+	piNativePermissions?: string[];
+	/** Explicit Agy session controls for a direct local ACP2 target. */
+	sessionOptions?: AcpSessionOptions;
 }
 
 export interface AcpFamily {
 	provider: string;
 	name: string;
 	env: string;
-	connect(stream: Stream, elicitation?: AcpElicitation): AcpClient;
+	connect(
+		stream: Stream,
+		elicitation?: AcpElicitation,
+		loan?: PiToolLoan,
+		nativePermissions?: AcpNativePermissions,
+	): AcpClient;
 }
 
 /** Post-idle public answer surfaced to the transcript (background follow-up or correction). */
 export type LateAnswer = (text: string) => void;
 
-export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp"> {
+export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp" | "sessionOptions"> {
 	notify?: (message: string) => void;
 	resumeId?: string;
 }
@@ -43,9 +66,11 @@ interface AcpClient {
 
 interface AcpSession {
 	readonly resumableId?: string;
+	readonly imagePrompts?: boolean;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
+	configure?(options: SendRequestOptions, thinkingLevel?: ModelThinkingLevel): Promise<void>;
 	prompt(
-		text: string,
+		prompt: AcpPrompt,
 		response: AcpResponse,
 		onLate?: LateAnswer,
 		signal?: AbortSignal,
@@ -58,6 +83,7 @@ export class AcpConnection {
 	private readonly client: AcpClient;
 	private readonly child;
 	private readonly elicitation?: AcpElicitation;
+	private readonly loan?: PiToolLoan;
 	private session?: AcpSession;
 	private pending?: Promise<unknown>;
 	private selectedModel?: string;
@@ -71,15 +97,18 @@ export class AcpConnection {
 		notify: (message: string) => void,
 		resumeId?: string,
 		elicitation?: AcpElicitation,
+		loan?: PiToolLoan,
+		nativePermissions?: AcpNativePermissions,
 	) {
 		this.elicitation = elicitation;
+		this.loan = loan;
 		const child = spawn(launch.command, launch.args, { stdio: ["pipe", "pipe", "inherit"] });
 		this.child = child;
 		// Node's web stream declarations differ from the DOM's BYOB signatures. With
 		// no encoding set, stdout emits Buffer (Uint8Array) chunks.
 		const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
 		const stream = ndJsonStream(Writable.toWeb(child.stdin), input);
-		this.client = family.connect(elicitation?.track(stream) ?? stream, elicitation);
+		this.client = family.connect(elicitation?.track(stream) ?? stream, elicitation, loan, nativePermissions);
 		child.on("error", (error) => this.client.close(error));
 		child.stdin.on("error", (error) => this.client.close(error));
 		this.ready = this.client
@@ -88,6 +117,7 @@ export class AcpConnection {
 					cwd: launch.cwd,
 					mcp: launch.mcp,
 					mcpOverAcp: launch.mcpOverAcp,
+					sessionOptions: launch.sessionOptions,
 					notify,
 					resumeId,
 				},
@@ -116,27 +146,37 @@ export class AcpConnection {
 		const session = await raceWithAbortSignal(this.ready, signal);
 		if (!id || id === this.selectedModel) return;
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
-		const deadline = AbortSignal.timeout(30_000);
-		await session.selectModel(id, {
-			cancellationSignal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-			stopWaitingOnCancel: true,
-		});
+		await session.selectModel(id, setupOptions(signal));
 		this.selectedModel = id;
 	}
 
 	async prompt(
-		text: string,
+		prompt: AcpPrompt,
 		response: AcpResponse,
 		onDispatch: () => void,
 		signal?: AbortSignal,
 		onLate?: LateAnswer,
+		thinkingLevel?: ModelThinkingLevel,
 	): Promise<void> {
 		this.checkpoint = undefined;
 		const session = await raceWithAbortSignal(this.ready, signal);
 		signal?.throwIfAborted();
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
+		if (!session.imagePrompts && prompt.some((block) => block.type === "image"))
+			throw new Error("ACPv2 agent did not advertise image prompts");
+		if (session.configure) {
+			const configuring = session.configure(setupOptions(signal), thinkingLevel);
+			this.pending = configuring;
+			try {
+				await configuring;
+				signal?.throwIfAborted();
+				if (this.disconnected) throw new Error("ACP session closed while configuring the turn");
+			} finally {
+				if (this.pending === configuring) this.pending = undefined;
+			}
+		}
 		onDispatch();
-		const done = session.prompt(text, response, onLate, signal);
+		const done = session.prompt(prompt, response, onLate, signal);
 		this.pending = done;
 		const release = () => {
 			if (this.pending === done) this.pending = undefined;
@@ -157,19 +197,22 @@ export class AcpConnection {
 		};
 		signal?.addEventListener("abort", cancel, { once: true });
 		if (signal?.aborted) cancel();
+		let stopReason: string | null | undefined;
 		try {
-			const stopReason = await Promise.race([done, deadline.promise]);
-			if (this.closed) throw new Error("ACP session closed before the turn settled");
-			const aborted = signal?.aborted || stopReason === "cancelled";
-			// A settled cancellation is a usable remote state, even though Pi's assistant turn was aborted.
-			if (session.resumableId && (stopReason === "end_turn" || stopReason === "cancelled")) {
-				this.checkpoint = { remote: session.resumableId, outcome: aborted ? "aborted" : "completed" };
-			}
-			response.finish(aborted ? "cancelled" : stopReason);
+			stopReason = await Promise.race([done, deadline.promise]);
 		} finally {
 			clearTimeout(cancelDeadline);
 			signal?.removeEventListener("abort", cancel);
 		}
+		if (this.closed) throw new Error("ACP session closed before the turn settled");
+		// The peer has already stopped. Abort the local tool without echoing session/cancel.
+		if (stopReason === "cancelled") this.loan?.cancelPending(response);
+		const aborted = signal?.aborted || stopReason === "cancelled";
+		// A settled cancellation is a usable remote state, even though Pi's assistant turn was aborted.
+		if (session.resumableId && (stopReason === "end_turn" || stopReason === "cancelled")) {
+			this.checkpoint = { remote: session.resumableId, outcome: aborted ? "aborted" : "completed" };
+		}
+		response.finish(aborted ? "cancelled" : stopReason);
 	}
 
 	async close(): Promise<void> {
@@ -188,4 +231,12 @@ export class AcpConnection {
 		timeout.unref();
 		this.child.once("exit", () => clearTimeout(timeout));
 	}
+}
+
+function setupOptions(signal?: AbortSignal): SendRequestOptions {
+	const deadline = AbortSignal.timeout(30_000);
+	return {
+		cancellationSignal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+		stopWaitingOnCancel: true,
+	};
 }

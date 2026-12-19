@@ -8,28 +8,37 @@ import {
 	McpOverAcpProvider,
 	PROTOCOL_VERSION,
 	RequestError,
-	SessionConfigOption,
+	type RequestPermissionRequest,
+	type RequestPermissionResponse,
+	type SessionConfigOption,
 	SessionUpdate,
 	StateUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { VERSION } from "../../config.ts";
-import type { AcpFamily, LateAnswer } from "./connection.ts";
+import type { AcpFamily, AcpPrompt, LateAnswer } from "./connection.ts";
 import { sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
+import type { AcpNativePermissions } from "./native-permissions.ts";
+import { PI_TOOL_SERVER } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
 import { openSession } from "./resume.ts";
+import { AcpSessionSelectors } from "./session-options.ts";
 import { AcpUsage } from "./usage.ts";
 
 export const acpV2: AcpFamily = {
 	provider: "acp",
 	name: "ACP v2",
 	env: "PI_ACP_AGENTS",
-	connect(stream, elicitation) {
+	connect(stream, elicitation, loan, nativePermissions) {
 		let sessionId: string | undefined;
 		const provider = new McpOverAcpProvider();
 		let reader: SessionReader | undefined;
 		const app = client({ name: "pi" })
-			.onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
+			.onRequest("session/request_permission", ({ params, signal }) => {
+				const borrowed = loan?.permission(params);
+				if (borrowed?.outcome.outcome === "selected") return borrowed;
+				return reader?.reviewPermission(params, signal) ?? { outcome: { outcome: "cancelled" } };
+			})
 			.onNotification("session/update", ({ params }) => {
 				if (reader && reader.sessionId === params.sessionId) reader.receive(params.update);
 			});
@@ -59,12 +68,29 @@ export const acpV2: AcpFamily = {
 				if (!result.capabilities?.session) {
 					throw new Error("ACPv2 session/new unsupported: agent did not advertise capabilities.session");
 				}
+				const imagePrompts = !!(target.sessionOptions?.images && result.capabilities.session.prompt?.image);
 				const caps = result.capabilities.session.mcp;
-				const tools = sessionTools(target, provider, agent, {
-					name: "ACP v2",
-					http: !!caps?.http,
-					acp: !!caps?.acp,
-				});
+				if (loan && !caps?.acp) throw new Error("Pi tool lending requires ACP2 MCP-over-ACP");
+				const tools = sessionTools(
+					target,
+					provider,
+					agent,
+					{ name: "ACP v2", http: !!caps?.http, acp: !!caps?.acp },
+					loan,
+				);
+				// Agy can expose exact tool names instead of the generic call_mcp_tool wrapper.
+				const append = target.sessionOptions?.systemPromptAppend;
+				const metadata =
+					loan || append
+						? {
+								_meta: {
+									antigravity: {
+										...(loan && { eagerMcpServers: [PI_TOOL_SERVER] }),
+										...(append && { systemPrompt: { append } }),
+									},
+								},
+							}
+						: {};
 				const dispose = async () => {
 					reader?.stop();
 					await tools.dispose();
@@ -80,43 +106,43 @@ export const acpV2: AcpFamily = {
 					const session = await openSession(
 						resumeId,
 						tools.register,
-						(sessionId, mcpServers) => agent.request("session/resume", { sessionId, cwd, mcpServers }, options),
-						(mcpServers) => agent.request("session/new", { cwd, mcpServers }, options),
+						(sessionId, mcpServers) =>
+							agent.request("session/resume", { sessionId, cwd, mcpServers, ...metadata }, options),
+						(mcpServers) => agent.request("session/new", { cwd, mcpServers, ...metadata }, options),
 					);
 					const id = session.sessionId;
 					sessionId = id;
-					let configOptions = session.configOptions;
+					loan?.bind(id);
+					const selectors = new AcpSessionSelectors(agent, sessionId, session.configOptions);
+					const desired = target.sessionOptions?.config;
+					const levels = target.sessionOptions?.thinkingLevels;
+					const configured = !!levels || desired?.mode !== undefined || desired?.thought_level !== undefined;
 					// Subscribe only after setup: replay and configuration snapshots are
 					// not answers to the next prompt. No replayFrom cursor is requested.
-					const active = new SessionReader(agent, sessionId);
+					const active = new SessionReader(
+						agent,
+						sessionId,
+						nativePermissions,
+						configured ? (updated) => selectors.update(updated) : undefined,
+					);
 					reader = active;
 					return {
 						resumableId: id,
-						async selectModel(modelId, options) {
-							const selector = configOptions?.find((o) => (o.category ?? o.configId) === "model");
-							if (!selector || !SessionConfigOption.isSelect(selector))
-								throw new Error("ACPv2 agent did not provide a model selector");
-							if (selector.currentValue === modelId) return;
-							const { configOptions: updated } = await agent.request(
-								"session/set_config_option",
-								{ sessionId: id, configId: selector.configId, type: "id", value: modelId },
-								options,
-							);
-							configOptions = updated;
-							if (
-								!updated.some(
-									(o) =>
-										o.configId === selector.configId &&
-										SessionConfigOption.isSelect(o) &&
-										o.currentValue === modelId,
-								)
-							) {
-								throw new Error(`ACPv2 agent did not select ${modelId}`);
-							}
-						},
+						imagePrompts,
+						selectModel: (modelId, options) => selectors.selectModel(modelId, options),
+						configure: configured
+							? async (options, thinkingLevel) => {
+									if (levels && (thinkingLevel === undefined || !levels.includes(thinkingLevel)))
+										throw new Error("ACPv2 thinking level is not in this route's thinkingLevels");
+									await selectors.configure(
+										levels ? { ...desired, thought_level: thinkingLevel } : (desired ?? {}),
+										options,
+									);
+								}
+							: undefined,
 						cancel: () => agent.notify("session/cancel", { sessionId: active.sessionId }),
 						dispose,
-						prompt: (text, response, onLate, signal) => active.prompt(text, response, onLate, signal),
+						prompt: (prompt, response, onLate, signal) => active.prompt(prompt, response, onLate, signal),
 					};
 				} catch (error) {
 					await dispose().catch(() => {});
@@ -133,6 +159,8 @@ interface Turn {
 	inserted: boolean;
 	active: boolean;
 	buffer: SessionUpdate[];
+	nativeReview?: AbortController;
+	localSignal?: AbortSignal;
 	resolve: (stopReason: string | null | undefined) => void;
 	reject: (error: unknown) => void;
 }
@@ -146,24 +174,56 @@ interface Turn {
 class SessionReader {
 	private readonly agent: ClientContext;
 	private readonly usage = new AcpUsage();
+	private readonly nativePermissions?: AcpNativePermissions;
+	private readonly onConfig?: (options: SessionConfigOption[]) => void;
 	readonly sessionId: string;
 	private turn?: Turn;
 	private late?: (event: SessionUpdate) => void;
 	private stopped = false;
 
-	constructor(agent: ClientContext, sessionId: string) {
+	constructor(
+		agent: ClientContext,
+		sessionId: string,
+		nativePermissions?: AcpNativePermissions,
+		onConfig?: (options: SessionConfigOption[]) => void,
+	) {
 		this.agent = agent;
 		this.sessionId = sessionId;
+		this.nativePermissions = nativePermissions;
+		this.onConfig = onConfig;
+	}
+
+	reviewPermission(
+		params: RequestPermissionRequest,
+		signal: AbortSignal,
+	): Promise<RequestPermissionResponse> | undefined {
+		const turn = this.turn;
+		if (
+			!this.nativePermissions ||
+			params.sessionId !== this.sessionId ||
+			!turn?.inserted ||
+			!turn.active ||
+			!turn.nativeReview
+		)
+			return;
+		const signals = [signal, turn.nativeReview.signal];
+		if (turn.localSignal) signals.push(turn.localSignal);
+		return this.nativePermissions.review(params, AbortSignal.any(signals));
 	}
 
 	stop(): void {
 		this.stopped = true;
+		this.turn?.nativeReview?.abort();
 		this.turn?.reject(new Error("ACP session closed"));
 		this.turn = undefined;
 		this.late = undefined;
 	}
 
 	receive(event: SessionUpdate): void {
+		if (SessionUpdate.isConfigOptionUpdate(event)) {
+			this.onConfig?.(event.configOptions);
+			return;
+		}
 		const turn = this.turn;
 		if (SessionUpdate.isUsageUpdate(event)) {
 			const message = this.usage.update(event);
@@ -186,6 +246,7 @@ class SessionReader {
 			if (StateUpdate.isIdle(event)) {
 				if (turn.inserted && turn.active) {
 					this.turn = undefined;
+					turn.nativeReview?.abort();
 					if (IdleStateUpdate.isError(event)) turn.reject(new Error(event.error?.message ?? "ACP agent failed"));
 					else turn.resolve(event.stopReason);
 					return;
@@ -200,7 +261,7 @@ class SessionReader {
 	}
 
 	async prompt(
-		text: string,
+		prompt: AcpPrompt,
 		response: AcpResponse,
 		onLate?: LateAnswer,
 		signal?: AbortSignal,
@@ -208,12 +269,21 @@ class SessionReader {
 		if (this.stopped) throw new Error("ACP session closed");
 		this.late = undefined;
 		const { promise: done, resolve, reject } = Promise.withResolvers<string | null | undefined>();
-		const turn: Turn = { response, inserted: false, active: false, buffer: [], resolve, reject };
+		const turn: Turn = {
+			response,
+			inserted: false,
+			active: false,
+			buffer: [],
+			nativeReview: this.nativePermissions ? new AbortController() : undefined,
+			localSignal: signal,
+			resolve,
+			reject,
+		};
 		this.turn = turn;
 		const params = {
 			sessionId: this.sessionId,
 			idempotencyKey: randomUUID(),
-			prompt: [{ type: "text" as const, text }],
+			prompt,
 		};
 		const insert = () => this.agent.request("session/prompt", params);
 		void insert()
@@ -241,6 +311,7 @@ class SessionReader {
 			return stopReason;
 		} finally {
 			if (this.turn === turn) this.turn = undefined;
+			turn.nativeReview?.abort();
 		}
 	}
 }

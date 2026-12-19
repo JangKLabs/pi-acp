@@ -1,14 +1,22 @@
 /** Only the user's environment supplies ACP launch commands, not project settings. */
 import { isAbsolute } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { contentText, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
+import {
+	contentText,
+	type ModelThinkingLevel,
+	registerSessionResourceCleanup,
+	type UserMessage,
+} from "@earendil-works/pi-ai";
 import * as z from "zod/v4";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
-import { AcpConnection, type AcpFamily, type Launch } from "./connection.ts";
+import { AcpConnection, type AcpFamily, type AcpPrompt, type Launch } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
+import { AcpNativePermissions } from "./native-permissions.ts";
+import { PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
 import { ACP_SESSION, endpointKey, resumeId, routeKey, unsentUserCount } from "./resume.ts";
+import { AcpSessionLedger, type LedgerIdentity } from "./session-ledger.ts";
 import { acpV1 } from "./v1.ts";
 import { acpV2 } from "./v2.ts";
 
@@ -56,13 +64,39 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 interface LiveEndpoint {
 	key: string;
 	connection: AcpConnection;
+	loan?: PiToolLoan;
+	ledger: AcpSessionLedger;
+	ledgerEntry: (remoteSessionId: string) => LedgerIdentity;
 	close(): Promise<void>;
-	turn?: { route: string; model: string; provider: string };
+	turn?: { route: string; model: string; provider: string; thinkingLevel: ModelThinkingLevel };
 }
 
 // The same session manager is passed to both built-in ACP registration paths (env and Roger).
 const endpoints = new WeakMap<ReadonlySessionManager, LiveEndpoint>();
 const navigated = new WeakSet<ReadonlySessionManager>();
+
+function promptBlocks(messages: readonly UserMessage[], images?: boolean): AcpPrompt {
+	if (
+		images &&
+		messages.some(({ content }) => typeof content !== "string" && content.some((block) => block.type === "image"))
+	) {
+		const prompt: AcpPrompt = [];
+		for (const { content } of messages) {
+			if (typeof content === "string") {
+				if (content) prompt.push({ type: "text", text: content });
+				continue;
+			}
+			for (const block of content) {
+				if (block.type === "image") prompt.push({ type: "image", data: block.data, mimeType: block.mimeType });
+				else if (block.text) prompt.push({ type: "text", text: block.text });
+			}
+		}
+		return prompt;
+	}
+	const text = messages.map((message) => contentText(message.content)).join("\n");
+	if (!text.trim()) throw new Error("ACP agents require a text prompt");
+	return [{ type: "text", text }];
+}
 
 export function registerAgent(
 	pi: ExtensionAPI,
@@ -86,15 +120,45 @@ export function registerAgent(
 		const local = manager.getSessionId();
 		const ui = ctx.ui;
 		const elicitation = ctx.mode === "tui" && ctx.hasUI ? new AcpElicitation(ui, name) : undefined;
+		const loan = launch.piTools?.length ? new PiToolLoan(pi, launch.piTools) : undefined;
+		const reviewNative = (ctx.mode === "tui" || ctx.mode === "rpc") && ctx.hasUI;
+		const nativePermissions =
+			reviewNative && launch.piNativePermissions?.length
+				? new AcpNativePermissions(ui, id, launch.piNativePermissions)
+				: undefined;
 		const connection = new AcpConnection(
 			family,
 			target,
 			(message) => ui.notify(message, "warning"),
 			resume,
 			elicitation,
+			loan,
+			nativePermissions,
 		);
-		const live: LiveEndpoint = { key, connection, close };
+		const live: LiveEndpoint = {
+			key,
+			connection,
+			loan,
+			ledger: new AcpSessionLedger(),
+			ledgerEntry: (remoteSessionId) => ({
+				localSessionId: local,
+				sessionFile: manager.getSessionFile() ?? null,
+				provider: family.provider,
+				modelId: id,
+				route: routeKey(family, id, target),
+				endpoint: key,
+				remoteSessionId,
+				cwd: target.cwd,
+			}),
+			close,
+		};
 		endpoints.set(manager, live);
+		// The binding is written as soon as the remote session is known, before any turn settles.
+		void live.connection.ready
+			.then((session) => {
+				if (session.resumableId) live.ledger.record(live.ledgerEntry(session.resumableId), "open");
+			})
+			.catch(() => {});
 		const offEnd = pi.on("turn_end", ({ entries, message, outcome }) => {
 			const checkpoint = connection.checkpoint;
 			const turn = live.turn;
@@ -104,6 +168,17 @@ export function registerAgent(
 			return { entries: [...entries, { type: "custom", customType: ACP_SESSION, data }] };
 		});
 		const offShutdown = pi.on("session_shutdown", close);
+		const offAgentEnd =
+			loan &&
+			pi.on("agent_end", () => {
+				// A terminating tool hook can end the loop without a tool result continuation.
+				if (loan.awaitingResult) return close();
+			});
+		const offModel =
+			(loan || nativePermissions) &&
+			pi.on("model_select", ({ model }) => {
+				if (model.provider !== family.provider || model.id !== id) return close();
+			});
 		const offTree = pi.on("session_tree", () => {
 			// An explicit branch change leaves this mutable remote conversation behind.
 			navigated.add(manager);
@@ -114,8 +189,13 @@ export function registerAgent(
 		});
 		function close() {
 			if (endpoints.get(manager) === live) endpoints.delete(manager);
+			loan?.finish();
+			const remote = live.connection.resumableId;
+			if (remote) live.ledger.record(live.ledgerEntry(remote), "closed");
 			offEnd();
 			offShutdown();
+			offAgentEnd?.();
+			offModel?.();
 			offTree();
 			offCleanup();
 			return connection.close();
@@ -135,15 +215,31 @@ export function registerAgent(
 		}
 	});
 
+	const { thinkingLevels: levels, images } = launch.sessionOptions ?? {};
 	pi.registerVirtualModel({
 		provider: family.provider,
 		id,
 		name,
 		label,
 		explicitOnly: launch.start === "select",
-		input: ["text"],
-		route({ model, reason }, ctx) {
+		input: images ? ["text", "image"] : ["text"],
+		thinkingLevels: levels,
+		route({ model, reason, signal, thinkingLevel: requestedLevel }, ctx) {
+			const current = endpoints.get(ctx.sessionManager);
+			const loan = current?.loan;
+			if (
+				reason === "continuation" &&
+				current?.turn?.model === id &&
+				current.turn.provider === family.provider &&
+				loan
+			) {
+				const { thinkingLevel } = current.turn;
+				const cancelled = loan.cancelledStream(signal);
+				if (cancelled) return { model, thinkingLevel, stream: () => cancelled };
+				if (loan.awaitingResult) return { model, thinkingLevel, stream: (messages) => loan.continue(messages) };
+			}
 			if (reason !== "user") throw new Error(`ACP agents cannot handle a Pi ${reason} request`);
+			const thinkingLevel = levels ? requestedLevel : "off";
 			const { ui } = ctx;
 
 			async function run(response: AcpResponse, messages: readonly AgentMessage[], signal?: AbortSignal) {
@@ -151,11 +247,7 @@ export function registerAgent(
 					.slice(messages.findLastIndex((m) => m.role === "assistant") + 1)
 					.filter((m) => m.role === "user");
 				const count = unsentUserCount(ctx.sessionManager);
-				const text = pending
-					.slice(Math.max(0, pending.length - count))
-					.map((m) => contentText(m.content))
-					.join("\n");
-				if (!text.trim()) throw new Error("ACP agents require a text prompt");
+				const prompt = promptBlocks(pending.slice(Math.max(0, pending.length - count)), images);
 				signal?.throwIfAborted();
 				// Surface post-idle background follow-up answers / corrections into the transcript.
 				const onLate = (text: string) => {
@@ -165,22 +257,38 @@ export function registerAgent(
 				};
 				const live = await open(ctx);
 				await live.connection.selectModel(launch.modelId, signal);
-				await live.connection.prompt(
-					text,
-					response,
-					() => {
-						const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
-						live.turn = { route: routeKey(family, id, target), model: id, provider: family.provider };
-						// Retire the previous on-disk checkpoint before sending any new input.
-						pi.appendEntry(ACP_SESSION, null);
-					},
-					signal,
-					onLate,
-				);
+				live.loan?.begin(response, signal, () => ctx.abort());
+				try {
+					await live.connection.prompt(
+						prompt,
+						response,
+						() => {
+							const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+							live.turn = {
+								route: routeKey(family, id, target),
+								model: id,
+								provider: family.provider,
+								thinkingLevel,
+							};
+							// Retire the previous on-disk checkpoint before sending any new input.
+							pi.appendEntry(ACP_SESSION, null);
+						},
+						signal,
+						onLate,
+						levels && thinkingLevel,
+					);
+					// An errored turn keeps the last status: the remote state is unknown, not settled.
+					const outcome = live.connection.checkpoint?.outcome;
+					const remote = live.connection.resumableId;
+					if (outcome && remote)
+						live.ledger.record(live.ledgerEntry(remote), outcome === "completed" ? "settled" : "cancelled");
+				} finally {
+					live.loan?.finish();
+				}
 			}
 			return {
 				model,
-				thinkingLevel: "off",
+				thinkingLevel,
 				stream(messages, signal) {
 					let usageStatus: string | undefined;
 					const response = new AcpResponse(

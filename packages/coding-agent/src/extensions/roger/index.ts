@@ -31,7 +31,7 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 
 export default async function roger(pi: ExtensionAPI) {
 	const config = readSettings();
-	await registerCatalog(pi, config.cwd, config.mcp, config.mcpOverAcp);
+	await registerCatalog(pi, config);
 	let discovery: Discovery | undefined;
 	let session: string | undefined;
 	let pending: Promise<void> | undefined;

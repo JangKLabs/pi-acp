@@ -55,6 +55,16 @@ for await (const line of createInterface({ input: process.stdin })) {
 				continue;
 			}
 			if (!v1) {
+				if (mode === "replay_message" || mode === "replay_chunk") {
+					update({
+						sessionUpdate: mode === "replay_message" ? "user_message" : "user_message_chunk",
+						messageId: "input",
+						content:
+							mode === "replay_message"
+								? [{ type: "text", text: "one" }]
+								: { type: "text", text: "one" },
+					});
+				}
 				update({
 					sessionUpdate: "agent_message",
 					messageId: "old",

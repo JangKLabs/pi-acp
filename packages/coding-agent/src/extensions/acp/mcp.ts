@@ -12,6 +12,7 @@ import { resolveHeadersOrThrow } from "../../core/resolve-config-value.ts";
 import { loadMcpConfig } from "../mcp/config.ts";
 import type { AcpTarget } from "./connection.ts";
 import { type AcpMcpBackend, acpMcpHandler, buildAcpMcpBackend } from "./mcp-over-acp.ts";
+import { PI_TOOL_SERVER, type PiToolLoan } from "./pi-tools.ts";
 
 /** Standard ACP type:http MCP declaration (same wire shape Pi and Cellar use). */
 export interface AcpHttpMcp {
@@ -68,6 +69,7 @@ export function sessionTools(
 	provider: McpOverAcpProvider,
 	agent: HasConnectionContext,
 	caps: { name: string; http: boolean; acp: boolean },
+	loan?: PiToolLoan,
 ) {
 	const { servers, skipped } = mcp?.length ? resolveAcpHttpMcp(mcp, cwd) : { servers: [], skipped: [] };
 	if (servers.length && !caps.http) {
@@ -78,16 +80,24 @@ export function sessionTools(
 	for (const skip of skipped) notify?.(`ACP MCP "${skip.name}" skipped: ${skip.reason}`);
 	let backend: AcpMcpBackend | undefined;
 	let registration: McpServerRegistration | undefined;
+	let lent: McpServerRegistration | undefined;
 	return {
 		async register() {
 			const http = caps.http ? servers : [];
-			if (!caps.acp || !mcpOverAcp?.length) return http;
-			await registration?.dispose();
-			backend ??= await buildAcpMcpBackend(mcpOverAcp, cwd);
-			registration = provider.registerServer(agent, { name: "pi-acp", handler: acpMcpHandler(backend) });
-			return [...http, registration.declaration];
+			if (!caps.acp) return http;
+			if (mcpOverAcp?.length) {
+				await registration?.dispose();
+				backend ??= await buildAcpMcpBackend(mcpOverAcp, cwd);
+				registration = provider.registerServer(agent, { name: "pi-acp", handler: acpMcpHandler(backend) });
+			}
+			if (loan) {
+				await lent?.dispose();
+				lent = provider.registerServer(agent, { name: PI_TOOL_SERVER, handler: loan.handle });
+			}
+			return [...http, ...(registration ? [registration.declaration] : []), ...(lent ? [lent.declaration] : [])];
 		},
 		async dispose() {
+			await lent?.dispose().catch(() => {});
 			await registration?.dispose().catch(() => {});
 			await backend?.dispose().catch(() => {});
 		},
