@@ -25,9 +25,9 @@ The subagent tools are behind code mode, in the kind's namespace `pi__subagents_
 request; `api("pi__subagents__tools")` gives the tools and the instructions, kept under code mode's 400 characters so
 they show inline), in every conversation of the session while the agents have Use on the Subagents thing in effect
 and it is switched on. Every request carries only the namespace's line: the tools cost nothing until a script looks
-them up. Subagents need code mode: where it is switched off, there are none. One tool per action; spawn, update
-and stop are the main agent's (`scope: "main"`: refused in a subagent's conversation), a subagent may send, answer and
-list:
+them up. Subagents need code mode: where it is switched off, there are none. One tool per action; spawn, update and stop
+are the main agent's (`scope: "main"`: a subagent never gets them, and a call made anyway is refused), a subagent may
+send, answer and list:
 
 - `spawn({ name, task, context?, model?, location?, tools?, wait? | once?, schema? })`: starts a subagent working on
   `task` at once. `context: "fresh"` (default) starts with the task alone, `"fork"` from your conversation as it was
@@ -108,6 +108,7 @@ switches it, nor `manage`, which keeps the value it had; no place hides or overr
   sent still arrive, and pending deliveries resume after a restart. A script's call after the switch is refused.
 
 ## More
+The page-side extension points of this plugin and every other, with code: `pi:ui-extension-points`.
 
 `pi:target-api` ("Subagents" in "9. Sessions and the agent thing"), `pi:sessions` ("Subagents on A"). Related plugins:
 `pi.sessions` (the agent thing holding them), `pi.transcript` (their transcripts and composers), `pi.harness`.

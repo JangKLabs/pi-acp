@@ -1,8 +1,11 @@
-// The Inbox row and the compact sidebar's icon share the frame's Inbox and current page.
+// Inbox sits in the rail's foot (`rail-foot.tsx`) or, in the shared phone bar, in the host's right menu. Cmd+K's Open
+// inbox opens it as they do, handled by the app's frame (`InboxCommand`) while the reader is a person and the Inbox
+// isn't shown already.
 
-import { InboxIcon, namedContext, useMessages } from "@earendil-works/p4/v1/web";
-import { useContext } from "react";
-import { RailDisplay } from "./app-frame.tsx";
+import type { FacetSelf } from "@earendil-works/p4/v1";
+import { type Command, command, InboxIcon, namedContext, useCommand, useMessages } from "@earendil-works/p4/v1/web";
+import { usePhoneNavigation } from "@earendil-works/p4/v1/web/chrome";
+import { type ReactNode, useContext, useMemo } from "react";
 import shell from "./coding.module.css";
 import { messages } from "./messages.ts";
 import { codingPlugin } from "./plugin.ts";
@@ -11,51 +14,77 @@ import styles from "./rail.module.css";
 type RailInboxEntry = {
 	readonly count: number | undefined;
 	readonly open: () => void;
-	readonly current: boolean;
+	readonly close: (() => void) | undefined;
 	readonly narrow: boolean;
 };
 
 const RailInbox = namedContext<RailInboxEntry | undefined>(codingPlugin.id("rail-inbox"), undefined);
 export const RailInboxProvider = RailInbox.Provider;
 
-/** Keep the exact count in the accessible name even when the visible badge overflows. */
+/** Open inbox: the Inbox in the main area. */
+export const OpenInbox: Command = {
+	id: codingPlugin.id("open-inbox"),
+	title: messages.message("openInbox"),
+	icon: InboxIcon,
+};
+
+/** Declares Open inbox from the coding plugin's web facet. */
+export function inboxCommand(self: FacetSelf): void {
+	command(self, OpenInbox);
+}
+
+/** The app frame's Open inbox, while there is an Inbox to open and it isn't shown. */
+export function InboxCommand() {
+	const inbox = useContext(RailInbox);
+	useCommand(OpenInbox, inbox !== undefined && inbox.close === undefined ? inbox.open : undefined);
+	return null;
+}
+
+/** Both entries announce the exact count, including when the menu shows 99+ or the rail shows a dot. */
 export function useRailInbox() {
 	const inbox = useContext(RailInbox);
 	const { t, locale } = useMessages(messages);
-	if (inbox === undefined) return undefined;
-	const { count } = inbox;
-	const number = count === undefined ? undefined : new Intl.NumberFormat(locale).format(count);
-	return {
-		...inbox,
-		name: t("inbox"),
-		label: number === undefined ? t("inbox") : t("inboxCount", number, count === 1),
-		badge:
-			count !== undefined && count > 0 ? (
-				<span aria-hidden="true" className={shell.inboxBadge} data-coding-inbox-badge={count}>
-					{count > 99 ? t("inboxBadgeOverflow") : number}
-				</span>
-			) : null,
-	};
+	return useMemo(() => {
+		if (inbox === undefined) return undefined;
+		const { count } = inbox;
+		const number = count?.toLocaleString(locale);
+		return {
+			...inbox,
+			name: t("inbox"),
+			label: number === undefined ? t("inbox") : t("inboxCount", number, count === 1),
+			badge: count !== undefined && count > 0 ? (count > 99 ? t("inboxBadgeOverflow") : number) : undefined,
+		};
+	}, [inbox, locale, t]);
 }
 
-/** The rail stays mounted while collapsed. Only the compact icon is needed then. */
-export function InboxSection() {
-	const display = useContext(RailDisplay);
+/** In the shared phone bar only, put the rail button before the host's switcher and Inbox in the menu. */
+export function SharedNavigation({ rail }: { readonly rail: ReactNode }) {
 	const inbox = useRailInbox();
-	if (inbox === undefined || (!inbox.narrow && display === "hidden")) return null;
+	const row = useMemo(() => inbox && <li className={styles.menuInbox}>{inboxRow(inbox)}</li>, [inbox]);
+	usePhoneNavigation({ rail, row, notice: inbox?.badge ? inbox.label : undefined });
+	return null;
+}
+
+/** A ChoiceRow truncates its end first. The shared menu keeps the count whole, even on another line. */
+function inboxRow(inbox: NonNullable<ReturnType<typeof useRailInbox>>) {
 	return (
 		<button
-			aria-current={inbox.current ? "page" : undefined}
+			aria-current={inbox.close ? "page" : undefined}
 			aria-label={inbox.label}
-			className={`${styles.plainRow} ${styles.inboxRow}`}
+			className={styles.inboxRow}
 			data-coding-inbox-entry=""
-			data-narrow={inbox.narrow ? "" : undefined}
 			onClick={inbox.open}
 			type="button"
 		>
 			<InboxIcon />
-			<span className={styles.name}>{inbox.name}</span>
-			{inbox.badge}
+			<span className={styles.inboxText}>
+				<span className={styles.name}>{inbox.name}</span>
+				{inbox.badge !== undefined ? (
+					<span aria-hidden="true" className={shell.inboxBadge} data-coding-inbox-badge={inbox.count}>
+						{inbox.badge}
+					</span>
+				) : null}
+			</span>
 		</button>
 	);
 }

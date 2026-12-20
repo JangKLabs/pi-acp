@@ -53,8 +53,14 @@ export const messages = terminalsPlugin.messages({
 		exited: (code: number) => `Exited with code ${code}`,
 		exitedUnknown: "Exited",
 		startAgain: "Start again here",
+		/** The footer's Fit: the terminal takes this view's size (another page sized it, or this one's box changed). */
+		fit: "Fit to window",
+		fitTitle: "Size the terminal to this window",
 		/** The footer's state of a live terminal. */
 		running: "Running",
+		/** The footer of a terminal the person may watch but not use (Read alone on its machine), and why. */
+		watching: "Watching only",
+		watchingWhy: "Only people who can edit this session type in its terminals.",
 		/** A machine's terminals in its Settings. */
 		noKept: "No terminal of this Pi runs on this machine.",
 		keptInSessions: "Terminals in sessions",
@@ -65,7 +71,8 @@ export const messages = terminalsPlugin.messages({
 		/** A kept terminal's line: where it opened, then since when it runs or how it ended. */
 		keptWhere: (folder: string, state: string) => `${folder} · ${state}`,
 		keptSince: (time: string) => `since ${time}`,
-		killKeptTitle: "Kill the terminal?",
+		killKept: (name: string) => `Kill ${name}`,
+		killKeptTitle: (name: string) => `Kill ${name}?`,
 		killKeptText: "Its program ends.",
 		killKeptSession: (session: string) => `Its program ends, and it leaves ${session}.`,
 		connecting: "Connecting…",
@@ -117,17 +124,16 @@ export const messages = terminalsPlugin.messages({
 		// Its tools kind's title in Settings (`switchesPage`).
 		toolsTitle: "Terminal tools",
 		// Its tools kind's Settings (`switchesPage`): the note, what hiding it means, a row per switch.
-		toolsNote:
-			"Agents open terminals in the session, type into them and read what runs there: dev servers, REPLs, interactive programs. You watch the same terminals in the Terminals pane.",
+		toolsNote: "Agents use the same terminals you see in the session’s Terminals pane.",
 		toolsHidden: "Disabled here: agents here and below get no terminal tools.",
 		toolOpen: "Open terminals",
-		toolOpenLine: "Can run a command as it opens.",
+		toolOpenLine: "Agents can run a command when they open a terminal.",
 		toolSend: "Type into terminals",
-		toolSendLine: "Can run any command.",
+		toolSendLine: "Agents can run any command.",
 		toolRead: "Read new output",
-		toolCapture: "Read the screen",
+		toolCapture: "Read the screen and earlier output",
 		toolList: "List terminals",
 		toolClose: "Close terminals",
-		toolCloseLine: "Ends what runs in them, also a person's.",
+		toolCloseLine: "Stops running programs, including ones you started.",
 	},
 });

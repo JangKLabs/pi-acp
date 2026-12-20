@@ -1,4 +1,4 @@
-// Target API §13, Role requests and transcript Read (ERNDL-1280, ERNDL-1551).
+// Target API §13, elevation requests and transcript Read (ERNDL-1280, ERNDL-1551).
 // A real worker raise, committed transcript card, and authorized Inbox projection after a move.
 
 import assert from "node:assert/strict";
@@ -25,7 +25,7 @@ import {
 	TEST_PLACES,
 	thingsStore,
 } from "@earendil-works/p4/v1/testing";
-import { AskRole } from "@earendil-works/p4/v1/worker";
+import { AskElevation } from "@earendil-works/p4/v1/worker";
 import { gateFrames, pathTo, recordFrames, releaseFrames } from "../../../test/page-tools.ts";
 
 const BY = { kind: "plugin", plugin: ids.plugin("test.role-beneficiary") } as const;
@@ -33,8 +33,8 @@ const CARD = '[data-transcript-entry="pi.things.request"]';
 const SHEET = "[data-sheet-frame]";
 const DETAIL = "[data-coding-inbox-detail]";
 const LABEL = "[data-role-request-beneficiary]";
-const JUNIPER = "Role recipient: Juniper's agent";
-const HIDDEN = "Role recipient: Agent (session name unavailable)";
+const JUNIPER = "Juniper's agent asks for Admin at Team";
+const HIDDEN = "An agent (session name unavailable) asks for Admin at Team";
 const APP = "?app=pi.coding.app";
 
 const drawn = (selector: string) =>
@@ -77,11 +77,11 @@ it(
 			async (ctx) =>
 				(await ctx.get(SessionRequestWrites, { session })).raise(
 					{
-						type: AskRole.name,
+						type: AskElevation.name,
 						workspace,
-						input: { role: "editor" },
+						input: {},
 						why: "Review the release notes.",
-						origin: { conversation: ROOT_CONVERSATION, toolCall: "ask-role" },
+						origin: { conversation: ROOT_CONVERSATION, toolCall: "ask-elevation" },
 						invocation: "1",
 					},
 					ctx,
@@ -98,8 +98,13 @@ it(
 		assert.equal(await browser.text(`${SHEET} ${LABEL}`), JUNIPER, "the inline approval names the role recipient");
 
 		await recordFrames(page);
-		await page.open(pathTo([store.pi, workspace], APP));
-		await browser.click("[data-coding-inbox-entry]");
+		// The Inbox entry moves while the sidebar loads the session above it. Open the list at its own address.
+		await page.open(pathTo([store.pi, workspace], `/-/~inbox${APP}`));
+		const item = `[data-coding-inbox-item="${request}"]`;
+		const sessionName = `${item} [data-coding-inbox-session]`;
+		await browser.wait(drawn(sessionName));
+		assert.equal(await browser.text(sessionName), "Juniper");
+		assert.equal(await browser.evaluate(`document.querySelector('${item} a') === null`), true);
 		await browser.click(`[data-coding-inbox-row="${request}"]`);
 		await browser.wait(drawn(`${DETAIL} a`));
 		assert.equal(await browser.text(`${DETAIL} ${LABEL}`), JUNIPER, "the Inbox names the role recipient");
@@ -122,10 +127,12 @@ it(
 		const assertRedacted = async () => {
 			const detail = await browser.evaluate<string>(`document.querySelector(${JSON.stringify(DETAIL)}).outerHTML`);
 			assert.ok(!detail.includes("Juniper") && !detail.includes(session), "no stale beneficiary name or identifier");
+			const row = await browser.evaluate<string>(`document.querySelector('${item}')?.outerHTML ?? ""`);
+			assert.ok(!row.includes("Juniper") && !row.includes(session), "no stale session in the list");
 			assert.equal(
 				await browser.evaluate(`document.querySelector(${JSON.stringify(`${DETAIL} a`)}) === null`),
 				true,
-				"Open conversation is no longer offered",
+				"Open in session is no longer offered",
 			);
 		};
 		// Moving off the Admin's path revokes transcript Read, not Respond. Hold back the refresh to check both states.
@@ -135,6 +142,7 @@ it(
 		await assertRedacted();
 		await releaseFrames(page);
 		await browser.wait(drawn(`${DETAIL} header h2`));
+		await browser.wait(`document.querySelector('${item}') !== null`);
 		await assertRedacted();
 		assert.equal(
 			await browser.text(`${DETAIL} ${LABEL}`),

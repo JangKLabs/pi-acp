@@ -61,10 +61,12 @@ not yet agreed; OPEN = undecided. Supersedes the overnight story ((scratch notes
 14. DECIDED: most per-session features are **things from above** the session can hide or replace (AGENTS.md from the
     location, instructions, MCP servers, the coding tools, voice, session defaults); what the session makes lives in
     its leaf; the conversation, branches, model choice, drafts are the session's own.
-15. DECIDED: **agent to agent across sessions** is a **conversations node**, a thing: every session that sees it gets a
-    `conversations` tool (list, send, read another session's latest answer; flags per row). Reach is where the node is
-    linked; seeing the same node is the consent; hiding it cuts a session off both ways. OPEN: `create` (needs a
-    configured target workspace) and stop/archive (left out). Inside a session: subagents, untouched.
+15. SUPERSEDED by the agent to agent brief as built ([ERNDL-726
+    Agent-to-agent](https://linear.app/earendil/issue/ERNDL-726): the `pi.agent-to-agent` plugin, target-api §9 "Agent
+    to agent"). DECIDED: **agent to agent across sessions** is a **conversations node**, a thing: every session that
+    sees it gets a `conversations` tool (list, send, read another session's latest answer; flags per row). Reach is
+    where the node is linked; seeing the same node is the consent; hiding it cuts a session off both ways. OPEN:
+    `create` (needs a configured target workspace) and stop/archive (left out). Inside a session: subagents, untouched.
 16. DECIDED (as a worked example): **Discord** is a thing (`discord.bot`) linked into a plain workspace; its server code
     makes one session workspace per channel under it, sends messages in as the server with the Discord author as
     context, posts answers back; threads are subagents starting from the channel conversation. Who may wake it is a
@@ -2177,7 +2179,8 @@ builds it.
        blocks are lexed again as text arrives: the last, and the one before it while the last one's first line is
        incomplete (`#` alone is a heading, `#12959` continues the paragraph above). A reference link whose definition
        comes later resolves once the answer is committed.
-     - **Only rows near the viewport:** those within 1.5 viewports each way, between two spacers; a row's height
+     - **Only rows near the viewport** (superseded 2026-12-20, Mario: a plain list, no estimates; `sessions.md`, "The
+       list"): those within 1.5 viewports each way, between two spacers; a row's height
        measured in the commit that draws it, before the rows are placed again (a row far taller than its estimate
        drawn above the viewport moves the scroll position by the difference, the browser's anchoring: placed against
        the estimate, the range dropped the row and took it back within one commit until React gave up), its changes
@@ -2649,7 +2652,9 @@ builds it.
        agent gets a named role above its session, which makes that session Private in the same commit. Agents holding
        Send and Stop on other sessions, and the submit and route rules that go with it: [ERNDL-726
        Agent-to-agent](https://linear.app/earendil/issue/ERNDL-726); in this build Send and Stop are people's ticks
-       (Participant). Talking without power is the conversations thing (item 15).
+       (Participant). Talking without power is the conversations thing (item 15). (Built as the agent to agent
+       plugin: Send and Stop stay people's ticks, the plugin's server code places the messages and Stops; target-api
+       §9.)
      - **Features are the thing's state, not ticks:** which coding tools are on is the coding tools thing's `disabled`
        (tool names), switched with Edit (people at Editor, agents at Admin); "different here" is Override here (make
        your own nearer one, which replaces the one from above whole). The harness follows the switch with the part's
@@ -3655,3 +3660,26 @@ builds it.
        registration) leave every rung's set while in force; server code keeps every tick.
      - **Stored:** `pi.things.policy-pushed` version 1 (new: an older store opens with it empty, so its first start
        pushes every entry once); `ThingsStore` 23 (its pushers' members).
+
+## Moving needs Share on what moves (2026-12-18)
+
+273. DECIDED (Armin, on the security review before the release): **a move needs Share's check on what moves**, beside
+     Move at both ends: `moveWorkspace` Share in the moved workspace, `moveThing` Share at `from` and Admin on the
+     thing as seen from there (`moveWorkspaceCheck`, `moveCheck`; `MovePreview`'s admission too). Supersedes the "let
+     in on the thing" rule of `moveThing`, which Share's check covers.
+     - **Problem:** a move decides who gets what moves, and the maker of a place is its Admin. An Editor at A made
+       project B in A (Admin of B as its maker), then moved a session S of A into B: the check asked only Move at A
+       and at B, and B's Admin row came down to S, past Private. A Private session they didn't see, its transcript,
+       its agent and its roles became theirs; a thing moved the same way gave them its Admin ticks (a model
+       provider's Configure). A session's agents, Editors with Move, could do it under a prompt injection.
+     - **Why Share:** moving changes who gets it as sharing does, so who may share it moves it; one sentence to
+       explain, the check Share already has. Rejected: refusing a move that raises the mover's own rung (compare the
+       rung before and after: Private, hidden-from-above, rows on things and capped rungs from above each a case to get
+       right, and a refusal hard to explain: "you may move this to X but not to Y"); it also left an Editor free to
+       carry a colleague's session out of a shared project.
+     - **The cost:** an Editor moves only what they may share (what they made, or were given Admin on); a session's
+       agents, Editors in it, no longer move their own session or what they made in it (they make it where it
+       belongs). Archive and Remove keep needing only Move above.
+     - **The page:** Move is offered only where Share's check holds: a place's own Share (`usePlaceActs`' `moveTo`,
+       the rail's and the Settings' Move), a thing row's `shares` (`RailRow.shares`, the row sheet, the thing's
+       Settings); a bare row never offers Move.

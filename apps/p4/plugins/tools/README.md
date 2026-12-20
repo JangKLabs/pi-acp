@@ -27,13 +27,12 @@ on.
 
 The switches are behind code mode, in `pi__tools__coding`:
 
-- `make({ workspace?, disabled?, maxLines?, maxBytes? })`: coding tools in your session, or in a place (`workspace`
-  from `pi__things__workspace__workspaces`), starting from the ones in effect there; agents need Admin where it goes,
-  and are Admin of what they make. `disabled` lists the switches off (tools, and `manage`); each field left out starts
-  from the one in effect there. A place holding one already refuses: switch its
-  tools instead. Answers `{ thing, applies }`: `in-effect` (your next request has them), `overridden` (a nearer
-  one applies to you), `not-yet` (they apply at a later request, or are hidden in your session) or `elsewhere` (not on
-  your session's path).
+- `make({ workspace?, disabled?, maxLines?, maxBytes? })`: coding tools in your session, or in a place (`workspace` from
+  `pi__things__workspace__workspaces`), starting from the ones in effect there; agents need Admin where it goes (they
+  get no role of their own on what they make). `disabled` lists the switches off (tools, and `manage`); each field left
+  out starts from the one in effect there. A place holding one already refuses: switch its tools instead. Answers
+  `{ thing, applies }`: `in-effect` (your next request has them), `overridden` (a nearer one applies to you), `not-yet`
+  (they apply at a later request, or are hidden in your session) or `elsewhere` (not on your session's path).
 - `config({ thing })`: the switches off (tools, and `manage`) and the most output read and bash return (Read,
   Viewer). Answers `{ disabled, maxLines, maxBytes }`.
 - `switch({ thing, tool, on })`: one tool on or off, the others kept (Edit: Admin for agents). Answers
@@ -58,9 +57,9 @@ Open a call in Steps to see its code. Long blocks show the first 12 lines, or th
 Coding tools show in a place's Settings: a short note and one switch per tool ("Read files",
 "Write files", "Edit files", "Run commands", the last noting it can also change files), then "Agents pick their own
 tools" (`manage`: off, the agents can't make, read, switch or configure these), then "Output lines" and "Output size"
-(the most a read or a command returns). Each change saves at once and changes only its own field, so two people flipping different switches at once both hold. Override here makes a place's
-own, its switches starting from the one in effect; Disable here on the one from above leaves the agents there and below
-with no coding tools at all.
+(the most a read or a command returns). Each change to an existing configuration saves its own field at once.
+Override here starts its checkboxes from the configuration in effect and submits the selection with Make.
+Disable here on the one from above leaves the agents there and below with no coding tools at all.
 
 ## Rules
 

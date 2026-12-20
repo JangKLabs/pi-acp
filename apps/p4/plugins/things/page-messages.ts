@@ -24,6 +24,35 @@ export const page = thingsPlugin.messages(
 				const grant = place ? `${role} at ${place}` : role;
 				return `${name ? `${name} approved ${grant}` : `Approved ${grant}`} · ${formatTime(at, SHORT_TIME)}`;
 			},
+			requestReviewElevation: "Review…",
+			requestElevationTitle: "Admin for an agent",
+			requestElevationLabel: "Admin",
+			requestElevationAsks: (asker: string, place: string) => `${asker} asks for Admin at ${place}`,
+			requestElevationAsksHidden: (place: string) =>
+				`An agent (session name unavailable) asks for Admin at ${place}`,
+			requestElevationEnds: "Ends",
+			requestElevationHour: "In 1 hour",
+			requestElevationTakeBack: "When I take it back",
+			requestElevationMinutes: "In 15 minutes",
+			requestElevationHours: "In 4 hours",
+			requestElevationDay: "In a day",
+			requestElevationWeek: "In a week",
+			requestElevationRenewal: (lasted: string) => `Asked again: last time Admin was given ${lasted}.`,
+			requestElevationLastedTakeBack: "until taken back",
+			requestElevationLastedFor: (minutes: number) => {
+				const span = (count: number, unit: string, one: string) =>
+					count === 1 ? `for ${one}` : `for ${count} ${unit}s`;
+				if (minutes < 60) return span(minutes, "minute", "a minute");
+				if (minutes < 24 * 60) return span(Math.round(minutes / 60), "hour", "an hour");
+				if (minutes < 7 * 24 * 60) return span(Math.round(minutes / (24 * 60)), "day", "a day");
+				return span(Math.round(minutes / (7 * 24 * 60)), "week", "a week");
+			},
+			requestApprove: "Approve",
+			requestElevationApproved: (place: string, name: string, until: number | null) => {
+				const grant = place ? `Admin at ${place}` : "Admin";
+				const end = until === null ? "until taken back" : `until ${formatTime(until, SHORT_TIME)}`;
+				return `${name ? `${name} approved ${grant}` : `Approved ${grant}`} ${end}`;
+			},
 			requestReviewMake: "Make…",
 			requestMakeTitle: (name: string) => (name ? `Make ${name}` : "Make a thing"),
 			requestWhere: "Where",
@@ -79,6 +108,7 @@ export const page = thingsPlugin.messages(
 			disabledHere: "Disabled here",
 			hiddenHere: (count: number) => `Disabled here (${count})`,
 			showHere: "Enable",
+			showHereNamed: (name: string, source: string) => `Enable: ${name} (${source})`,
 			thisPi: "This Pi",
 			ownersOnly: "owners only",
 			noneFoundHere: "Nothing matches.",
@@ -236,6 +266,12 @@ export const page = thingsPlugin.messages(
 			whereHere: "here",
 			whereThing: "on this thing",
 			whereAt: (name: string) => `at ${name}`,
+			elevatedHere: (by: string, until: number | null) =>
+				`elevated here by ${by} ${until === null ? "until taken back" : `until ${formatTime(until, SHORT_TIME)}`}`,
+			elevatedAbove: (place: string, by: string) => `elevated at ${place} by ${by}`,
+			elevatedShort: "elevated",
+			placeAbove: "a place above",
+			takeBackElevation: "Take back Admin",
 			byRemoved: "someone removed",
 			bySystemOwner: "the system, as an owner",
 			bySystemMaker: "the system, as its maker",
@@ -270,9 +306,7 @@ export const page = thingsPlugin.messages(
 			revokeTitle: (name: string) => `Revoke “${name}”?`,
 			revokeText: "Nobody can use it any more.",
 			revokePeople: (count: number) =>
-				count === 1
-					? "Also remove the person who came through it?"
-					: `Also remove the ${count} people who came through it?`,
+				count === 1 ? "Also revoke access for 1 person" : `Also revoke access for ${count} people`,
 			revokePeopleLine: (names: string) =>
 				`${names} lose only what this link added: a role they have otherwise stays.`,
 			revokePeopleGroupLine: (names: string, group: string) =>
@@ -306,19 +340,18 @@ export const page = thingsPlugin.messages(
 			ownerNote: "Owners reach every place.",
 			// This Pi's overviews for its owners (`pi-overviews.tsx`).
 			allGroups: "All groups",
-			allGroupsLine: "Every group in this Pi, with the place that manages it",
-			noGroupsYet: "No groups yet. A place's Share makes one.",
-			managedByOwnersShort: "the owners",
+			loadingGroups: "Loading groups…",
+			noGroupsYet: "No groups yet. Create a group in Share.",
 			allLinks: "All invite links",
-			allLinksLine: "Every open invite link in this Pi, by place",
-			noLinksYet: "No open invite links.",
+			loadingLinks: "Loading invite links…",
+			allLinksLine: "Open links by place, soonest to expire first.",
+			noLinksYet: "No open invite links. Create one in Share.",
 			allPeople: "All people",
-			allPeopleLine: "Everyone in this Pi, with where they have a role",
+			allPeopleLine: "Manage access and sign-ins for this Pi.",
 			noPeopleYet: "Nobody but the owners yet.",
 			noRoles: "No roles",
 			rolesCount: (role: string, count: number) => (count === 1 ? `${role}` : `${role} · +${count - 1}`),
-			signInsLine: (count: number, at: number) =>
-				`${count === 1 ? "1 sign-in" : `${count} sign-ins`} · last used ${formatTime(at, UNTIL)}`,
+			signInsLastUsed: (at: number) => `Last used ${formatTime(at, UNTIL)}`,
 			signInsCount: (count: number) => (count === 1 ? "1 sign-in" : `${count} sign-ins`),
 			signIns: "Sign-ins",
 			noSignIns: "Not signed in",

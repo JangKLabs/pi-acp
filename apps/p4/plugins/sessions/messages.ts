@@ -11,7 +11,7 @@ export const messages = sessionsPlugin.messages({
 		defaultsFolderNotPlaced: "The folder couldn't be found on its machine.",
 		// What hiding the session defaults from above means at a place (`thingPage`'s `hiddenLine`).
 		defaultsHidden:
-			"Disabled here: new sessions here start from the built-in defaults (no model chosen, a new scratch folder on This device, shared).",
+			"Without inherited defaults, new sessions start shared, with no model and a new scratch folder on This device.",
 		sessionTitle: "Session",
 		// The session mention type's group in the `@` list and what a screen reader says its chip is.
 		sessionsTitle: "Sessions",
@@ -47,7 +47,7 @@ export const messages = sessionsPlugin.messages({
 		signIn: "Sign in",
 		save: "Save",
 		noModel: "No model",
-		defaultsNote: "What new sessions here start with.",
+		defaultsNote: "New sessions inherit these defaults. Existing sessions keep their settings.",
 		folderRow: "Folder",
 		// The folder picker and the location page (`location-picker.tsx`, `location-page.tsx`, `location-words.tsx`).
 		whereItWorks: "Where it works",
@@ -71,6 +71,7 @@ export const messages = sessionsPlugin.messages({
 		placeFolder: (name: string) => `${name}'s folder`,
 		/** A scratch folder in a sentence: "Work on Pi in a scratch folder at build-box". */
 		aScratchFolder: "a scratch folder",
+		scratchHint: "New per session",
 		scratchNote: "A new empty folder, made for each session",
 		// Where a session runs (`session-location.tsx`).
 		whereItRuns: "Where it runs",
@@ -97,8 +98,10 @@ export const messages = sessionsPlugin.messages({
 		// Move to project… (`move-session.tsx`).
 		renameSession: "Rename session",
 		archiveSession: "Archive session",
+		deleteSession: "Delete session…",
 		restoreSession: "Restore session…",
 		switchSession: "Switch session…",
+		changeSession: "Change session",
 		moveSession: "Move to project…",
 		sessionsHere: "Sessions here",
 		renameNamed: (name: string) => `New name for “${name}”`,
@@ -118,13 +121,22 @@ export const messages = sessionsPlugin.messages({
 		// `defaults-commands.tsx`).
 		changeLocation: "Change location…",
 		usePath: (path: string) => `Use ${path}`,
+		/** A typed path not there, made at the pick with every missing folder on its way. */
+		createPath: (path: string) => `Create ${path}`,
+		/** How many folders a Create makes where that is more than one: the typed path's last name and those above it. */
+		newFolders: (count: number) => `${count} new folders`,
 		makeDefault: "Set current model as default",
 		defaultModel: "Set default model…",
+		defaultThinking: "Set default thinking level…",
 		defaultLocation: "Change default location…",
 		defaultForNew: "Default for new sessions here",
 		defaultsWhere: "Set the defaults of",
 		/** A failure's words as they came, the heading of a page that couldn't list. */
 		errorText: (text: string) => `${text}`,
+		// A side pane's choice of the conversation it shows (`conversation-picker.tsx`): its name for screen readers, and
+		// the main conversation's item.
+		paneConversation: "Conversation",
+		mainConversation: "Main conversation",
 		// How long ago (`time-ago.ts`) for under a minute, where a count would read "0m".
 		underAMinute: "now",
 	},

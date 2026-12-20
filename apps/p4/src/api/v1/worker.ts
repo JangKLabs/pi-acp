@@ -99,10 +99,12 @@ export {
 } from "@earendil-works/pi-mcp";
 export { type McpAuthProvider, McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
 export { type PiEnvDaemons, piEnvDaemons } from "../../daemons.ts";
+// Where Pi Roam's code is on this machine, as the server names it too: the docs plugin's prompt section reads it here.
+export { PI_ROAM_CODE, type PiRoamCode } from "../../pi-roam-code.ts";
 // The one placing of a typed folder by its machine's environment (the server's too: one mint), for a worker's make
 // whose input takes a placed folder (session defaults' location, through the agents' environment there).
 export { placedFolder } from "../../placed-folder.ts";
-export { AskRole, RoleRequestWhy } from "../../things/request-builtins.ts";
+export { AskElevation, ElevationWhy } from "../../things/request-builtins.ts";
 export { ThingRequest } from "../../things/request-thing-input.ts";
 export { loadProvider } from "./shared/providers.ts";
 export { admitBySessionAccess } from "./worker/admit-by-session-access.ts";

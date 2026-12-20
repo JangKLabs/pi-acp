@@ -32,6 +32,7 @@ table, query, list) mean what `packages/chord/docs/design.md` §2 says. A new wo
 | role | a party's rung at a place or on a thing; a plugin role is an extra on a row (`plugin().role`) | permission level |
 | rung | Viewer, Participant, Editor, Admin, or None (removed here) | level, tier |
 | row | one party's rung at a place (holding below) or on a thing | grant, ACL entry |
+| elevation | a party's Admin at a place on top of its role there, given by a person, until an optional end (target §11, "Elevations"): agents ask for one, the approver chooses its end, Take back or its end removes only it | grant, temporary role, sudo |
 | Private | a place where rows from above stop (an Admin's still passes) | locked |
 | tick | one right a kind grants, named by the lowest rung that has it (`atLeast`): Read, Write; the workspace's Present, Request (people only), Make, Move, Rename, Hide, Share | permission, scope |
 | answer | a caller's ticks on a thing in a workspace, perhaps none: what their rung there gives | |
@@ -49,6 +50,8 @@ table, query, list) mean what `packages/chord/docs/design.md` §2 says. A new wo
 | mark (a member's) | the digest of a text member's caller key on the log every reader follows (`markOf`, join rows), so the key itself never goes out with the text. Always "a member's mark": a bare mark is a person's value on rows (above) | hash, caller key, fingerprint |
 | agent | a party, not a thing: a session's main agent and subagents, living in its agent thing | bot |
 | agent thing | the thing in a session holding its agents (`AgentKind`, `pi.sessions.agent`) | |
+| agent network | the sessions an Agent to agent thing in effect covers (at or below its place, until an Override here fences a place below or a Disable here takes it out): their main agents may message each other (`pi.agent-to-agent`); always "agent network" | network, channel, group |
+| inbox (a session's) | a session's agent to agent setting: who may start with it (`open`: any session of its agent network; `replies`: only those it wrote to). Always "a session's inbox": the Inbox is the requests' (target-api §13) | mailbox |
 | device policy | the admin's `pi.json` (the strongest config layer); what restricts kinds, with the organization's later | admin config |
 | restriction | a device policy's `make`, `allow` or `deny` for a kind or an interface (`policy.restrict`) | rule, ban |
 | blocked | a thing the installed policy holds back (`Block`): no answer, a manager's bare row with the reason | disabled, forbidden |
@@ -63,7 +66,7 @@ table, query, list) mean what `packages/chord/docs/design.md` §2 says. A new wo
 | held | the object a ready hold gives page code: `data` (the members `read` names), `can` (a snapshot per granted tick), `plain` | ref (the raw reference stays inside the base) |
 | read | the state members a holder or a registration names: what its hold follows and what `held.data` has | follow (Chord's word, inside the base) |
 | page slot | state a plugin keeps for the page's life, per part, across a plugin reload (`pageSlot`) | page state, store |
-| registration fields | `id`, `component`, `icon`; a part as `{ component, read? }` | `view`, `app`, `View`, `Icon` |
+| registration fields | `id`, `component`, `icon`; a part as `{ component, read? }`; an entry a place registry draws at its place as `{ slot, part, order?, component }` (page.md, "Extending the page: three mechanisms") | `view`, `app`, `View`, `Icon` |
 | mention type | what a mention can name, declared once by its owner (`defineMentionType`): `pi.mentions.party`, a thing kind's | |
 | entry | one item in a transcript: a message, a tool call, a marker | |
 | run | the agent's work from an input to its answer | |
@@ -78,7 +81,7 @@ table, query, list) mean what `packages/chord/docs/design.md` §2 says. A new wo
 | machine | a thing implementing `MachineV1`: This device, an SSH host | environment, host |
 | This device | the machine Pi Roam's server runs on | local machine, localhost |
 | Global Radius | the Radius account thing at Global (`RadiusAccount`): the Pi's Radius sign-in | Radius login, root Radius |
-| machine rule | who may use a machine: a person needs Use, an agent Work (`checkMachine`) | access check |
+| machine rule | who may use a machine: a person needs Use (hands-on) or Read (watching), an agent Work (`checkMachine`, `machineAccess`) | access check |
 | environment | where the agent's tools run: Durable's `ExecutionEnv`, from `MachineEnvs` | env, hands |
 | location | where a conversation works: a machine and a full folder path on it | place |
 | alias | the name an MCP server's tools go by (`mcp__<alias>__<tool>`): a server thing's own (`McpServerKind`'s `alias`, its name while unset), an `mcp.json` entry's name in the file. Names tools only, never the sign-in | tool name, nickname, namespace (pi-mcp's word for the tools' prefix) |
@@ -96,6 +99,9 @@ table, query, list) mean what `packages/chord/docs/design.md` §2 says. A new wo
 | layout | the pane grid: splits, tabs, chips on a phone | |
 | chrome | the page's frame: title bar, statuses, account | shell |
 | title bar | the window's one top row, the chrome's: beside an app window's controls, the statuses and the account at its end, the page's items and title where it gives any (`TitleBarItem`, `TitleBarTitle`) | top bar, header, toolbar |
+| title row (the window's) | the window's top row an app shares with the chrome (`appView`'s `extendIntoTitleBar: true`, on desktop web and in the Radius shell); the bar lies over the app's top in it (`useTitleRow`; not a screen's own title row, the kit's `TitleRow` component) | shared bar, titlebar |
+| region (of the title row) | what is taken in the title row: the host's controls (everything outside the titlebar area), the chrome's slots, a control an app's shell puts there (`useTitleRowRegion`); the row less its regions is its free space | reserved area, inset |
+| up, down (a pane grid's tabs) | where a grid drawing in the title row (`extendIntoTitleBar`) puts the bands of its top groups: in the row, or each in its group below the row; one decision for the whole grid | in, below |
 | ⋯ (the bar's) | where the title bar folds the items that don't fit: a popover on a desktop, a sheet on a phone | overflow menu, more, drawer |
 | plugin source | where plugins come from besides the Pi's plugin folders: an npm package, a git repository or a folder, added on the Plugins page ("Add plugin"), by `pi-roam plugin install`, an agent's tool, or listed in `pi.json`'s `plugins.sources` (target §21, "Plugin sources") | package, extension, repository (for the source itself) |
 
@@ -126,6 +132,7 @@ What the page says for a mechanism whose code name differs (the code keeps its n
 | the root workspace | Global | Pi, Root |
 | a thing or role that comes down from a workspace above (`from` not null) | inherited | from above |
 | a link hidden at a place (`hidden`, `hideThing`, the Hide tick): it stops applying there and below | disabled, Disable here, Enable here | hidden, Hide here |
+| a session's inbox (`Inbox`, `SessionInbox`) | Messages from other sessions: from any session of its agent network, or only replies to its own messages | inbox |
 
 ## Names inside a plugin
 

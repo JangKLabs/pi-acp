@@ -70,6 +70,8 @@ export const RAIL = {
 	anthropic: "th-anthropic" as ThingId,
 	openai: "th-openai" as ThingId,
 	hiddenDocument: "th-hidden" as ThingId,
+	agent: "th-agent" as ThingId,
+	notes: "th-notes" as ThingId,
 } as const;
 
 /** The kinds the fixtures name. */
@@ -83,6 +85,7 @@ export const KINDS = {
 	openai: "pi.providers.openai" as KindName,
 	board: "acme.boards.board" as KindName,
 	room: "acme.boards.room" as KindName,
+	agent: "pi.sessions.agent" as KindName,
 } as const;
 
 /** The apps the fixtures name: the coding app and a board app. */
@@ -205,15 +208,37 @@ export const railFixtures = {
 		fixture({
 			levels: treeLevels(),
 			expanded: [RAIL.project],
-			switches: { showThings: true },
+			switches: { things: "all" },
 			things: {
 				[RAIL.project]: ready([
 					thing(RAIL.defaults, KINDS.defaults, "Defaults", null, { fixed: true }),
-					thing(RAIL.plan, KINDS.document, "Release plan", null),
+					thing(RAIL.plan, KINDS.document, "Release plan", null, { shares: true }),
 					thing(RAIL.tools, KINDS.tools, "Coding tools", RAIL.pi),
 					thing(RAIL.anthropic, KINDS.provider, "Anthropic", RAIL.pi),
 					thing(RAIL.openai, KINDS.openai, "OpenAI", RAIL.pi),
 					thing(RAIL.hiddenDocument, KINDS.document, "Old drafts", RAIL.pi, { hidden: true }),
+				]),
+				// A session's listing: its agent (a fixed part), a document made there, what comes down from above.
+				[RAIL.fixDeploy]: ready([
+					thing(RAIL.agent, KINDS.agent, "Agents", null, { fixed: true }),
+					thing(RAIL.notes, KINDS.document, "Deploy notes", null),
+					thing(RAIL.plan, KINDS.document, "Release plan", RAIL.project),
+					thing(RAIL.tools, KINDS.tools, "Coding tools", RAIL.pi),
+				]),
+			},
+		}),
+	/** Content shown, the project's release plan a document (a kind with a view): it shows at the top of the project. */
+	content: () =>
+		fixture({
+			levels: treeLevels(),
+			expanded: [RAIL.project],
+			switches: { things: "content" },
+			viewed: [KINDS.document],
+			things: {
+				[RAIL.project]: ready([
+					thing(RAIL.defaults, KINDS.defaults, "Defaults", null, { fixed: true }),
+					thing(RAIL.plan, KINDS.document, "Release plan", null, { shares: true }),
+					thing(RAIL.tools, KINDS.tools, "Coding tools", RAIL.pi),
 				]),
 			},
 		}),
@@ -230,7 +255,7 @@ export const railFixtures = {
 				level(RAIL.api, [RAIL.pi, RAIL.project, RAIL.api], { children: [] }),
 			],
 			expanded: [RAIL.project, RAIL.api],
-			switches: { showThings: true },
+			switches: { things: "all" },
 			things: {
 				[RAIL.project]: ready([
 					thing(RAIL.piDefaults, KINDS.defaults, "Defaults", RAIL.pi),
@@ -253,7 +278,7 @@ export const railFixtures = {
 		fixture({
 			levels: treeLevels(),
 			expanded: [RAIL.project],
-			switches: { showThings: true },
+			switches: { things: "all" },
 			things: {
 				[RAIL.project]: ready([
 					thing(RAIL.anthropic, KINDS.provider, "Work", RAIL.pi),
@@ -268,15 +293,43 @@ export const railFixtures = {
 		fixture({
 			levels: treeLevels(),
 			expanded: [RAIL.project],
-			switches: { showThings: true },
-			things: { [RAIL.project]: ready([thing(RAIL.plan, KINDS.document, "Release plan", null, { letIn: false })]) },
+			switches: { things: "all" },
+			things: {
+				[RAIL.project]: ready([
+					thing(RAIL.plan, KINDS.document, "Release plan", null, { letIn: false, shares: true }),
+				]),
+			},
+		}),
+	/** Things on, a row the reader is let in on but may not share (Move here, no Admin on it). */
+	unsharedRow: () =>
+		fixture({
+			levels: treeLevels(),
+			expanded: [RAIL.project],
+			switches: { things: "all" },
+			things: { [RAIL.project]: ready([thing(RAIL.plan, KINDS.document, "Release plan", null)]) },
+		}),
+	/**
+	 * Things on, a thing living here and one from above whose kinds ask a rung the reader lacks here (`places: false`:
+	 * every tick held, Admin on the one living here).
+	 */
+	unplacedRows: () =>
+		fixture({
+			levels: treeLevels(),
+			expanded: [RAIL.project],
+			switches: { things: "all" },
+			things: {
+				[RAIL.project]: ready([
+					thing(RAIL.plan, KINDS.document, "Release plan", null, { shares: true, places: false }),
+					thing(RAIL.anthropic, KINDS.provider, "Anthropic", RAIL.pi, { places: false }),
+				]),
+			},
 		}),
 	/** Things on, a thing kept from a config file (Move here: none offered on it). */
 	keptRow: () =>
 		fixture({
 			levels: treeLevels(),
 			expanded: [RAIL.project],
-			switches: { showThings: true },
+			switches: { things: "all" },
 			things: {
 				[RAIL.project]: ready([
 					thing(RAIL.plan, KINDS.document, "Release plan", null, {
@@ -290,7 +343,7 @@ export const railFixtures = {
 		fixture({
 			levels: treeLevels(),
 			expanded: [RAIL.project],
-			switches: { showThings: true },
+			switches: { things: "all" },
 			things: { [RAIL.project]: { kind: "loading" } },
 		}),
 	/** A plugin's section before Places, its own row look for boards, an action on sessions. */
@@ -358,16 +411,17 @@ export const FIXTURE_GROUPING: KindGrouping = kindGrouping({
 
 /** The coding plugin's own sections, as its web facet contributes them (their components stand-ins). */
 export const BUILT_IN_SECTIONS: readonly CodingRailSection[] = [
-	{ id: "pi.coding.pinned-section", order: 10, section: Stub },
-	{ id: "pi.coding.places", order: 50, section: Stub },
+	{ slot: "body", part: "pi.coding.pinned-section", order: 10, component: Stub },
+	{ slot: "body", part: "pi.coding.places", order: 50, component: Stub },
 ];
 
 /** A plugin's section, Projects and sessions, before Places, under its own title. */
 export const PROJECTS: CodingRailSection = {
-	id: "acme.pins.projects",
+	slot: "body",
+	part: "acme.pins.projects",
 	title: messages.message("rail"),
 	order: 20,
-	section: Stub,
+	component: Stub,
 };
 
 /** The mention types on the fixtures' page: workspaces, sessions and documents (no other thing kind is mentionable). */
@@ -484,7 +538,7 @@ function present(touchedAt: number): ChildRow["presence"] {
 		touchedAt: touchedAt as never,
 		attention: "none",
 		summary: null,
-		access: { private: false, count: 0 },
+		access: { private: false, count: 0, elevated: 0 },
 		marks: {},
 	};
 }
@@ -513,6 +567,7 @@ function thing(
 		blocked: null,
 		shares: false,
 		ticks: [],
+		places: true,
 		...over,
 	};
 }
@@ -531,6 +586,8 @@ type State = {
 	readonly pinned?: readonly WorkspaceId[];
 	readonly switches?: RailSwitches;
 	readonly things?: Readonly<Record<string, WholeHold<ManagedRow>>>;
+	/** The thing kinds with a view of their own (`RailInputs.hasViews`); none when left out. */
+	readonly viewed?: readonly KindName[];
 	readonly sections?: readonly CodingRailSection[];
 	readonly rows?: readonly CodingRailRow[];
 	readonly actions?: readonly RailAction[];
@@ -590,9 +647,8 @@ function fixture(state: State): RailFixture {
 	const act: RailActs = {
 		setSwitches: record("setSwitches"),
 		toggle: record("toggle"),
-		copyLink: record("copyLink"),
-		leave: (session, next) => {
-			calls.push({ act: "leave", arg: { session, next } });
+		leave: (session, place) => {
+			calls.push({ act: "leave", arg: { session, place } });
 		},
 	};
 	// The state's levels as the views would hold them: answered at once (one answer per level), nothing held.
@@ -636,7 +692,7 @@ function fixture(state: State): RailFixture {
 		links: { href: fixtureHref, open: record("open"), replace: record("open") },
 		source,
 		act,
-		// A Pi with no public origin: a drag carries the page's own address.
+		// A Pi with no public base: a drag carries the page's own address.
 		address: (href: string) => new URL(href, location.href).href,
 	} satisfies Partial<RailInputs>;
 	const inputs: RailFixture["inputs"] = {
@@ -648,7 +704,8 @@ function fixture(state: State): RailFixture {
 		mentionTypes: MENTION_TYPES,
 		thingName: (_kind, name) => name,
 		kindTitle: (kind) => kind,
-		switches: state.switches ?? { showThings: false },
+		hasViews: (kind) => state.viewed?.includes(kind) === true,
+		switches: state.switches ?? { things: "none" },
 		// The state as named: nothing selected, the named levels open as the address opened them.
 		state: {
 			useSelected: () => false,
@@ -672,6 +729,7 @@ const ON_ITS_WAY = { kind: "loading" } as const;
 export function fixtureHref(target: Target, to?: Destination): string {
 	const thing = target.kind === "thing" ? `/t/${target.thing}` : "";
 	const settings = to?.kind === "settings" ? "/settings" : "";
+	const piece = to?.kind === "piece" ? `/${to.piece.join("/")}` : "";
 	const app = to?.kind === "app" ? `?app=${to.app}` : `?from=${APPS.coding}`;
-	return `/at/w/${target.workspace}${thing}${settings}${app}`;
+	return `/at/w/${target.workspace}${thing}${settings}${piece}${app}`;
 }

@@ -4,13 +4,14 @@
 // the view's `seen` and put the view's unseen mark back); a move inside a view of a side entry with a tab per piece
 // focuses that piece's tab, the first one staying open; the pending tab opens in a step, the next pending one takes its
 // place in place while it is shown, and the person's keep (a change of the tree) keeps it, the next pending one then a
-// tab of its own; an entry picked from a group's "+" menu is placed from that group (one placed below under it), a
-// step, and with no group named (a phone's strip) where its placement says.
+// tab of its own; an entry picked from a group's "+" menu is placed from that group (from one without the transcript a tab of it), a
+// step, and with no group named (a phone's strip) where its placement says; on a phone closing the shown view shows the
+// view shown before it, not Chat, in place.
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/p4/v1";
-import { DESKTOP } from "@earendil-works/p4/v1/testing";
+import { DESKTOP, PHONE } from "@earendil-works/p4/v1/testing";
 import { type PageStandIns, pageStandIns } from "@earendil-works/p4/v1/testing/page";
 import { type SidePartToken, useHostedRoute } from "@earendil-works/p4/v1/web";
 import { groupOf, groupsOf, type PaneId } from "@earendil-works/p4/v1/web/layout";
@@ -210,15 +211,54 @@ describe("the area's moves", () => {
 		assert.deepEqual(moved, [{ piece: ["~side", X.part], how: "push" }], "a step");
 		assert.equal(groupsOf(stored.tree).length, 2, "split off beside");
 		assert.notEqual(groupOf(stored.tree, paneOfView(X))?.paneGroup, chat);
-		// Y is placed below; picked from X's group, it splits off under X's, not under the transcript.
+		// Y is placed below; picked from X's group, which has no transcript, it is a tab of X's.
 		act!.add({ kind: "part", part: Y.part }, groupOf(stored.tree, paneOfView(X))!.paneGroup);
 		await waitFor(() => assert.equal(focused, paneOfView(Y), "Y shown"));
 		assert.deepEqual(moved.at(-1), { piece: ["~side", Y.part], how: "push" }, "a step");
-		const right = stored.tree.kind === "split" ? stored.tree.children[1] : undefined;
 		assert.deepEqual(
-			right?.kind === "split" && [right.direction, groupsOf(right).map((group) => group.tabs)],
-			["column", [[paneOfView(X)], [paneOfView(Y)]]],
-			"under the picked group",
+			groupsOf(stored.tree).map((group) => group.tabs),
+			[[TRANSCRIPT], [paneOfView(X), paneOfView(Y)]],
+			"a tab of the picked group",
 		);
+	});
+
+	it("shows the view shown before on a phone when the shown view closes, in place", async () => {
+		stored = FRESH_AREA;
+		page = await pageStandIns({ viewport: PHONE }, context);
+		let act: AreaActions | undefined;
+		let side: SessionSide | undefined;
+		let focused = "";
+		const moved: { readonly piece: readonly string[]; readonly how: "push" | "replace" }[] = [];
+		function AreaAt() {
+			const [piece, setPiece] = useState<readonly string[]>([]);
+			const route = useHostedRoute(codingRoute, piece, (next, how) => {
+				moved.push({ piece: next, how });
+				setPiece(next);
+			});
+			const [grid, setGrid] = useState(FRESH_AREA);
+			const moves = useAreaMoves(route, ENTRIES, [
+				grid,
+				(next) => {
+					stored = next;
+					setGrid(next);
+				},
+			]);
+			act = moves.act;
+			side = moves.side;
+			focused = moves.focused;
+			return null;
+		}
+		page.render(<AreaAt />);
+		await waitFor(() => assert.ok(act !== undefined, "the area drawn"));
+		// From Chat to X (a step), then a preview of Z from X (a replace between two views).
+		act!.add({ kind: "part", part: X.part });
+		await waitFor(() => assert.equal(focused, paneOfView(X), "X shown"));
+		side!.open(Z_TOKEN, "a", { pending: true });
+		const a = { ...Z, piece: ["a"] };
+		await waitFor(() => assert.equal(focused, paneOfView(a), "the preview shown"));
+		act!.close([paneOfView(a)]);
+		await waitFor(() => assert.equal(focused, paneOfView(X), "X again, not Chat"));
+		assert.deepEqual(moved.at(-1), { piece: ["~side", X.part], how: "replace" }, "in place");
+		assert.equal(stored.views[paneOfView(a)], undefined, "the preview closed");
 	});
 });

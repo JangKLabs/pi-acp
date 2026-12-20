@@ -33,6 +33,8 @@ const EXEMPT: Readonly<Record<string, string>> = {
 	useMakeState: "answers nothing",
 	useMentionSearch: "answers nothing",
 	usePageCommands: "answers nothing",
+	usePhoneNavigation: "answers nothing",
+	useTitleRowRegion: "answers nothing",
 	useWarmCodeColors: "answers nothing",
 };
 
@@ -121,7 +123,7 @@ describe("the page hooks' identity", { skip: BROWSER_SKIP }, () => {
 			w,
 			`/w/${w.pi}/${w.team}/t/${bell}`,
 			{ view: "p4-test-hooks-probe.bell", w: w.team, t: bell },
-			// `usePublicHref` once `PublicOrigin` answered: the function, the same while the origin is.
+			// `usePublicHref` once `PublicBase` answered: the function, the same while the origin is.
 			{
 				usePageView: "target",
 				useThing: "ready",
@@ -246,6 +248,7 @@ describe("the page hooks' identity, the owner's", { skip: BROWSER_SKIP }, () => 
 				useSelection: "ready",
 				useSessionAgent: "ready",
 				useMainConversation: "ready",
+				usePaneConversations: "ready",
 				useConversationLocation: "ready",
 				usePersonRoles: "ready",
 				usePrivatePreview: "ready",

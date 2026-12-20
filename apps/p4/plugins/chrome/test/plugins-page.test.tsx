@@ -15,7 +15,8 @@
 // the rows grouped by where they come from (Earendil, Installed, Yours), a free switch turning at once while its call
 // is out ("Turning off…"), a required row without a switch (a link to its view), a locked one disabled with what locks
 // it, a switch's ⋯ opening its view; a switch others need asks once (checked: them too, unchecked: the plugin alone,
-// `others: "leave"`), Back closing the question; a refusal's words in the row's line.
+// `others: "leave"`), Back closing the question; a refusal's words in the row's line. A plugin's page errors: counted on
+// its row's line (its state loaded), listed on its view, the newest first.
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -24,6 +25,7 @@ import {
 	constant,
 	BACKGROUND_CONTEXT as context,
 	defineFacet,
+	type PageError,
 	type PluginMarks,
 	type PluginOrigin,
 	type PluginPath,
@@ -39,6 +41,7 @@ import {
 	type ApplyChange,
 	ControlPlugins,
 	FailingOrder,
+	PageErrorOrder,
 	type PluginDetails,
 	type PluginEntry,
 	PluginEntryOrder,
@@ -119,6 +122,24 @@ function Page() {
 /** The list's address. */
 const LIST = pluginsPath({ kind: "list" });
 
+/** Error `id` pages hit in plugin `plugin` (`null`: the page's own), at `web.tsx:<id>:5`, three times in two pages. */
+const pageError = (id: number, plugin: string | null): PageError => ({
+	id,
+	plugin: plugin === null ? null : ids.pluginPath(plugin),
+	kind: "render",
+	message: `TypeError: broken ${id}`,
+	where: `web.tsx:${id}:5`,
+	component: "Row",
+	stack: [`at Row (${plugin}/web.tsx:${id}:5)`],
+	count: 3,
+	pages: 2,
+	first: ids.epochMs(1_000),
+	last: ids.epochMs(2_000),
+	by: { kind: "person", person: ids.person("ann") },
+	name: "Ann",
+	owner: true,
+});
+
 /** A plugin from `origin` with a manifest (name `acme.<folder>`, title `title`) and switch `current`. */
 const listed = (
 	folder: string,
@@ -167,6 +188,7 @@ describe("the owner's Plugins page", () => {
 	const plugins = standInRows("plugins", PluginEntryOrder, []);
 	const problems = standInRows("problems", ProblemOrder, []);
 	const failing = standInRows("failing", FailingOrder, []);
+	const pageErrors = standInRows("page-errors", PageErrorOrder, []);
 	const status = standInValue<PluginsStatus>({ kind: "changed", count: 1 });
 	const marks = standInValue<PluginMarks>(MARKS);
 	const policy = standInValue<PluginsPolicy>(NO_POLICY);
@@ -193,6 +215,7 @@ describe("the owner's Plugins page", () => {
 	let answer: (request: SwitchRequest) => Promise<SwitchedAnswer> = async () => DELIVERED;
 
 	beforeEach(() => {
+		pageErrors.set([]);
 		status.set({ kind: "changed", count: 1 });
 		plugins.set([row("notes"), row("polls"), row("team/notes", { kind: "loaded" }, "/p4/plugins", "Notes")]);
 		marks.set(MARKS);
@@ -224,6 +247,7 @@ describe("the owner's Plugins page", () => {
 							plugins: listed.value,
 							problems: problems.list(self, "problems").value,
 							failing: failing.list(self, "failing").value,
+							pageErrors: pageErrors.list(self, "page-errors").value,
 							marks: marks.watch(self),
 							toApply: toApply.watch(self),
 							lastApply: constant(null),
@@ -301,7 +325,7 @@ describe("the owner's Plugins page", () => {
 						),
 					},
 				],
-				serve: [plugins, problems, failing, served],
+				serve: [plugins, problems, failing, pageErrors, served],
 				address,
 				viewport,
 			},
@@ -511,13 +535,42 @@ describe("the owner's Plugins page", () => {
 			assert.deepEqual(page.errors, []);
 		});
 
-	// Opus, post-landing review of 1c-3a: on a phone's home screen the app had no way out.
-	it("goes up from the list to Home, a link, at both widths", async () => {
+	it("counts a plugin's page errors on its row, its state loaded, and lists them on its view, the newest first", async () => {
+		plugins.set([named("polls", "acme.polls")]);
+		pageErrors.set([pageError(1, "polls"), pageError(2, "polls"), pageError(3, null)]);
+		const page = await open();
+		await waitFor(() =>
+			assert.equal(
+				document.querySelector('[data-chrome-plugin="polls"]')?.getAttribute("data-chrome-plugin-page-errors"),
+				"2",
+			),
+		);
+		const listedRow = document.querySelector('[data-chrome-plugin="polls"]');
+		assert.equal(listedRow?.getAttribute("data-chrome-plugin-state"), "loaded", "it runs");
+		assert.ok(listedRow?.closest("li")?.textContent?.includes("2 page errors"));
+		await page.user.click(listedRow!.closest("li")!.querySelector("a")!);
+		await waitFor(() => assert.ok(document.querySelector("[data-chrome-plugin-page-errors]") !== null));
+		assert.deepEqual(
+			[...document.querySelectorAll("[data-chrome-plugin-page-error]")].map((each) =>
+				each.getAttribute("data-chrome-plugin-page-error"),
+			),
+			["2", "1"],
+		);
+		const newest = document.querySelector('[data-chrome-plugin-page-error="2"]')?.textContent ?? "";
+		assert.ok(newest.includes("Row · web.tsx:2:5"), newest);
+		assert.ok(newest.includes("3 times in 2 pages"), newest);
+		assert.ok(newest.includes("From Ann (owner)"), newest);
+		assert.ok(newest.includes("at Row (polls/web.tsx:2:5)"), newest);
+		assert.deepEqual(page.errors, []);
+	});
+
+	// Mario: "‹ Home" took a person who came from a session to Home. Back goes where they came from, and the frame's
+	// menu (the corner's, a phone's ☰) offers Home at both widths, also in an app on a phone's home screen.
+	it("has no way up of its own from the list, at both widths", async () => {
 		for (const viewport of [DESKTOP, PHONE]) {
 			const shown = await open(LIST, viewport);
 			await waitFor(() => assert.ok(document.querySelector("[data-chrome-plugins-list]") !== null));
-			assert.equal(document.querySelector("[data-chrome-plugin-up]")?.getAttribute("href"), "/");
-			assert.equal(document.querySelector("[data-chrome-plugin-up]")?.textContent, "Home");
+			assert.ok(document.querySelector("[data-chrome-plugin-up]") === null);
 			assert.deepEqual(shown.errors, []);
 			page = undefined;
 			await shown.close(context);
@@ -1128,6 +1181,7 @@ describe("the owner's Plugins page", () => {
 				assert.ok(found !== null, "the free plugin's switch in its view");
 				return found;
 			});
+			assert.equal(turning.closest("li")?.textContent, "Enabled", "the header alone describes the plugin");
 			await page.user.click(turning);
 			await waitFor(() => assert.deepEqual(sent, [{ plugins: ["acme.polls"], on: false }], "turned from its view"));
 			assert.deepEqual(page.errors, []);

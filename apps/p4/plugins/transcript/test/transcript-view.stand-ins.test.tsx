@@ -4,7 +4,8 @@
 // missing conversation said; each message by its sender (the reader's at the end named You, anyone else's at the start
 // under its sender line, a subagent's and another agent's after a robot, the sender block never shown); another
 // plugin's message Someone's, committed and queued; one Queued note on each run of one sender queued the same way; a
-// finished answer an article of its own, its foot Copy, Quote, then its time; the loading skeleton of question bubbles
+// finished answer an article of its own, its foot Copy, Quote, then its time (a plugin's `AnswerFoot` the whole row,
+// drawn from the data and the copy piece); the loading skeleton of question bubbles
 // and answer lines; a quote as a short reference in plain text, the code after it the author's; the sender line of each
 // kind of sender; a failed answer a notice, never an alert; an empty conversation its start; a reference in another
 // block resolved on commit and on reopening; a compaction one marker breathing while it runs (its Cancel for a reader
@@ -22,6 +23,7 @@ import { ids, PHONE } from "@earendil-works/p4/v1/testing";
 import type { StandInAnswers } from "@earendil-works/p4/v1/testing/page";
 import { waitFor } from "@testing-library/dom";
 import type { ConversationTick } from "../../../test/conversation-stand-in.ts";
+import answerFootReplaced from "../../../test/plugins/transcript-answer-foot-replaced/web.tsx";
 import type { ProbeWrites } from "../../../test/plugins/transcript-probe/writes.ts";
 import {
 	party,
@@ -194,6 +196,11 @@ function userRows(): { align: string | null; label: string | null; sender: strin
 	}));
 }
 
+/** The note in message `row`'s bubble (a queued run's), or `null`. */
+function noteOf(row: Element | undefined): string | null {
+	return row?.querySelector("[data-transcript-note]")?.textContent ?? null;
+}
+
 describe("the transcript on page stand-ins", () => {
 	// Opus, round 1 (must 1): drawn without a composer, the transcript let go of the view after every render and lost
 	// the live change committed with a new entry.
@@ -349,7 +356,7 @@ describe("the transcript on page stand-ins", () => {
 			"each by its author, from the harness's record",
 		);
 		assert.ok(
-			[...document.querySelectorAll("[data-transcript-user]")].at(-1)?.textContent?.includes("Queued"),
+			noteOf([...document.querySelectorAll("[data-transcript-user]")].at(-1))?.includes("Queued"),
 			"the queued one with its note",
 		);
 		assert.deepEqual(w!.page.errors, []);
@@ -367,9 +374,7 @@ describe("the transcript on page stand-ins", () => {
 		const rows = () =>
 			[...document.querySelectorAll("[data-transcript-user]")].map((row) => ({
 				said: [...row.querySelectorAll("p")].map((p) => p.textContent).join(" "),
-				note:
-					[...row.children].find((e) => /Queued/.test(e.textContent ?? "") && e.querySelector("p") === null)
-						?.textContent ?? null,
+				note: noteOf(row),
 				align: row.getAttribute("data-align"),
 			}));
 		// Once the page knows its reader (`Me`): before, every person's message is the reader's.
@@ -381,7 +386,7 @@ describe("the transcript on page stand-ins", () => {
 				{ said: "Leo two", note: "Queued (follow-up)", align: "start" },
 				{ said: "mine", note: "Queued (follow-up)", align: "end" },
 			],
-			"a note at the end of each sender's run",
+			"a note on the last of each sender's run",
 		);
 		assert.deepEqual(w!.page.errors, []);
 	});
@@ -408,6 +413,29 @@ describe("the transcript on page stand-ins", () => {
 		);
 		assert.match(time?.textContent ?? "", /^\d{2}:\d{2}$/);
 		assert.deepEqual(w!.page.errors, []);
+	});
+
+	it("draws a plugin's answer foot where it replaces AnswerFoot: the row its own, from the data and the copy piece", async () => {
+		w = await transcriptWorld(
+			{
+				sessions: [{ session: deploy, name: "Deploy fix" }],
+				query: `?session=${deploy}`,
+				facets: [{ name: "transcript-answer-foot-replaced", facet: answerFootReplaced }],
+			},
+			context,
+		);
+		await probe().stream({ text: "Both builds pass now.", deltas: 1 }, context);
+		w.show();
+		const foot = await present('[data-transcript-answer="final"] [data-test-my-foot]');
+		assert.equal(foot.dataset.testMarkdown, "Both builds pass now.");
+		assert.equal(foot.dataset.testQuotes, "yes", "the host quotes: the plugin may offer it");
+		assert.deepEqual(
+			[...foot.querySelectorAll("button, time")].map((e) => e.getAttribute("aria-label") ?? "time"),
+			["Copy answer", "time"],
+			"Copy, then the time, no Quote",
+		);
+		assert.ok(document.querySelector("[data-transcript-answer-foot]") === null, "the built-in foot replaced");
+		assert.deepEqual(w.page.errors, []);
 	});
 
 	it("while a conversation loads, a progress bar of question bubbles and answer lines", async () => {

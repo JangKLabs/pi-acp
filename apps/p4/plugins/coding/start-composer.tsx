@@ -5,38 +5,39 @@
 // sessions Private, else no `shared`, so the server takes the real nearest Defaults'. Never `shared: true`: unreadable,
 // refused or since changed Defaults would turn it into sharing against them.
 //
-// Once its session is made, the first message is the page's to send (`first-sends.tsx`): the person may leave the screen
-// meanwhile, and the message still goes; the session opens only while the screen still shows. Leaving before the
-// session is made gives the message back, nothing made. The session it opens shows in the rail: every level of its path
-// opens, also one the person folded (`startedIn`).
-//
-// One session per start, no empty leftovers: a message that failed after its session was made, sent again at the same
-// place, goes into that session (kept for the page's life, so the screen closing keeps it); a new one is made only once
-// that one takes no message from the reader. Several sends may be on their way at once. A chip naming another place
-// moves nothing (the agent moves itself if asked). Keyed by its place, so a host moving it to another place starts it
-// afresh.
+// Once its session is made, the send hands the message over to it (`HandOver`) and the session opens at once, while the
+// screen still shows: the page sends the message from then on, shown in the session's transcript while on its way, and
+// a failure puts it back into that session's composer, the person there already. Leaving before the session is made
+// gives the message back, nothing made. The session it opens shows in the rail: every level of its path opens, also
+// one the person folded (`startedIn`). Several sends may be on their way at once. A chip naming another place moves
+// nothing (the agent moves itself if asked). Keyed by its place, so a host moving it to another place starts it afresh.
 //
 // It is a drop zone (`AttachDrop`) from its mark to its field, as a session's conversation is. Files attach before the
-// first send as pending chips, nothing uploaded while the place or the location may still change; once the session is
-// made and its conversation held with Send, they upload into the new session's uploads folder (`FilesAtSend`) and the
-// message goes with them. Their failing fails the first message as any failure after the make.
+// first send as pending chips, nothing uploaded while the place or the location may still change; handed over with the
+// message, they upload into the new session's uploads folder while its worker starts, and the message goes once they
+// landed.
 //
 // With no model to start with, the person still types: Send keeps the message and only then shows the first-login ask
 // (`FirstLogin`), as a card above the composer, to sign in and send again.
+//
+// Where the reader's role makes no session (a guest of a place below, a Viewer), the screen says so instead of the
+// question and the composer (`NoStart`): why, and what to do instead; Where's place picker stays only where they may
+// start one somewhere else at or below the rail's root. Where they may start one nowhere, the rail's root opens the
+// first of their places instead (a guest of one session lands in it).
 
-import { Heading, Notice } from "@earendil-works/elanor-react";
+import { Heading, Text } from "@earendil-works/elanor-react";
 import {
 	awaitWithContext,
 	type Context,
 	type Makes,
 	mayMake,
-	type SessionId,
+	type RolePlaceRow,
 	sessionOf,
 	type Workspace,
 	type WorkspaceId,
 	withAbortSignal,
 } from "@earendil-works/p4/v1";
-import type { Location, ModelChoice } from "@earendil-works/p4/v1/harness";
+import type { ModelChoice } from "@earendil-works/p4/v1/harness";
 import {
 	type LocationChoice,
 	type LocationChoiceOrNull,
@@ -48,11 +49,10 @@ import {
 	type Held,
 	type Hold,
 	PiMark,
-	plugin,
 	useHost,
 	useLinks,
 	useMessages,
-	usePageSlot,
+	useRolePlaces,
 	useWatch,
 	useWorkspace,
 } from "@earendil-works/p4/v1/web";
@@ -68,42 +68,33 @@ import {
 	MakeDefaultCommand,
 	type NearestDefaults,
 	useNearestDefaults,
-	useSessionAgent,
 } from "@earendil-works/p4/v1/web/sessions";
 import {
 	AttachDrop,
 	Composer,
 	type ComposerHandle,
-	type FilesAtSend,
+	type HandOver,
 	type SendHow,
 	TranscriptColumn,
 } from "@earendil-works/p4/v1/web/transcript";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import styles from "./coding.module.css";
 import type { StartComposerProps } from "./contract.web.ts";
-import { sendFirst } from "./first-sends.tsx";
 import { messages } from "./messages.ts";
+import { PlacePicker } from "./place-picker.tsx";
 import { useRailRoot, useStartPlace } from "./rail-data.tsx";
 import { startedIn } from "./rail-folds.ts";
 import { type StartLocation, type StartPicks, StartWhere } from "./start-where.tsx";
 
 /**
- * The session the last first message that failed made, and the place it was made at, per start screen's place (see
- * the file's head): page state, so a start screen closed while the message failed and opened again keeps it.
- */
-const Retry = plugin("pi.coding").pageSlot<{ readonly session: SessionId; readonly at: WorkspaceId } | undefined>(
-	"start-retry",
-	{ initial: undefined },
-);
-
-/**
  * What a send starts the session with, as a render knows it: still loading (the place, its rights, its Defaults or the
- * models it gets), refused (the place can't be reached or makes no session for the reader, its Defaults failed), or
- * ready with the place's Make, the model shown and the location picked.
+ * models it gets), refused by the reader's role (the place can't be reached or makes no session for them), refused
+ * by an error (its Defaults or its models failed or refused), or ready with the place's Make, the model shown and the
+ * location picked.
  */
 type StartState =
 	| { readonly kind: "waiting" }
-	| { readonly kind: "refused"; readonly error: string }
+	| { readonly kind: "refused"; readonly why: "role" | "error"; readonly error: string }
 	| {
 			readonly kind: "ready";
 			readonly where: WorkspaceId;
@@ -112,37 +103,7 @@ type StartState =
 			readonly location: LocationChoiceOrNull | undefined;
 			/** The Defaults the person reads keep sessions Private. */
 			readonly private: boolean;
-			/**
-			 * The session a failed first message made here, which the send goes into (one session per start): its
-			 * location the one above.
-			 */
-			readonly kept: SessionId | undefined;
 	  };
-
-/**
- * The session a failed first message made at the chosen place, kept for the next send (see the file's head): none,
- * its location loading, ready (shown read only: the next send goes there, a session made in its stead too), or its
- * read failed. A kept session known gone is let go (the picker comes back).
- */
-type Kept =
-	| { readonly kind: "none" }
-	| { readonly kind: "loading" }
-	| { readonly kind: "ready"; readonly session: SessionId; readonly location: Location | null }
-	| { readonly kind: "failed"; readonly error: string };
-
-/** How the kept session's agent thing reads (`KeptRead`'s report), for `session`. */
-type KeptReport = {
-	readonly session: SessionId;
-	readonly read:
-		| { readonly kind: "loading" }
-		| { readonly kind: "ready"; readonly location: Location | null }
-		| { readonly kind: "gone" }
-		| { readonly kind: "failed"; readonly error: string };
-};
-
-const NO_KEPT: Kept = { kind: "none" };
-
-const KEPT_LOADING: Kept = { kind: "loading" };
 
 /** What Make gives on the place's hold. */
 type MakeTick = NonNullable<Held<typeof Workspace, readonly []>["can"]["make"]>;
@@ -184,29 +145,20 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 	// session there; another place starts again from its own.
 	const [picked, setPicked] = useState<{ readonly at: WorkspaceId; readonly location: LocationChoice }>();
 	const location = picked?.at === where ? picked.location : undefined;
-	// The session a failed first message made here, which the next send goes into (its location shown, read only).
-	const [tried, setTried] = usePageSlot(Retry, place);
-	const keptSession = tried?.at === where ? tried.session : undefined;
-	const [keptReport, setKeptReport] = useState<KeptReport>();
-	const kept = keptOf(keptSession, keptReport);
-	// Known gone: let go, so the picker comes back and the next send makes a session where it shows.
-	const gone = keptReport?.session === keptSession && keptReport?.read.kind === "gone" ? keptSession : undefined;
-	useEffect(() => {
-		if (gone !== undefined) setTried((now) => (now?.session === gone ? undefined : now));
-	}, [gone, setTried]);
 	// Whether a send found no model: the first-login ask shows from then on.
 	const [askedModel, setAskedModel] = useState(false);
 	const screen = useScreen();
 	const host = useHost();
 	const links = useLinks();
-	const start = startState(held, makes, nearest, offered, kept, t("cantStartHere"), {
+	const start = startState(held, makes, nearest, offered, t("cantStartHere"), {
 		where,
 		model: shownModel,
 		location,
 	});
 	const whenKnown = useWhenKnown(start.kind === "waiting" ? undefined : start);
-	// A session not made yet has no run to steer or wait for, nor people to chat with: `how` means nothing here.
-	const send = async (parts: readonly SendPart[], _how: SendHow, context: Context, files?: FilesAtSend) => {
+	// A session not made yet has no run to steer or wait for, nor people to chat with: `how` means nothing here. The
+	// composer hands the message itself over (`handOver`, always given outside a session): `parts` go unread.
+	const send = async (_parts: readonly SendPart[], _how: SendHow, context: Context, handOver?: HandOver) => {
 		// The place of this send, as the person saw it when sending; the screen it was sent from.
 		const asked = where;
 		const closing = screen.current.signal;
@@ -222,9 +174,6 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 			setAskedModel(true);
 			throw new Error(t("chooseModelFirst"));
 		}
-		// Tried again here: into the session the failed try made, while it takes the reader's messages; else a session
-		// is made where the screen shows (the kept one's location while it was kept).
-		if (known.kept !== undefined && (await deliver(known.kept, known.where, parts, files, closing, context))) return;
 		const { workspace } = await known.make.makeWorkspace(
 			{
 				kind: SessionWorkspace.name,
@@ -243,48 +192,27 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 			},
 			context,
 		);
-		// The message goes into it whether the screen still shows or not (`sendFirst`).
-		if (!(await deliver(sessionOf(workspace), known.where, parts, files, closing, context)))
-			throw new Error(t("firstNotSent"));
-	};
-	// Sends `parts` as session `session`'s first message (made at `at`) through the page, keeping the session for a
-	// retry if it fails: whether it went (`false`: the session takes no message from the reader); throws why it failed.
-	// The screen closing meanwhile ends nothing: once sent, the session opens only while the screen still shows
-	// (`closing` not aborted).
-	const deliver = async (
-		session: SessionId,
-		at: WorkspaceId,
-		parts: readonly SendPart[],
-		files: FilesAtSend | undefined,
-		closing: AbortSignal,
-		context: Context,
-	) => {
-		const outcome = await sendFirst({ session, parts, files, context, notSent: t("firstNotSent") }, host);
-		setTried(outcome.kind === "failed" ? { session, at } : undefined);
-		if (outcome.kind === "failed") throw outcome.error;
-		if (outcome.kind === "sent" && !closing.aborted) {
-			if (onStarted === undefined) {
-				startedIn(root, session, host);
-				links.open({ kind: "workspace", workspace: session });
-			} else onStarted(session);
-		}
-		return outcome.kind === "sent";
+		// The message goes into it whether the screen still shows or not; the session opens only while it does.
+		const session = sessionOf(workspace);
+		handOver?.(session);
+		if (closing.aborted) return;
+		if (onStarted === undefined) {
+			startedIn(root, session, host);
+			links.open({ kind: "workspace", workspace: session });
+		} else onStarted(session);
 	};
 	// The location shown: the person's pick here, else the Defaults' (`null`: a scratch folder on This device).
 	const shownLocation = location === undefined ? defaults?.location : location;
 	// The folder the completions read there: a scratch folder has none yet (`null`: This device's home).
 	const shownFolder =
 		shownLocation?.kind === "folder" ? shownLocation.location : shownLocation === undefined ? undefined : null;
-	// Where it works, in the sentence: the kept session's location read only; else, once known, the place's default (a
-	// pick the same as it too) or the person's pick.
+	// Where it works, in the sentence, once known: the place's default (a pick the same as it too) or the person's pick.
 	const sentenceLocation: StartLocation | undefined =
-		kept.kind === "ready"
-			? { kind: "kept", value: kept.location }
-			: kept.kind !== "none" || shownLocation === undefined
-				? undefined
-				: location === undefined || sameChoice(location, defaults?.location ?? null)
-					? { kind: "default", value: shownLocation }
-					: { kind: "picked", value: shownLocation, preset: defaults?.location ?? null };
+		shownLocation === undefined
+			? undefined
+			: location === undefined || sameChoice(location, defaults?.location ?? null)
+				? { kind: "default", value: shownLocation }
+				: { kind: "picked", value: shownLocation, preset: defaults?.location ?? null };
 	// A place picked starts at its default location; a folder instead of a project is one at the rail's root.
 	const picks = useMemo<StartPicks>(
 		() => ({
@@ -316,20 +244,12 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 	const writes = useMemo(() => ({ workspace: where }), [where]);
 	// The composer's handle, for files dropped anywhere on the block.
 	const composer = useRef<ComposerHandle>(null);
-	const keptWords = t("sendsIntoKept");
-	// While a session made by a failed first message is kept for the retry: a state above the field, a warning without
-	// a × (the composer's `header`).
-	const keptReady = kept.kind === "ready";
-	const header = useMemo(
-		() =>
-			keptReady ? (
-				<Notice.Root data-composer-state="" live semantic="warning">
-					<Notice.Icon />
-					<Notice.Title>{keptWords}</Notice.Title>
-				</Notice.Root>
-			) : undefined,
-		[keptReady, keptWords],
-	);
+	if (start.kind === "refused" && start.why === "role")
+		return (
+			<TranscriptColumn>
+				<NoStart onWhere={picks.onWhere} root={root} where={where} />
+			</TranscriptColumn>
+		);
 	return (
 		<AttachDrop to={composer}>
 			<TranscriptColumn>
@@ -343,7 +263,6 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 						{/* One sentence, "Work in <folder>" or "Work on <place> in <folder>", wrapping between its parts. */}
 						<span className={styles.startPlaces} data-coding-start-places="">
 							<StartWhere location={sentenceLocation} onReset={reset} picks={picks} root={root} where={where} />
-							{keptSession === undefined ? null : <KeptRead onReport={setKeptReport} session={keptSession} />}
 						</span>
 						{/* Why no session starts at this place (Where stays, to pick another). */}
 						<ErrorLine text={start.kind === "refused" ? start.error : undefined} />
@@ -356,8 +275,7 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 					<Composer
 						draft={`start/${place}`}
 						footer={footer}
-						header={header}
-						location={kept.kind === "ready" ? kept.location : shownFolder}
+						location={shownFolder}
 						ref={composer}
 						send={send}
 						where={writes}
@@ -368,20 +286,76 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 	);
 }
 
-/** What `kept` (the slot's session here) is, by `report` (`KeptRead`'s, for that session only). */
-function keptOf(kept: SessionId | undefined, report: KeptReport | undefined): Kept {
-	if (kept === undefined) return NO_KEPT;
-	if (report?.session !== kept) return KEPT_LOADING;
-	switch (report.read.kind) {
-		case "ready":
-			return { kind: "ready", session: kept, location: report.read.location };
-		case "failed":
-			return { kind: "failed", error: report.read.error };
-		// Gone: let go by the effect at the owner, loading until then.
-		case "gone":
-		case "loading":
-			return KEPT_LOADING;
+/** What `makes` asks the places of: where a session may be made. */
+const MAKES_SESSION = { makes: SessionWorkspace } as const;
+
+/** Every place the reader has a role in, whatever they may make there. */
+const ANY_PLACE = {} as const;
+
+/**
+ * The start screen where the reader's role makes no session at `where` (see the file's head): the mark, why, and what
+ * to do instead; Where's place picker, `onWhere` its pick, only while they may start one somewhere at or below `root`.
+ * Where they may start one nowhere, the screen at the rail's root has nothing for them: it opens the first of their
+ * places below it instead (`firstPlace`), in place of this screen in the history, so Back doesn't come back to it.
+ */
+function NoStart({
+	root,
+	where,
+	onWhere,
+}: {
+	readonly root: WorkspaceId;
+	readonly where: WorkspaceId;
+	readonly onWhere: (place: WorkspaceId) => void;
+}) {
+	const { t } = useMessages(messages);
+	const places = useRolePlaces(root, MAKES_SESSION);
+	const elsewhere = places.kind === "ready" && places.rows.length > 0;
+	const nowhere = places.kind === "ready" && places.rows.length === 0;
+	const shared = useRolePlaces(root, ANY_PLACE);
+	const first = nowhere && where === root && shared.kind === "ready" ? firstPlace(shared.rows, root) : undefined;
+	const links = useLinks();
+	useEffect(() => {
+		if (first !== undefined) links.replace({ kind: "workspace", workspace: first });
+	}, [first, links]);
+	// Nothing drawn while it may still go on to a place: no explanation flashing before it.
+	const going = where === root && (places.kind === "loading" || (nowhere && shared.kind === "loading"));
+	if (going || first !== undefined) return null;
+	return (
+		<div className={styles.startComposer} data-coding-start-denied="">
+			<div className={styles.startHead}>
+				<PiMark size={52} />
+				<Heading level={2}>{t("cantStartTitle")}</Heading>
+				<Text className={`${styles.quiet} ${styles.startWhy}`} render={<p />}>
+					{t("cantStartWhy")}
+				</Text>
+				{elsewhere ? (
+					<>
+						<Text className={`${styles.quiet} ${styles.startWhy}`} render={<p />}>
+							{t("cantStartElsewhere")}
+						</Text>
+						<PlacePicker label={t("choosePlace")} onChange={onWhere} root={root} value={where} />
+					</>
+				) : null}
+			</div>
+		</div>
+	);
+}
+
+/**
+ * The first of `rows` (places with a role, as `RolePlaces` has them) below `root`, among the topmost ones (a place
+ * inside another of them left out: a project shared whole opens as the project), by their path's names; none without
+ * one.
+ */
+function firstPlace(rows: readonly RolePlaceRow[], root: WorkspaceId): WorkspaceId | undefined {
+	const below = new Set(rows.filter((row) => row.workspace !== root).map((row) => row.workspace));
+	let first: { readonly workspace: WorkspaceId; readonly key: string } | undefined;
+	for (const row of rows) {
+		if (!below.has(row.workspace)) continue;
+		if (row.path.some((step) => step.workspace !== row.workspace && below.has(step.workspace))) continue;
+		const key = row.path.map((step) => step.name).join(" › ");
+		if (first === undefined || key.localeCompare(first.key) < 0) first = { workspace: row.workspace, key };
 	}
+	return first?.workspace;
 }
 
 /** Whether location choices `a` and `b` are the same (`null`: a scratch folder on This device), field by field. */
@@ -391,7 +365,7 @@ function sameChoice(a: LocationChoiceOrNull, b: LocationChoiceOrNull): boolean {
 	return b.kind === "folder" && a.location.machine === b.location.machine && a.location.folder === b.location.folder;
 }
 
-/** The screen's life, one controller per mount: aborted once it closes (see `send` and `deliver`). */
+/** The screen's life, one controller per mount: aborted once it closes (see `send`). */
 function useScreen(): RefObject<AbortController> {
 	const screen = useRef(BEFORE_MOUNT);
 	useEffect(() => {
@@ -405,49 +379,16 @@ function useScreen(): RefObject<AbortController> {
 /** What the screen is before its first commit: never aborted (no send starts before it). */
 const BEFORE_MOUNT = new AbortController();
 
-/** Reads where the kept session `session` works, reporting how its agent thing reads to `onReport`. */
-function KeptRead({
-	session,
-	onReport,
-}: {
-	readonly session: SessionId;
-	readonly onReport: (report: KeptReport) => void;
-}) {
-	const agent = useSessionAgent(session, LOCATION);
-	const kind = agent.kind;
-	const location = agent.kind === "ready" ? agent.held.data.location : undefined;
-	const error = agent.kind === "failed" ? agent.error : undefined;
-	useEffect(() => {
-		switch (kind) {
-			case "unavailable":
-				return onReport({ session, read: { kind: "gone" } });
-			case "loading":
-				return onReport({ session, read: { kind: "loading" } });
-			// `error` and `location` are read for these kinds just above: the effect takes them as plain values.
-			case "failed":
-				return onReport({ session, read: { kind: "failed", error: error as string } });
-			case "ready":
-				return onReport({ session, read: { kind: "ready", location: location as Location | null } });
-		}
-	}, [session, kind, location, error, onReport]);
-	return null;
-}
-
-/** What the kept session's agent thing is read for. */
-const LOCATION = ["location"] as const;
-
 /**
  * What a send at `where` starts with (see `StartState`): a place refused, failed or making no session for the reader
  * refuses at once, whatever still loads; failed Defaults refuse (their privacy and model are unknown), and so do models
- * refused or failed (nothing would answer), and a kept session whose read failed; else it waits for what still loads
- * (a kept session's location too: never a send to a location not shown).
+ * refused or failed (nothing would answer); else it waits for what still loads.
  */
 function startState(
 	held: Hold<typeof Workspace, readonly []>,
 	makes: Makes | undefined,
 	nearest: NearestDefaults,
 	offered: SessionModelsHold,
-	kept: Kept,
 	cantStart: string,
 	chosen: {
 		readonly where: WorkspaceId;
@@ -457,31 +398,27 @@ function startState(
 ): StartState {
 	switch (held.kind) {
 		case "unavailable":
-			return { kind: "refused", error: held.why ?? cantStart };
+			return { kind: "refused", why: "role", error: held.why ?? cantStart };
 		case "failed":
-			return { kind: "refused", error: held.error };
+			return refusedBy(held.error);
 		case "loading":
-			return nearest.kind === "failed" ? { kind: "refused", error: nearest.error } : WAITING;
+			return nearest.kind === "failed" ? refusedBy(nearest.error) : WAITING;
 	}
 	const { make, present } = held.held.can;
-	if (make === undefined || present === undefined) return { kind: "refused", error: cantStart };
-	if (makes !== undefined && !mayMake(makes, SessionWorkspace)) return { kind: "refused", error: cantStart };
-	if (nearest.kind === "failed") return { kind: "refused", error: nearest.error };
+	const role: StartState = { kind: "refused", why: "role", error: cantStart };
+	if (make === undefined || present === undefined) return role;
+	if (makes !== undefined && !mayMake(makes, SessionWorkspace)) return role;
+	if (nearest.kind === "failed") return refusedBy(nearest.error);
 	// The models refused or failed: no model to answer the first message, said rather than waited for.
-	if (offered.kind === "failed") return { kind: "refused", error: offered.error };
-	if (offered.kind === "unavailable") return { kind: "refused", error: offered.why };
-	if (kept.kind === "failed") return { kind: "refused", error: kept.error };
-	if (makes === undefined || nearest.kind === "loading" || offered.kind === "loading" || kept.kind === "loading")
-		return WAITING;
-	// A session made in the kept one's stead works in its folder (none: the first choice).
-	const at =
-		kept.kind === "ready"
-			? {
-					kept: kept.session,
-					location: kept.location === null ? null : ({ kind: "folder", location: kept.location } as const),
-				}
-			: { kept: undefined };
-	return { kind: "ready", ...chosen, ...at, make, private: nearest.defaults?.shared === false };
+	if (offered.kind === "failed") return refusedBy(offered.error);
+	if (offered.kind === "unavailable") return refusedBy(offered.why);
+	if (makes === undefined || nearest.kind === "loading" || offered.kind === "loading") return WAITING;
+	return { kind: "ready", ...chosen, make, private: nearest.defaults?.shared === false };
+}
+
+/** A start refused by an error, `error` its words. */
+function refusedBy(error: string): StartState {
+	return { kind: "refused", why: "error", error };
 }
 
 /**

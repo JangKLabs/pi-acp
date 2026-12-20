@@ -28,11 +28,16 @@ export const catalog = {
 			"Diese Seite nutzt ihn: Sie funktioniert nicht mehr, sobald er sich ändert. Öffne den Pi unter dem neuen Namen.",
 		hostName: "Hostname",
 		save: "Speichern",
+		cancel: "Abbrechen",
 		others: (hosts: string) => `Andere Plugins erlauben: ${hosts}.`,
 		onlyLocal: "Anfragen an andere Hostnamen werden abgelehnt; localhost geht immer.",
 		notHost:
 			"Kein Hostname: Buchstaben, Ziffern, Punkte und Bindestriche, ein Port nach einem Doppelpunkt (example.com:8443).",
 		already: "Schon in der Liste.",
+		signInElsewhere: "Von einem anderen Gerät anmelden",
+		offerHost:
+			"Andere Geräte erreichen diesen Pi über einen Hostnamen, den ein Reverse Proxy oder Tunnel an ihn weiterleitet, sobald er hier eingetragen ist.",
+		offerOpen: "Hostnamen hinzufügen",
 		tooMany: "Höchstens 32 Hostnamen.",
 	} satisfies MessagesOf<typeof messages>,
 } satisfies Translation;

@@ -5,16 +5,19 @@
 // in a group split off right beside the transcript's (60/40 the first time); the pending tab (the next pending view in
 // its place, kept by the person's keep or an open kept, staying pending when the address focuses it, gone with its
 // close); a view open already stays; without the focus a new tab is active only in a group not focused, and unseen;
-// a view the person adds from a group's "+" menu placed from that group: below it, as a tab of the group right of it,
-// else split off to its right, that group then the last, grouped a tab of it),
+// a view the person adds from a group's "+" menu a tab of that group, a view beside making it the last; from the
+// transcript's group placed from it: below it, as a tab of the group right of it, else split off to its right, that
+// group then the last, grouped a tab of it),
 // what a drag changes (a view moved into another group makes it the last; the transcript moving doesn't; an edit
 // applied by id to the whole area, a view the layout hides kept, and the area itself for an edit that no longer fits),
-// what a close leaves (the transcript whole once the last view goes, the focus to the neighbour, a closed file's room
-// back to the transcript so Files keeps its width), the address's
-// focused view (opened, active, seen; the same area when nothing changes), each conversation's area under its own key
+// what a close leaves (the transcript whole once the last view goes, the focus to the neighbour where nothing was
+// focused, else back to the tab of its group focused last, else the pane focused last; a closed file's room back to the
+// transcript so Files keeps its width), the address's focused view (opened, active, seen, first of the panes focused
+// last; the same area when nothing changes), each conversation's area under its own key
 // (the main one's the key areas had before), a side entry with a tab per piece (a tab each, a piece open already its
 // own tab again), and the stored area read back (a trust boundary; an area stored with a conversation reads as main's,
-// a side entry's view stored without its tabs as one tab, an area stored before tabs and the pending view as it was).
+// a side entry's view stored without its tabs as one tab, an area stored before tabs, the pending view and the panes
+// focused last as it was).
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -192,18 +195,30 @@ describe("a side entry placed below the transcript", () => {
 });
 
 describe("a side entry added from a group's + menu", () => {
-	it("opens one placed below in a group split under the picked group, which keeps 65 % of the height", () => {
+	it("opens any placement as a tab of a picked group without the transcript, a view beside making it the last", () => {
 		const one = openView(FRESH_AREA, thing("plan"), FOCUSED);
 		const side = groupOfView(one, thing("plan"))!;
-		const grid = openView(one, part("terms"), { ...BELOW, group: side });
+		const terms = openView(one, part("terms"), { ...BELOW, group: side });
+		assert.equal(groupOfView(terms, part("terms")), side, "placed below: a tab of the picked group");
+		assert.equal(terms.lastThing, one.lastThing, "a view placed below is no view beside");
+		const grid = openView({ ...terms, lastThing: null }, part("other"), { ...FOCUSED, group: side });
+		assert.equal(groupsOf(grid.tree).length, 2, "no split");
+		assert.equal(groupOfView(grid, part("other")), side, "placed beside: a tab of the picked group");
+		assert.equal(groupOf(grid.tree, paneOfView(part("other")))?.active, paneOfView(part("other")), "shown");
+		assert.equal(grid.lastThing, side);
+	});
+
+	it("opens one placed below from the transcript's group in a group split under it, which keeps 65 % of the height", () => {
+		const one = openView(FRESH_AREA, thing("plan"), FOCUSED);
+		const transcript = groupOf(one.tree, TRANSCRIPT)!.paneGroup;
+		const grid = openView(one, part("terms"), { ...BELOW, group: transcript });
 		if (grid.tree.kind !== "split") return assert.fail("a split");
-		const column = grid.tree.children[1]!;
+		const column = grid.tree.children[0]!;
 		if (column.kind !== "split") return assert.fail("the picked group split");
 		assert.equal(column.direction, "column");
 		assert.deepEqual(
 			groupsOf(column).map((group) => group.tabs),
-			[[paneOfView(thing("plan"))], [paneOfView(part("terms"))]],
-			"under the plan, not under the transcript",
+			[[TRANSCRIPT], [paneOfView(part("terms"))]],
 		);
 		assert.deepEqual(column.sizes, [TRANSCRIPT_ABOVE_SHARE, 1 - TRANSCRIPT_ABOVE_SHARE]);
 		assert.equal(grid.lastThing, one.lastThing, "no group the next view beside joins");
@@ -220,31 +235,23 @@ describe("a side entry added from a group's + menu", () => {
 		assert.equal(grid.lastThing, side);
 	});
 
-	it("splits one placed beside off to the right of the picked group where none is right of it", () => {
+	it("splits one placed beside off to the right of the transcript's group where none is right of it", () => {
 		const transcript = groupOf(FRESH_AREA.tree, TRANSCRIPT)!.paneGroup;
-		const first = openView(FRESH_AREA, part("files"), { ...FOCUSED, group: transcript });
+		const grid = openView(FRESH_AREA, part("files"), { ...FOCUSED, group: transcript });
 		assert.deepEqual(
-			groupsOf(first.tree).map((group) => group.tabs),
+			groupsOf(grid.tree).map((group) => group.tabs),
 			[[TRANSCRIPT], [paneOfView(part("files"))]],
 			"split off right of Chat",
 		);
-		assert.deepEqual(first.tree.kind === "split" && first.tree.sizes, [TRANSCRIPT_SHARE, 1 - TRANSCRIPT_SHARE]);
-		const files = groupOfView(first, part("files"))!;
-		assert.equal(first.lastThing, files, "the new group took the last view");
-		const grid = openView(first, part("other"), { ...FOCUSED, group: files });
-		assert.deepEqual(
-			groupsOf(grid.tree).map((group) => group.tabs),
-			[[TRANSCRIPT], [paneOfView(part("files"))], [paneOfView(part("other"))]],
-			"right of Files, the rightmost",
-		);
-		assert.equal(grid.lastThing, groupOfView(grid, part("other")));
+		assert.deepEqual(grid.tree.kind === "split" && grid.tree.sizes, [TRANSCRIPT_SHARE, 1 - TRANSCRIPT_SHARE]);
+		assert.equal(grid.lastThing, groupOfView(grid, part("files")), "the new group took the last view");
 	});
 
-	it("opens one placed grouped as a tab of the picked group", () => {
+	it("opens one placed grouped from the transcript's group as a tab of it", () => {
 		const one = openView(FRESH_AREA, thing("plan"), FOCUSED);
-		const side = groupOfView(one, thing("plan"))!;
-		const grid = openView(one, each("file", ["a"]), { ...FOCUSED, placement: "grouped", group: side });
-		assert.equal(groupOfView(grid, each("file", ["a"])), side);
+		const transcript = groupOf(one.tree, TRANSCRIPT)!.paneGroup;
+		const grid = openView(one, each("file", ["a"]), { ...FOCUSED, placement: "grouped", group: transcript });
+		assert.equal(groupOfView(grid, each("file", ["a"])), transcript);
 	});
 
 	it("falls back to the placement rule for a group the tree no longer has", () => {
@@ -395,6 +402,31 @@ describe("closing views", () => {
 		assert.equal(last.focus, TRANSCRIPT);
 	});
 
+	it("gives the focus back to the tab of its group focused last, not its neighbour, the group showing it", () => {
+		const opened = [part("files"), thing("plan"), thing("notes")].reduce(
+			(grid, each) => openView(grid, each, FOCUSED),
+			FRESH_AREA,
+		);
+		// Files focused, then notes: plan, notes' neighbour, was never focused.
+		const grid = withFocused(withFocused(opened, view(part("files"))), view(thing("notes")));
+		const notes = paneOfView(thing("notes"));
+		const closed = closeViews(grid, [notes], notes);
+		assert.equal(closed.focus, paneOfView(part("files")), "the tab focused last, not the neighbour");
+		assert.equal(groupOf(closed.grid.tree, closed.focus)?.active, closed.focus, "its group shows it");
+		assert.deepEqual(closed.grid.recent, [paneOfView(part("files"))], "the closed view leaves the order");
+	});
+
+	it("gives the focus to the pane focused last once its group went, the first of the panes left", () => {
+		// The transcript and Y below it in one column, the plan right of them: the tree's order is transcript, Y, plan.
+		const opened = openView(openView(FRESH_AREA, thing("plan"), FOCUSED), part("y"), BELOW);
+		assert.deepEqual(panesOf(opened.tree), [TRANSCRIPT, paneOfView(part("y")), paneOfView(thing("plan"))]);
+		const plan = paneOfView(thing("plan"));
+		const grid = [view(part("y")), MAIN, view(thing("plan"))].reduce((now, focus) => withFocused(now, focus), opened);
+		const closed = closeViews(grid, [plan], plan);
+		assert.equal(closed.focus, TRANSCRIPT, "not Y, the plan's neighbour in the tree");
+		assert.deepEqual(closed.grid.recent, [TRANSCRIPT, paneOfView(part("y"))], "what a phone shows next first");
+	});
+
 	it("gives a closed file's room back to the transcript, Files keeping its width however often files open and close", () => {
 		const files = openView(FRESH_AREA, part("files"), FOCUSED);
 		let grid = files;
@@ -418,7 +450,10 @@ describe("the address's focused view", () => {
 		assert.equal(withFocused(focused, view(thing("plan"))), focused, "nothing to write");
 		const linked = withFocused(FRESH_AREA, view(thing("notes")));
 		assert.equal(groupOf(linked.tree, paneOfView(thing("notes")))?.active, paneOfView(thing("notes")));
-		assert.equal(withFocused(FRESH_AREA, MAIN), FRESH_AREA, "the transcript");
+		assert.deepEqual(withFocused(FRESH_AREA, MAIN).recent, [TRANSCRIPT], "the transcript focused");
+		const back = withFocused(withFocused(focused, MAIN), view(thing("plan")));
+		assert.deepEqual(back.recent, [paneOfView(thing("plan")), TRANSCRIPT], "each pane once, the last focused first");
+		assert.equal(withFocused(back, view(thing("plan"))), back, "focused last already: nothing to write");
 	});
 });
 
@@ -442,6 +477,12 @@ describe("the stored area read back", () => {
 			undefined,
 		);
 		assert.equal(parseAreaGrid({ ...stored, lastThing: "g7" })?.lastThing, null, "a last group the tree lacks");
+		const plan = paneOfView(thing("plan"));
+		assert.deepEqual(
+			parseAreaGrid({ ...stored, recent: [plan, "thing:gone", TRANSCRIPT, plan, 3] })?.recent,
+			[plan, TRANSCRIPT],
+			"the panes focused last: those in the tree, each once",
+		);
 		assert.deepEqual(parseAreaGrid({ ...stored, conversation: "7" }), grid, "stored with a conversation: main's");
 		assert.equal(parseAreaGrid("nonsense"), undefined);
 	});
@@ -480,5 +521,6 @@ describe("the stored area read back", () => {
 		});
 		assert.equal(read === undefined ? undefined : pendingOf(read), null, "nothing pending");
 		assert.equal(read?.lastThing, "g2");
+		assert.deepEqual(read?.recent, [], "no pane focused yet");
 	});
 });

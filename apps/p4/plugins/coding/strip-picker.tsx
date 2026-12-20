@@ -1,72 +1,111 @@
-// One phone strip action: a content-sized bottom sheet, owned by its trigger so it closes on widening or when the
-// last choice disappears. Unlike the full-screen SheetFrame, the sheet leaves the session in sight above its rows.
+// The phone's "+": side entries and the session's things in one scrollable sheet, then New… where the reader may make a
+// thing in the session.
 
-import { Drawer, IconButton, Stack } from "@earendil-works/elanor-react";
-import { CloseIcon, useMessages, useSheet } from "@earendil-works/p4/v1/web";
-import { CommandScopeProvider, useOverlayCommandScope } from "@earendil-works/p4/v1/web/kit";
-import type { ReactElement, ReactNode } from "react";
+import { IconButton } from "@earendil-works/elanor-react";
+import { AddIcon, ChoiceRow, ErrorLine, RowList, RowSheet, useKindIcon, useMessages } from "@earendil-works/p4/v1/web";
+import { useRef, useState } from "react";
+import { type AddChoices, hasUnopened, UnopenedDot } from "./add-view.tsx";
 import type { AddPick } from "./area-moves.ts";
 import { messages } from "./messages.ts";
 import styles from "./strip-picker.module.css";
 
-type Choices = (choose: (pick: AddPick) => void) => ReactNode;
-
-/** A strip button and its sheet of choices, handing a pick to the area without a desktop group. */
+/** The strip's action owns the sheet so it closes on widening or when the last choice disappears. */
 export function StripPicker({
-	title,
-	trigger,
+	entries,
+	things,
+	make,
 	onAdd,
-	children,
-}: {
-	readonly title: string;
-	readonly trigger: ReactElement;
+}: AddChoices & {
 	readonly onAdd: (pick: AddPick) => void;
-	readonly children: Choices;
 }) {
-	const sheet = useSheet();
-	function choose(pick: AddPick) {
-		// Close first: between views the area replaces the entry *under* the sheet. A placed frame never navigates.
-		sheet.close();
-		onAdd(pick);
-	}
+	const { t } = useMessages(messages);
+	const [open, setOpen] = useState(false);
+	// New… asked: the add sheet opens once this sheet ended, so it takes the history entry this one leaves.
+	const making = useRef(false);
+	const ended = () => {
+		setOpen(false);
+		if (!making.current || make === undefined) return;
+		making.current = false;
+		make();
+	};
 	return (
-		<Drawer.Root open={sheet.isOpen("pick")} onOpenChange={(open) => (open ? sheet.open("pick") : sheet.close())}>
-			<Drawer.Trigger aria-label={title} className={styles.action} render={trigger} />
-			<Drawer.Portal>
-				<Drawer.Backdrop />
-				<Drawer.Viewport>
-					<ChoicesSheet title={title} choose={choose}>
-						{children}
-					</ChoicesSheet>
-				</Drawer.Viewport>
-			</Drawer.Portal>
-		</Drawer.Root>
+		<>
+			<IconButton
+				aria-haspopup="dialog"
+				aria-label={t(hasUnopened(things) ? "addViewUnopened" : "addView")}
+				data-coding-add=""
+				onClick={() => setOpen(true)}
+			>
+				<AddIcon />
+				<UnopenedDot things={things} />
+			</IconButton>
+			{open && (
+				<RowSheet Icon={AddIcon} line={null} onClose={ended} title={t("add")}>
+					{({ close }) => (
+						<Choices
+							entries={entries}
+							things={things}
+							choose={(pick) => {
+								// Between views the area replaces the entry under the sheet, so close it first.
+								close();
+								onAdd(pick);
+							}}
+							make={
+								make === undefined
+									? undefined
+									: () => {
+											making.current = true;
+											close();
+										}
+							}
+						/>
+					)}
+				</RowSheet>
+			)}
+		</>
 	);
 }
 
-/** Only an open picker holds an overlay command scope and draws its rows. */
-function ChoicesSheet({
-	title,
+/** Build the list only while the sheet is open. */
+function Choices({
+	entries,
+	things,
+	make,
 	choose,
-	children,
-}: {
-	readonly title: string;
+}: AddChoices & {
 	readonly choose: (pick: AddPick) => void;
-	readonly children: Choices;
 }) {
 	const { t } = useMessages(messages);
-	const scope = useOverlayCommandScope();
+	const iconOf = useKindIcon();
+	const choices = things.kind === "ready" ? things.rows : [];
 	return (
-		<Drawer.Popup className={styles.sheet} ref={scope.ref}>
-			<Stack align="center" direction="row" gap="auto">
-				<Drawer.Title>{title}</Drawer.Title>
-				<Drawer.Close render={<IconButton aria-label={t("close")} className={styles.action} data-sheet-close="" />}>
-					<CloseIcon />
-				</Drawer.Close>
-			</Stack>
-			<div className={styles.choices}>
-				<CommandScopeProvider scope={scope}>{children(choose)}</CommandScopeProvider>
-			</div>
-		</Drawer.Popup>
+		<div className={styles.choices} data-coding-add-menu="">
+			{(entries.length > 0 || choices.length > 0 || make !== undefined) && (
+				<RowList>
+					{entries.map(({ part, title, icon }) => (
+						<ChoiceRow
+							data={{ "data-coding-add-item": part }}
+							Icon={icon}
+							key={part}
+							name={title}
+							onChoose={() => choose({ kind: "part", part })}
+						/>
+					))}
+					{choices.map(({ thing, name, kind }) => (
+						<ChoiceRow
+							data={{ "data-coding-add-thing": thing }}
+							Icon={iconOf(kind)}
+							key={thing}
+							name={name}
+							onChoose={() => choose({ kind: "thing", thing })}
+						/>
+					))}
+					{make === undefined ? null : (
+						<ChoiceRow data={{ "data-coding-add-new": "" }} Icon={AddIcon} name={t("newThing")} onChoose={make} />
+					)}
+				</RowList>
+			)}
+			{things.kind === "failed" && <ErrorLine text={`${t("thingsFailed")} ${things.error}`} />}
+		</div>
 	);
 }

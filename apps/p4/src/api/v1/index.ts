@@ -25,6 +25,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { NativeWatchable } from "@earendil-works/chord/watch";
 import type { P4Principal } from "../../app.ts";
 import { SessionId } from "./shared/ids.ts";
+import { reportSink } from "./shared/report-sink.ts";
 
 export {
 	type AcceptsTable,
@@ -549,6 +550,7 @@ export {
 	ManagedBy,
 	NO_KIND,
 	NO_THING,
+	NO_WORKSPACE,
 	OpensWith,
 	Party,
 	PersonView,
@@ -589,7 +591,9 @@ export {
 } from "../../things/kind.ts";
 export { KindView, ThingKindsView, type WorkspaceKindView } from "../../things/kinds-view.ts";
 export {
+	AgentElevation,
 	AgentPickRow,
+	AgentsPicker,
 	AgentsThing,
 	AllPeople,
 	ArchivedList,
@@ -598,6 +602,8 @@ export {
 	ChildRow,
 	InheritedRole,
 	InviteAgents,
+	InviteLink,
+	InviteLinks,
 	InviteUses,
 	LinkPerson,
 	LinkRow,
@@ -605,16 +611,21 @@ export {
 	ManagedThingsList,
 	PartyInherited,
 	PersonRoleRow,
+	PickerList,
 	PickerRow,
 	PiGroupRow,
 	PiLinkRow,
 	PiPersonRow,
 	PrivateLeaving,
+	PrivatePreview,
 	QUERY_MAX,
 	RolePlaceRow,
 	RolePlaces,
 	RowAccess,
 	SelectionList,
+	SessionElevations,
+	ShareElevation,
+	ShareList,
 	ShareRow,
 	ShareSetter,
 	ThingListRow,
@@ -626,8 +637,9 @@ export { type Mark, type MarkOptions, type MarkValue, MyMarks } from "../../thin
 // The caller as they hold themselves (a page's `useMe`).
 export { Me, type MeValue } from "../../things/me.ts";
 // The things layer's texts (its refusals, its words), for its pages and for translations.
-export { messages as thingsMessages } from "../../things/messages.ts";
+export { messages as thingsMessages, NEEDS_RUNG } from "../../things/messages.ts";
 export { MovePreview, MoveReport } from "../../things/moves.ts";
+export type { InviteId } from "../../things/people.ts";
 export { Person, PersonGroup } from "../../things/person.ts";
 // What every signed-in person sees of the plugins: one plugin's manifest by name, the names of those off.
 export {
@@ -637,11 +649,13 @@ export {
 	PluginInfoRow,
 	PluginManifestFields,
 } from "../../things/plugin-info.ts";
+// The plugin roles a kind's ticks name for an audience: one rule for the server's offer, a thing's Share, the agents'.
+export { pluginRolesOf } from "../../things/plugin-roles.ts";
 // The device policy's restrictions as owners read them (target §4, "Policy").
 export { PolicyReport, PolicyReportView } from "../../things/policy-report.ts";
 export { PolicyValues } from "../../things/policy-values-report.ts";
-// This Pi's public origin, for addresses a page hands to someone else.
-export { PublicOrigin } from "../../things/public-origin.ts";
+// This Pi's public base, where addresses a page hands to someone else start.
+export { PublicBase } from "../../things/public-base.ts";
 export {
 	QuestionDelivery,
 	QuestionFields,
@@ -654,6 +668,7 @@ export {
 	type RequestView,
 	SessionRequestDelivery,
 	SessionRequestDeliveryResult,
+	SessionRequestDeliveryV2,
 	SessionRequestPage,
 	SessionRequestReceipt,
 	SessionRequestRow,
@@ -702,7 +717,7 @@ export { TARGET_NAMES_CHUNK, TargetNames, TargetThing, TargetWorkspace } from ".
 export { type AnchorRange, TextAnchor, TextQuote } from "../../things/text-anchor.ts";
 // A thing named by key in a config file (`{ "thing": "<kind>:<key>" }`), read once where it is applied.
 export { type NamedThing, namedThing, ThingByKey } from "../../things/thing-by-key.ts";
-export { ThingPlace } from "../../things/thing-place.ts";
+export { PlaceNeeds, ThingPlace } from "../../things/thing-place.ts";
 export {
 	type SetTextOptions,
 	type TextMembers,
@@ -713,7 +728,7 @@ export {
 	type ThingTextOptions,
 } from "../../things/thing-text.ts";
 export type { ThingValue, ThingValueAt, ThingValueOptions } from "../../things/thing-value.ts";
-export { NAME_MAX, Pi, Workspace, type WorkspaceKind } from "../../things/workspace.ts";
+export { InviteExpires, NAME_MAX, Pi, Workspace, type WorkspaceKind } from "../../things/workspace.ts";
 export { agentKind, agentTool, kindOfAgent, toolOfAgent } from "./shared/agent-names.ts";
 // What's new in a plugin: its CHANGELOG's entries above a version's heading.
 export { changelogSince } from "./shared/changelog.ts";
@@ -798,6 +813,8 @@ export {
 export { isLoopback } from "./shared/loopback.ts";
 // What `pi-roam plugin new` and the agents' tool ask for, and the repository the scaffold made (target §6).
 export { dashedNameWarning, MadePlugin, NewPluginArgs } from "./shared/new-plugin.ts";
+// Errors Pi's own page hit while it ran, attributed to the plugins that threw them (target §21).
+export { PAGE_ERROR_PAGES, PageError, PageErrorKind } from "./shared/page-errors.ts";
 // `plugin()`, the one way a plugin makes a name, and what its `preference` declares.
 export { kindNameOf, type Plugin, type Preference, plugin } from "./shared/plugin.ts";
 // A plugin's manifest (`plugin.json`), its bounds, where a plugin comes from, a plugin's text file as read (target §21).
@@ -916,11 +933,13 @@ export async function until<T>(source: NativeWatchable<T>, done: (value: T) => b
  * that crashed, a start the sessions plugin could not make), in `context`'s work; page code, which has no context of
  * its own outside an action's call, leaves it out. For now one line on stderr, which reaches `logs/server.log` for a
  * background server (a worker's stderr is the server's); with the telemetry package (ERNDL-715) it records the failure
- * on `context`'s telemetry instead, and call sites stay as they are. It never throws: any value is a valid `error`, a
- * cyclic object or a BigInt included.
+ * on `context`'s telemetry instead, and call sites stay as they are. On Pi's page it also goes to the server, which
+ * shows it to the owner and the agents under the plugin whose code threw it (`pi.page-errors`). It never throws: any
+ * value is a valid `error`, a cyclic object or a BigInt included.
  */
 export function reportError(what: string, error: unknown, _context?: Context): void {
 	console.error(`${new Date().toISOString()} ${what}: ${errorLine(error)}`);
+	reportSink()?.(what, error);
 }
 
 /**

@@ -20,6 +20,7 @@ import {
 	thingsMessages as things,
 	translationsFacet,
 } from "@earendil-works/p4/v1";
+import { messages as agentToAgent } from "@earendil-works/p4/v1/agent-to-agent";
 import { messages as auth } from "@earendil-works/p4/v1/auth";
 import { messages as backup } from "@earendil-works/p4/v1/backup";
 import { messages as canvas } from "@earendil-works/p4/v1/canvas";
@@ -46,6 +47,7 @@ import { messages as prompt } from "@earendil-works/p4/v1/prompt";
 import { messages as providers } from "@earendil-works/p4/v1/providers";
 import { messages as publicAddress } from "@earendil-works/p4/v1/public-address";
 import { messages as radius } from "@earendil-works/p4/v1/radius";
+import { messages as search } from "@earendil-works/p4/v1/search";
 import { messages as secrets } from "@earendil-works/p4/v1/secrets";
 import { messages as sessions } from "@earendil-works/p4/v1/sessions";
 import { messages as signIn } from "@earendil-works/p4/v1/sign-in";
@@ -65,6 +67,7 @@ import german from "../web.ts";
 
 /** The built-in plugins' catalogs, by file under `plugins/`. */
 const pluginSources: Record<string, Messages<string, Catalog>> = {
+	"agent-to-agent/messages.ts": agentToAgent,
 	"auth/messages.ts": auth,
 	"backup/messages.ts": backup,
 	"canvas/messages.ts": canvas,
@@ -93,6 +96,7 @@ const pluginSources: Record<string, Messages<string, Catalog>> = {
 	"public-address/messages.ts": publicAddress,
 	"providers/messages.ts": providers,
 	"radius/messages.ts": radius,
+	"search/messages.ts": search,
 	"secrets/messages.ts": secrets,
 	"sessions/messages.ts": sessions,
 	"sign-in/messages.ts": signIn,
@@ -179,6 +183,7 @@ it("contributes German catalog functions, including plurals and dates, through T
 		const language = createLanguage("de", index, (report) => assert.fail(JSON.stringify(report)));
 		assert.equal(chrome.in(language)("language"), "Sprache");
 		assert.equal(docs.in(language)("kindTitle"), "Dokumentation");
+		assert.equal(search.in(language)("searchMessagesFor", "Plan"), "Nachrichten nach „Plan“ durchsuchen");
 		assert.equal(thingsPage.in(language)("days", 1), "1 Tag");
 		assert.equal(thingsPage.in(language)("days", 3), "3 Tage");
 		const at = new Date(2026, 10, 3, 14, 5).getTime();

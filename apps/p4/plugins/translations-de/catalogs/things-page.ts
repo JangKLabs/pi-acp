@@ -21,6 +21,36 @@ export const catalog = {
 			const grant = place ? `${role} in ${place}` : role;
 			return `${name ? `${name} hat ${grant} bestätigt` : `Bestätigt: ${grant}`} · ${formatTime(at, SHORT_TIME)}`;
 		},
+		requestReviewElevation: "Prüfen…",
+		requestElevationTitle: "Admin für einen Agenten",
+		requestElevationLabel: "Admin",
+		requestElevationAsks: (asker: string, place: string) => `${asker} bittet um Admin in ${place}`,
+		requestElevationAsksHidden: (place: string) =>
+			`Ein Agent (Sitzungsname nicht verfügbar) bittet um Admin in ${place}`,
+		requestElevationEnds: "Endet",
+		requestElevationHour: "In 1 Stunde",
+		requestElevationTakeBack: "Wenn ich es zurücknehme",
+		requestElevationMinutes: "In 15 Minuten",
+		requestElevationHours: "In 4 Stunden",
+		requestElevationDay: "In einem Tag",
+		requestElevationWeek: "In einer Woche",
+		requestElevationRenewal: (lasted: string) => `Erneut gefragt: zuletzt wurde Admin ${lasted} gegeben.`,
+		requestElevationLastedTakeBack: "bis zum Zurücknehmen",
+		requestElevationLastedFor: (minutes: number) => {
+			const span = (count: number, one: string, many: string) =>
+				`für ${count === 1 ? "eine" : count} ${count === 1 ? one : many}`;
+			if (minutes < 60) return span(minutes, "Minute", "Minuten");
+			if (minutes < 24 * 60) return span(Math.round(minutes / 60), "Stunde", "Stunden");
+			if (minutes < 7 * 24 * 60)
+				return `für ${Math.round(minutes / (24 * 60)) === 1 ? "einen Tag" : `${Math.round(minutes / (24 * 60))} Tage`}`;
+			return span(Math.round(minutes / (7 * 24 * 60)), "Woche", "Wochen");
+		},
+		requestApprove: "Bestätigen",
+		requestElevationApproved: (place: string, name: string, until: number | null) => {
+			const grant = place ? `Admin in ${place}` : "Admin";
+			const end = until === null ? "bis zum Zurücknehmen" : `bis ${formatTime(until, SHORT_TIME)}`;
+			return `${name ? `${name} hat ${grant} bestätigt` : `Bestätigt: ${grant}`} ${end}`;
+		},
 		requestReviewMake: "Erstellen…",
 		requestMakeTitle: (name: string) => (name ? `${name} erstellen` : "Etwas erstellen"),
 		requestWhere: "Wo",
@@ -70,6 +100,7 @@ export const catalog = {
 		disabledHere: "Hier deaktiviert",
 		hiddenHere: (count: number) => `Hier deaktiviert (${count})`,
 		showHere: "Aktivieren",
+		showHereNamed: (name: string, source: string) => `Aktivieren: ${name} (${source})`,
 		thisPi: "Dieses Pi",
 		ownersOnly: "nur Eigentümer",
 		noneFoundHere: "Nichts gefunden.",
@@ -220,6 +251,12 @@ export const catalog = {
 		whereHere: "hier",
 		whereThing: "an diesem Ding",
 		whereAt: (name: string) => `bei ${name}`,
+		elevatedHere: (by: string, until: number | null) =>
+			`hier von ${by} zu Admin erhoben ${until === null ? "bis zum Zurücknehmen" : `bis ${formatTime(until, SHORT_TIME)}`}`,
+		elevatedAbove: (place: string, by: string) => `in ${place} von ${by} zu Admin erhoben`,
+		elevatedShort: "erhoben",
+		placeAbove: "einem Ort darüber",
+		takeBackElevation: "Admin zurücknehmen",
 		byRemoved: "eine entfernte Person",
 		bySystemOwner: "das System als Eigentümer",
 		bySystemMaker: "das System als Ersteller",
@@ -254,9 +291,7 @@ export const catalog = {
 		revokeTitle: (name: string) => `„${name}“ widerrufen?`,
 		revokeText: "Niemand kann ihn mehr verwenden.",
 		revokePeople: (count: number) =>
-			count === 1
-				? "Auch die Person entfernen, die darüber beigetreten ist?"
-				: `Auch die ${count} Personen entfernen, die darüber beigetreten sind?`,
+			count === 1 ? "Auch 1 Person Zugriff entziehen" : `Auch ${count} Personen Zugriff entziehen`,
 		revokePeopleLine: (names: string) =>
 			`Für ${names} entfällt nur, was dieser Link gegeben hat: eine Rolle, die sie sonst haben, bleibt.`,
 		revokePeopleGroupLine: (names: string, group: string) =>
@@ -288,19 +323,18 @@ export const catalog = {
 			`${name} verliert den Zugriff auf ${place} und behält ${from}.`,
 		ownerNote: "Eigentümer erreichen jeden Ort.",
 		allGroups: "Alle Gruppen",
-		allGroupsLine: "Alle Gruppen in diesem Pi mit dem Ort, der sie verwaltet",
-		noGroupsYet: "Noch keine Gruppen. Über Teilen an einem Ort kannst du eine erstellen.",
-		managedByOwnersShort: "den Eigentümern",
+		loadingGroups: "Gruppen werden geladen…",
+		noGroupsYet: "Noch keine Gruppen. Erstelle eine Gruppe über „Teilen“.",
 		allLinks: "Alle Einladungslinks",
-		allLinksLine: "Alle offenen Einladungslinks in diesem Pi, nach Ort",
-		noLinksYet: "Keine offenen Einladungslinks.",
+		loadingLinks: "Einladungslinks werden geladen…",
+		allLinksLine: "Offene Links nach Ort, zuerst die mit dem nächsten Ablaufdatum.",
+		noLinksYet: "Keine offenen Einladungslinks. Erstelle einen Link über „Teilen“.",
 		allPeople: "Alle Personen",
-		allPeopleLine: "Alle Personen in diesem Pi mit den Orten, an denen sie eine Rolle haben",
+		allPeopleLine: "Zugriff und Anmeldungen für diesen Pi verwalten.",
 		noPeopleYet: "Bisher nur die Eigentümer.",
 		noRoles: "Keine Rollen",
 		rolesCount: (role: string, count: number) => (count === 1 ? role : `${role} · +${count - 1}`),
-		signInsLine: (count: number, at: number) =>
-			`${count === 1 ? "1 Anmeldung" : `${count} Anmeldungen`} · zuletzt verwendet ${formatTime(at, UNTIL)}`,
+		signInsLastUsed: (at: number) => `Zuletzt verwendet ${formatTime(at, UNTIL)}`,
 		signInsCount: (count: number) => (count === 1 ? "1 Anmeldung" : `${count} Anmeldungen`),
 		signIns: "Anmeldungen",
 		noSignIns: "Nicht angemeldet",

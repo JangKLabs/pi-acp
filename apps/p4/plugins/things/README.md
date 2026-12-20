@@ -23,6 +23,10 @@ and the forms people answer an agent's requests with.
 - **Request forms** for Question, Give role and Make, and the shared cards and sheets for plugin requests.
   The transcript card shows the waiting label. A sheet opened from that card repeats the request icon and title
   and shows the outcome when it arrives. The Inbox shows the waiting label in the detail view.
+  **RequestBrowser** (`/v1/web/things`) shows requests in a pane on desktop and shares the row
+  menu's bottom drawer on phones. It can put navigation in the header and keeps each unfinished
+  Question reply until the pane or drawer closes.
+- **TitledPage** (`/v1/web/things`) gives pages such as Inbox the Settings column, icon, read-only title and subtitle.
 - The page's shared parts other plugins draw with: rows, sheets, pickers, confirm popovers, "Not available", the
   title row, what an app shows for a place it can't show.
 
@@ -30,10 +34,10 @@ and the forms people answer an agent's requests with.
 
 This plugin gives agents no tools: what they do with workspaces goes through the `pi__things__workspace` tools, given
 by the harness plugin's places and things tools (`pi.harness.places`, a switch per tool): listing things and
-workspaces, open, rename, move and preview a move, remove, archive and restore, ask a person, ask for a role
-(`ask_role`), ask for a thing (`request`, `request_schema`), and list or withdraw requests. The same roles decide for
-them as for people on these pages. A request an agent raises (`ask`, `ask_role`, `request`) shows here as a Question,
-Give role or Make card a person answers.
+workspaces, open, rename, move and preview a move, remove, archive and restore, ask a person, ask for Admin
+somewhere (`ask_elevation`, given back with `drop_elevation`), ask for a thing (`request`, `request_schema`), and list
+or withdraw requests. The same roles decide for them as for people on these pages. A request an agent raises (`ask`,
+`ask_elevation`, `request`) shows here as a Question, Give Admin or Make card a person answers.
 
 ## For people
 
@@ -79,10 +83,12 @@ Give role or Make card a person answers.
   it is set and is changed by editing that file. A thing device policy holds back shows why to whoever manages it.
 - An invite link is redeemed by its secret's hash; the secret is kept too, so Share holders can copy an open link
   again (one made before that can't be). A one-use link suggests its name to the newcomer. On a Pi with no address others reach, a
-  link works only on this device; the sheet says so and offers a public address where a plugin gives one.
+  link works only on this device; the sheet says so and shows the ways plugins add to reach the Pi (turning on
+  Radius's remote access, adding a host name).
 - The owners' overviews and a person's management are owners' only; the machine's owner always stays an owner.
 
 ## More
+The page-side extension points of this plugin and every other, with code: `pi:ui-extension-points`.
 
 `pi:things`, `pi:target-api` ("10. People: persons, groups, invites", "11. Roles: who may", "A place's Settings",
 "13. Requests and the Inbox"), `pi:apps` ("Settings screens"), `pi:names` (the words); related plugins: `pi.harness`

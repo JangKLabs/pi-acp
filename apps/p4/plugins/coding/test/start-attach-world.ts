@@ -1,5 +1,5 @@
 // The start screen's world for its browser tests of files attached before the first send (`start-attach`,
-// `start-send`, `start-retry`, `start-apply`): the coding world with the answer writer and a model, its page on the
+// `start-send`, `start-apply`): the coding world with the answer writer and a model, its page on the
 // start screen at p3; the screen's selectors; what the server holds of a session (its uploads, its location, what the
 // model got); and a plugin apply of a copy of the transcript plugin.
 
@@ -152,8 +152,8 @@ export const LOCATION = `${BLOCK} [data-sessions-location]`;
 export const CHANGE_FOLDER = `${BLOCK} [data-coding-start-change-folder]`;
 /** What opens the location page at a project: the pill, or "Change folder" at its own folder. */
 export const PICK_FOLDER = `${LOCATION}, ${CHANGE_FOLDER}`;
-/** Where it shows the session works: the pill, "Change folder", or read only (a kept session's). */
-export const SHOWN = `${PICK_FOLDER}, ${BLOCK} [data-sessions-location-words]`;
+/** Where it shows the session works: the pill, or "Change folder". */
+export const SHOWN = PICK_FOLDER;
 
 /** A page expression: the element `selector` selects (or `null`). */
 export const q = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
@@ -198,7 +198,7 @@ export async function apply(w: CodingWorld, dir: string): Promise<void> {
 	await w.page.browser.evaluate("window.applied = false");
 	const web = join(dir, "web.tsx");
 	await writeFile(web, `${await readFile(web, "utf8")}\nwindow.applied = true;\n`);
-	await until(w.page.server.plugins, ({ set, dirty }) => set || dirty.length > 0, context);
+	// Apply checks the saved file even if the watcher missed the edit.
 	assert.equal((await w.page.server.apply(context)).stopped, undefined);
 	await w.page.browser.wait("window.applied === true");
 }
@@ -221,7 +221,7 @@ export function Later({ where, report }) {
 }
 
 export default defineFacet((_host, self) => {
-	composerPart(self, { slot: "attach", part: "attach-later.attach", attacher: Later });
+	composerPart(self, { slot: "attach", part: "attach-later.attach", component: Later });
 	return {};
 });
 `;

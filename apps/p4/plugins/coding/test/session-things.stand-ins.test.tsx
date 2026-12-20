@@ -8,8 +8,8 @@
 // script's, while it runs and once it settled (an item card: "Plan", "Shown", Open), at the same row; a thing
 // the reader isn't let in on reads "Showed something", "Not available", no Open; Things · N in a placed frame's header
 // (`test/plugins/coding-frame-probe`) counts the session's things but its fixed parts (its agent thing) and lists them as
-// Settings does, a popover on a desktop and a sheet on a phone; the recall button beside "+" offers the same things,
-// each while it isn't open, a pick opening it in the area; Settings, its own path, lists a place's fixed part of another kind (a crew's badge).
+// Settings does, a popover on a desktop and a sheet on a phone. The "+" lists only unopened things.
+// Settings, its own path, lists a place's fixed part of another kind (a crew's badge).
 // In a browser on the real server: `session-things.test.ts` (ERNDL-1768).
 
 import assert from "node:assert/strict";
@@ -60,7 +60,7 @@ function present(selector: string): Promise<HTMLElement> {
 /** Things · N as the frame draws it: none while there is nothing to list. */
 function Things() {
 	const things = useSessionThings(session);
-	return things.kind === "ready" && things.rows.length === 0 ? null : (
+	return things.kind === "loading" || (things.kind === "ready" && things.rows.length === 0) ? null : (
 		<SessionThings session={session} things={things} />
 	);
 }
@@ -289,57 +289,48 @@ for (const viewport of [PHONE, DESKTOP]) {
 		});
 	});
 
-	describe(`the recall button beside + (${form})`, () => {
-		it("offers the session's things but its fixed parts while not open, a pick opening it in the area", async () => {
-			page = await codingStandIns({ address: at([PI, P3, DEPLOY_FIX]), viewport }, context);
+	describe(`Session things in + (${form})`, () => {
+		it("keeps the session's things in order, leaving out open tabs until closed", async () => {
+			const p = await codingStandIns({ address: at([PI, P3, DEPLOY_FIX]), viewport }, context);
+			page = p;
 			await present("[data-coding-session]");
-			// None yet (the session's agent thing doesn't count): no button.
-			assert.ok(document.querySelector("[data-coding-recall]") === null, "no recall button");
+			assert.ok(document.querySelector("[data-coding-add]") === null, "no side entries or session things yet");
 			const two = ids.thing("two", DocumentKind);
-			page.behavior.setThings(DEPLOY_FIX, [
+			p.behavior.setThings(DEPLOY_FIX, [
 				agentRow(DEPLOY_FIX),
 				PLAN,
 				{ thing: two, kind: DocumentKind.name, name: "Document two", ticks: ["read"] },
 			]);
-			await waitFor(() =>
-				assert.equal(
-					document.querySelector("[data-coding-recall]")?.getAttribute("aria-label"),
-					"2 things not shown",
-				),
-			);
-			if (!viewport.phone) {
-				await page.user.hover(await present("[data-coding-recall]"));
-				await waitFor(() =>
-					assert.equal(document.querySelector("[data-coding-recall-tip]")?.textContent, "2 things not shown"),
+			const item = (thing: string) => `[data-coding-add-thing='${thing}']`;
+			async function list(first: string, ...rest: string[]) {
+				await p.user.click(await present("[data-coding-add]"));
+				const row = await present(item(first));
+				if (viewport.phone) assert.ok(p.screen.getByRole("dialog", { name: "Add" }).contains(row));
+				assert.ok(p.screen.queryByText("Things here") === null);
+				assert.deepEqual(
+					[...document.querySelectorAll<HTMLElement>("[data-coding-add-thing]")].map(
+						(row) => row.dataset.codingAddThing,
+					),
+					[first, ...rest],
+					"only unopened things in session order",
 				);
 			}
-			await page.user.click(await present("[data-coding-recall]"));
-			await present(`[data-coding-recall-menu] [data-coding-recall-item='${plan}']`);
-			const agent = agentRow(DEPLOY_FIX).thing;
-			assert.ok(
-				document.querySelector(`[data-coding-recall-item='${agent}']`) === null,
-				"the agent thing (fixed) left out",
-			);
-			await page.user.click(await present(`[data-coding-recall-item='${plan}']`));
-			await waitFor(() =>
-				assert.equal(
-					document.querySelector<HTMLElement>("[data-coding-area]")?.dataset.codingArea,
-					`thing:${plan}`,
-				),
-			);
-			// Open now: no longer offered; the other one still is.
-			await waitFor(() =>
-				assert.equal(
-					document.querySelector("[data-coding-recall]")?.getAttribute("aria-label"),
-					"1 thing not shown",
-				),
-			);
-			await page.user.click(await present("[data-coding-recall]"));
-			await present(`[data-coding-recall-menu] [data-coding-recall-item='${two}']`);
-			assert.ok(document.querySelector(`[data-coding-recall-item='${plan}']`) === null, "Plan open, not offered");
-			await page.user.click(await present(`[data-coding-recall-item='${two}']`));
-			await waitFor(() => assert.ok(document.querySelector("[data-coding-recall]") === null, "all open"));
-			assert.deepEqual(page.errors, []);
+			async function pick(thing: string) {
+				await p.user.click(await present(item(thing)));
+				await present(`[data-coding-area='thing:${thing}']`);
+				await waitFor(() => assert.ok(document.querySelector("[data-coding-add-menu]") === null));
+			}
+			await list(plan, two);
+			await pick(plan);
+			await list(two);
+			await pick(two);
+			await waitFor(() => assert.ok(document.querySelector("[data-coding-add]") === null, "nothing left to add"));
+			const close = viewport.phone ? "data-coding-chip-close" : "data-pane-close";
+			await p.user.click(await present(`[${close}='thing:${two}']`));
+			await present("[data-coding-add]");
+			await p.user.click(await present(`[${close}='thing:${plan}']`));
+			await list(plan, two);
+			assert.deepEqual(p.errors, []);
 		});
 	});
 }

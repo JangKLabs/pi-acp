@@ -1,12 +1,15 @@
-// What the Settings parts of the prompt plugin's kinds with a user and a project switch (skills, templates) share.
-// The switch rows go project first, as the lists have them.
+// Source rows for AGENTS.md files, skills and prompt templates, and the two project/user kinds' shared make form.
 
-import type { ThingId } from "@earendil-works/p4/v1";
+import type { Context, ThingId } from "@earendil-works/p4/v1";
 import {
+	CheckRow,
+	ErrorLine,
 	type MakeProps,
+	type Owned,
 	RowList,
 	RowNote,
 	SwitchRow,
+	useAction,
 	useMakeState,
 	useMessages,
 	useOverriddenStart,
@@ -38,7 +41,10 @@ export const SWITCHES = ["user", "project"] as const;
 const ALL_ON: Switches = { user: true, project: true };
 
 /** What the make form takes: the sheet's props, the kind and its look. */
-type MakeFormProps = MakeProps<Switches> & { readonly kind: SwitchesKind; readonly look: SwitchesLook };
+type MakeFormProps = MakeProps<Switches> & {
+	readonly kind: SwitchesKind;
+	readonly look: SwitchesLook;
+};
 
 /** The make form: the switches starting from the thing it overrides when given, else both on. */
 export function SwitchesMake({ overrides, ...props }: MakeFormProps) {
@@ -60,14 +66,22 @@ function FromThing({ thing, ...props }: MakeFormProps & { readonly thing: ThingI
 }
 
 /** The make form over the switches `start`: the note and the switches, each turn telling the frame. */
-function MakeForm({ onState, start, look, prefill }: MakeFormProps & { readonly start: Switches }) {
+function MakeForm({ blocked, onState, start, look, prefill }: MakeFormProps & { readonly start: Switches }) {
 	const { t } = useMessages(messages);
 	const [shown, setShown] = useState(() => ({ ...start, ...prefill }));
 	useMakeState(onState, () => ({ kind: "ready", input: shown }), [shown]);
 	return (
 		<div {...{ [`data-${look.prefix}-make`]: "" }}>
 			<RowNote>{t(look.note)}</RowNote>
-			<SwitchRows look={look} onTurn={(name, on) => setShown({ ...shown, [name]: on })} values={shown} />
+			<SourceRows
+				names={NAMES}
+				prefix={look.prefix}
+				label={(name) => t(look.labels[name])}
+				values={shown}
+				kind="draft"
+				blocked={blocked}
+				onTurn={(name, on) => setShown({ ...shown, [name]: on })}
+			/>
 		</div>
 	);
 }
@@ -75,31 +89,99 @@ function MakeForm({ onState, start, look, prefill }: MakeFormProps & { readonly 
 /** The switches: project first, as the lists have them. */
 const NAMES = ["project", "user"] as const;
 
-/** The two switch rows showing `values`; without `onTurn` they can't be turned. */
+/** The two saved switches in project-first order, read only without Edit or when inherited. */
 export function SwitchRows({
 	look,
 	values,
-	onTurn,
-	disabled = false,
+	held,
+	set,
 }: {
 	readonly look: SwitchesLook;
 	readonly values: Switches;
-	readonly onTurn: ((name: keyof Switches, on: boolean) => void) | undefined;
-	readonly disabled?: boolean;
+	readonly held: Owned;
+	readonly set: ((change: Partial<Switches>, context: Context) => Promise<unknown>) | undefined;
 }) {
 	const { t } = useMessages(messages);
 	return (
+		<SourceRows
+			names={NAMES}
+			prefix={look.prefix}
+			label={(name) => t(look.labels[name])}
+			values={values}
+			kind="saved"
+			held={held}
+			save={set === undefined ? undefined : (name, on, ctx) => set({ [name]: on }, ctx)}
+		/>
+	);
+}
+
+type SourceProps<Name extends string> = {
+	readonly names: readonly Name[];
+	readonly prefix: string;
+	readonly label: (name: Name) => string;
+	readonly values: Readonly<Record<Name, boolean>>;
+} & (
+	| { readonly kind: "draft"; readonly blocked: boolean; readonly onTurn: (name: Name, on: boolean) => void }
+	| {
+			readonly kind: "saved";
+			readonly held: Owned;
+			readonly save: ((name: Name, on: boolean, context: Context) => Promise<unknown>) | undefined;
+	  }
+);
+
+/** The same sources in Make and Settings: stage checkboxes until Make, or save each switch on its own. */
+export function SourceRows<Name extends string>(props: SourceProps<Name>) {
+	return (
 		<RowList>
-			{NAMES.map((name) => (
-				<SwitchRow
-					checked={values[name]}
-					data={{ [`data-${look.prefix}-switch`]: name }}
-					disabled={disabled}
-					key={name}
-					label={t(look.labels[name])}
-					onChange={onTurn === undefined ? undefined : (on) => onTurn(name, on)}
-				/>
-			))}
+			{props.names.map((name) => {
+				const row = {
+					checked: props.values[name],
+					data: { [`data-${props.prefix}-switch`]: name },
+					label: props.label(name),
+				};
+				if (props.kind === "draft")
+					return (
+						<CheckRow {...row} key={name} disabled={props.blocked} onChange={(on) => props.onTurn(name, on)} />
+					);
+				const { held, save } = props;
+				return (
+					<SourceSwitch
+						{...row}
+						key={name}
+						held={held}
+						save={save === undefined ? undefined : (on, ctx) => save(name, on, ctx)}
+					/>
+				);
+			})}
 		</RowList>
+	);
+}
+
+/** Each source saves one field. A pending change or refusal belongs to that row alone. */
+function SourceSwitch({
+	held,
+	save,
+	...row
+}: {
+	readonly held: Owned;
+	readonly save: ((on: boolean, context: Context) => Promise<unknown>) | undefined;
+	readonly label: string;
+	readonly checked: boolean;
+	readonly data: Record<`data-${string}`, string>;
+}) {
+	const action = useAction(held);
+	return (
+		<>
+			<SwitchRow
+				{...row}
+				disabled={action.pending}
+				onChange={save === undefined ? undefined : (on) => action.run((ctx) => save(on, ctx))}
+			/>
+			{action.error === undefined ? null : (
+				<li>
+					<ErrorLine text={action.error} />
+				</li>
+			)}
+		</>
 	);
 }

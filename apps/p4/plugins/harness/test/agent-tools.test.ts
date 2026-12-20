@@ -124,6 +124,7 @@ const row = (name: string, kind: string, from: string | null, hidden = false): T
 	blocked: null,
 	shares: false,
 	ticks: ["read"],
+	places: true,
 });
 
 /** What `marked` reads besides the rows: the defaults kind overriding, each home named by its id, no tools. */
@@ -584,7 +585,10 @@ describe("the extension in a session", () => {
 		assert.match(kind.text, /pi__nothing__here is no kind here: use a row's `kind`, or leave `kind` out/);
 		const unseen = await script(`return await tools.pi__things__workspace__things({ workspace: "${other}" });`);
 		const none = await script('return await tools.pi__things__workspace__things({ workspace: "nowhere" });');
-		assert.match(unseen.text, /is no place you have a role in \(pi__things__workspace__workspaces lists them\)/);
+		assert.match(
+			unseen.text,
+			/is no place you have a role in \(pi__things__workspace__workspaces lists them; pi__things__workspace__ask_elevation asks for Admin for your session or a place above it\)/,
+		);
 		// The scripts' errors, without their wall times.
 		const refusal = (text: string) => text.slice(text.indexOf("Error:"));
 		assert.equal(refusal(unseen.text).replace(other, "<w>"), refusal(none.text).replace("nowhere", "<w>"));
@@ -773,7 +777,9 @@ describe("the extension in a session", () => {
 			runTool("things", {}, (Type) =>
 				Type.name === Locate.name ? { located: { value: { kind: "denied" } } } : undefined,
 			),
-			new RegExp(`${h.workspace} is no place you have a role in \\(pi__things__workspace__workspaces lists them\\)`),
+			new RegExp(
+				`${h.workspace} is no place you have a role in \\(pi__things__workspace__workspaces lists them; pi__things__workspace__ask_elevation asks for Admin for your session or a place above it\\)`,
+			),
 		);
 	});
 

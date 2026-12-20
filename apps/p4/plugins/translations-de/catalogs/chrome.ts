@@ -1,6 +1,6 @@
 // German catalog for pi.chrome.
 
-import { formatTime, type MessagesOf, type Translation } from "@earendil-works/p4/v1";
+import { formatNumber, formatTime, type MessagesOf, type Translation } from "@earendil-works/p4/v1";
 import type { messages } from "@earendil-works/p4/v1/web/chrome";
 
 const USED: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
@@ -16,17 +16,22 @@ export const catalog = {
 		searchApps: "Apps suchen",
 		more: "Mehr",
 		settings: "Einstellungen",
-		pluginsChanged: (count: number) => (count === 1 ? "1 Plugin geändert" : `${count} Plugins geändert`),
+		pluginCount: (count: number) => (count > 9 ? `${formatNumber(9)}+` : formatNumber(count)),
+		pluginsChanged: (count: number) =>
+			count === 1 ? "1 Plugin geändert" : `${formatNumber(count)} Plugins geändert`,
 		restartNeeded: "Neustart erforderlich",
 		restartShort: "Neustart",
 		policyProblem: "Geräterichtlinie hat ein Problem",
 		policyShort: "Richtlinie",
 		updatesAvailable: (count: number) =>
-			count === 1 ? "1 Plugin-Aktualisierung" : `${count} Plugin-Aktualisierungen`,
+			count === 1 ? "1 Plugin-Aktualisierung" : `${formatNumber(count)} Plugin-Aktualisierungen`,
 		updatesShort: (count: number) => (count === 1 ? "1 Aktualisierung" : `${count} Aktualisierungen`),
 		plugins: "Plugins",
 		policyTitle: "Richtlinie",
-		policyAllApplied: "Alles, was die Dateien festlegen, ist angewendet",
+		policyAllApplied: "Alle Einstellungen angewendet",
+		policyEmpty: "Keine Richtlinie festgelegt",
+		policyReadFailed: "Eine Richtliniendatei ist nicht lesbar",
+		policyUsingPrevious: "Die letzte lesbare Version einer Richtliniendatei gilt",
 		policyNotApplied: (count: number) => (count === 1 ? "1 nicht angewendet" : `${count} nicht angewendet`),
 		policyDevice: "Geräterichtlinie",
 		policyOrganization: "Richtlinie deiner Organisation",
@@ -35,9 +40,9 @@ export const catalog = {
 		policyAbsent: "Nicht gesetzt",
 		policyHeld: "Nicht lesbar: Der letzte gültige Wert gilt. Gelesen aus:",
 		policyUnreadable: "Nicht lesbar: Was sie einschränkt, ist nicht verfügbar",
-		policyUnknownField: "ein Feld, das diese Art nicht hat",
+		policyUnknownField: "Unbekanntes Feld",
 		policyLock: "Sperre",
-		policyPushed: "Übernommen",
+		policyPushed: "Angewendet",
 		policyBeingApplied: "Wird angewendet",
 		policyWaitingFor: (what: string) => `Wartet auf ${what}`,
 		policyFailed: (why: string) => `Konnte nicht angewendet werden: ${why}`,
@@ -46,7 +51,8 @@ export const catalog = {
 		policyReleased: (why: string) => `Nicht in Kraft: ${why}`,
 		policyRestriction: (make: string, allow: number, deny: number) =>
 			`make: ${make}, ${allow} erlaubt, ${deny} verweigert`,
-		pluginsFailed: (count: number) => (count === 1 ? "1 Plugin fehlgeschlagen" : `${count} Plugins fehlgeschlagen`),
+		pluginsFailed: (count: number) =>
+			count === 1 ? "1 Plugin fehlgeschlagen" : `${formatNumber(count)} Plugins fehlgeschlagen`,
 		restartWhy: (why: string) => `Neustart erforderlich: ${why} geändert`,
 		changesToApply: (count: number) => (count === 1 ? "1 ausstehende Änderung" : `${count} ausstehende Änderungen`),
 		noChanges: "Keine Änderungen ausstehend",
@@ -162,6 +168,14 @@ export const catalog = {
 		recheckShadowed: "Die eigene Kopie dieses Pi verdeckt diese: prüfe jene erneut.",
 		recheckGone: "Dieser Ordner ist nicht mehr aufgeführt.",
 		failsOn: (host: string) => `Fehler auf ${host}`,
+		pageErrorsCount: (count: number) => (count === 1 ? "1 Seitenfehler" : `${formatNumber(count)} Seitenfehler`),
+		pageErrors: "Seitenfehler",
+		pageErrorAt: (component: string, where: string) =>
+			component === "" ? where : where === "" ? component : `${component} · ${where}`,
+		pageErrorHits: (count: number, pages: number) =>
+			`${count === 1 ? "Einmal" : `${formatNumber(count)}-mal`} auf ${pages === 1 ? "1 Seite" : `${formatNumber(pages)} Seiten`}`,
+		pageErrorFrom: (name: string, owner: boolean, at: number) =>
+			`Von ${name === "" ? "jemandem" : name}${owner ? " (Eigentümer)" : ""} · zuletzt ${formatTime(at, USED)}`,
 		hostServer: "dem Server",
 		hostPage: "der Seite",
 		hostSession: "einer Sitzung",
@@ -223,7 +237,8 @@ export const catalog = {
 		dismiss: "Ausblenden",
 		updateAll: (count: number) => `Alle aktualisieren (${count})`,
 		updatingAll: "Wird aktualisiert…",
-		checkForUpdates: "Nach Aktualisierungen suchen",
+		pluginUpdates: "Plugin-Updates",
+		checkNow: "Jetzt suchen",
 		checking: "Wird gesucht…",
 		checkedAt: (time: number) => `Gesucht ${formatTime(time, USED)}`,
 		notChecked: "Noch nicht gesucht",
@@ -284,6 +299,7 @@ export const catalog = {
 		unavailableLanguage: (locale: string) => `${locale} (nicht verfügbar)`,
 		owner: "Eigentümer",
 		signIns: "Anmeldungen",
+		anotherDevice: "Weiteres Gerät anmelden",
 		signInsHint: "Alle Browser und Geräte, auf denen du angemeldet bist.",
 		thisBrowser: "Dieser Browser",
 		otherSignIns: "Andere Anmeldungen",

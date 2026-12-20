@@ -1,7 +1,7 @@
 // The real transcript over a stand-in worker, with old messages separated from the live tail by invisible entries.
 
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { afterEach, it } from "node:test";
 import { constant, BACKGROUND_CONTEXT as context, deny, Request, SystemEntry } from "@earendil-works/p4/v1";
 import { AgentConversation, type EntriesQuery } from "@earendil-works/p4/v1/sessions";
 import { ids, ROOT_CONVERSATION } from "@earendil-works/p4/v1/testing";
@@ -22,6 +22,38 @@ function scroller() {
 		assert.ok(element);
 		return element;
 	});
+}
+
+/** Each row's height in `laidOut`. */
+const ROW = 100;
+
+/** jsdom's own `getBoundingClientRect`, put back after each test (`laidOut` replaces it for the rows). */
+const UNLAID = HTMLElement.prototype.getBoundingClientRect;
+afterEach(() => {
+	HTMLElement.prototype.getBoundingClientRect = UNLAID;
+});
+
+/**
+ * Lays `element` (the scroller) out as a browser would, which jsdom doesn't: its rows each `ROW` px high, one below the
+ * other from its content's top, moved by its scroll position. Returns where a row's top lies in the content.
+ */
+function laidOut(element: HTMLElement): (row: Element) => number {
+	const rows = () => [...element.querySelectorAll("[data-selectable] > [data-row-key]")];
+	const top = (row: Element) => rows().indexOf(row) * ROW;
+	Object.defineProperty(element, "scrollHeight", { configurable: true, get: () => rows().length * ROW });
+	HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+		if (this === element) return DOMRect.fromRect({ y: 0, width: this.clientWidth, height: this.clientHeight });
+		if (this.parentElement?.parentElement !== element) return UNLAID.call(this);
+		return DOMRect.fromRect({ y: top(this) - element.scrollTop, width: element.clientWidth, height: ROW });
+	};
+	return top;
+}
+
+/** Where the list puts a revealed row's top: a quarter of a viewport down, within the scroll range. */
+function revealedAt(element: HTMLElement, top: (row: Element) => number, entry: EntryId): number {
+	const row = element.querySelector(`[data-reveal-entry="${entry}"]`)!;
+	const end = element.scrollHeight - element.clientHeight;
+	return Math.max(0, Math.min(top(row) - element.clientHeight / 4, end));
 }
 
 async function fixture(gate?: (query: EntriesQuery) => Promise<void>) {
@@ -187,14 +219,15 @@ it("scrolling after an in-window reveal resumes earlier paging", async () => {
 	try {
 		w.showMessage(w.tail);
 		const element = await scroller();
+		const top = laidOut(element);
+		// Placed a quarter of a viewport down.
 		await waitFor(() => {
 			assert.ok(element.querySelector(`[data-reveal-entry="${w.tail}"]`));
-			assert.equal(element.scrollTop, 0);
+			assert.equal(element.scrollTop, revealedAt(element, top, w.tail));
 		});
 		assert.equal(w.requests.length, 0, "placing the held hit asks for no page");
-		Object.defineProperty(element, "scrollHeight", { value: 2400 });
 		fireEvent.wheel(element, { deltaY: -120 });
-		element.scrollTop = 100;
+		element.scrollTop -= 100;
 		fireEvent.scroll(element);
 		await waitFor(() => assert.equal(w.replies.length, 1));
 		assert.equal(w.requests[0]?.limit, 100, "the reader's scroll asks for one ordinary page");
@@ -260,7 +293,7 @@ it("Back resumes a pending reveal over the chrome's restore to the end", async (
 		}
 		w.page.render(<AddressedTranscript />);
 		const element = await scroller();
-		Object.defineProperty(element, "scrollHeight", { value: 2400 });
+		const top = laidOut(element);
 		navigate("/-/message");
 		await w.page.screen.findByText("Finding message…");
 		const reads = () => w.requests.filter((query) => query.maxEntry === target || query.minEntry === target).length;
@@ -271,11 +304,12 @@ it("Back resumes a pending reveal over the chrome's restore to the end", async (
 		await w.page.screen.findByText("Finding message…");
 		await waitFor(() => assert.equal(reads(), 4));
 		element.dataset.restoring = "end";
-		element.scrollTop = 1600;
+		element.scrollTop = element.scrollHeight - element.clientHeight;
 		pending.resolve();
+		// Placed a quarter of a viewport down.
 		await waitFor(() => {
 			assert.ok(document.querySelector(`[data-reveal-entry="${target}"]`));
-			assert.equal(element.scrollTop, 0);
+			assert.equal(element.scrollTop, revealedAt(element, top, target!));
 		});
 		assert.equal(element.dataset.restoring, "end", "placed while the chrome still restores to the end");
 	} finally {
@@ -302,11 +336,12 @@ for (const input of ["a wheel", "a key"] as const)
 			}
 			w.page.render(<AddressedTranscript />);
 			const element = await scroller();
-			Object.defineProperty(element, "scrollHeight", { value: 2400 });
+			laidOut(element);
 			navigate("/-/message");
 			await w.page.screen.findByText("Finding message…");
 			if (input === "a wheel") fireEvent.wheel(element, { deltaY: -120 });
 			else fireEvent.keyDown(element, { key: "PageUp" });
+			// 900 px into the rows.
 			element.scrollTop = 900;
 			fireEvent.scroll(element);
 			pending.resolve();

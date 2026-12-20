@@ -40,6 +40,7 @@ export const messages = providersPlugin.messages({
 		signInAgain: "Sign in again",
 		finishSignIn: "Finish signing in first.",
 		models: "Models",
+		hideModels: "Hide models",
 		noModels: "No models for this account.",
 		/** A model provider whose models can't be listed now (its provider's module won't load, say). */
 		modelsUnlisted: "Its models can't be listed right now.",
@@ -47,7 +48,7 @@ export const messages = providersPlugin.messages({
 		modelsRefreshedLabel: "Models last refreshed",
 		refreshedAt: (at: number) => formatTime(at, REFRESHED),
 		notRefreshedYet: "Not yet",
-		refreshModels: "Refresh",
+		refreshModels: "Refresh models",
 		refreshFailed: "Couldn't refresh the models. Try again later.",
 		noCatalog: "This provider's models aren't refreshed here.",
 		// The prompt cache settings.
@@ -83,6 +84,12 @@ export const messages = providersPlugin.messages({
 		// The command menu's model commands (`model-commands.tsx`).
 		changeModel: "Change model…",
 		thinkingLevelCommand: "Thinking level…",
+		/** What else Cmd+K finds Thinking level… by. */
+		modelThinkingLevel: "Change model thinking",
+		/** Thinking levels' page without a model to change the level of. */
+		noModelChosen: "No model chosen yet.",
+		/** Thinking levels' page over a model that doesn't reason. */
+		noThinkingLevels: "This model has no thinking levels.",
 		thinking: "Thinking",
 		pickedModel: (name: string, provider: string) => `Model: ${name} (${provider})`,
 		pickedLevel: (level: string) => `Thinking level: ${level}`,
@@ -145,7 +152,20 @@ export const messages = providersPlugin.messages({
 		keeperWaiting: "Its provider can't be loaded now: kept as it was.",
 		keptPending: "Its entry in models.json isn't in force now: see `pi-roam config check`.",
 		configNoLongerFits: "Its configuration no longer fits: edit it as JSON.",
-		// A provider's configuration in its Settings (`config-sheets.tsx`).
+		// A provider's configuration in its Settings (`config-sheets.tsx`), under its heading.
+		connection: "Connection",
+		advanced: "Advanced",
+		retryRead: "Reload values",
+		savedReadFailed: "Saved, but the updated values couldn't be loaded.",
+		details: "Details",
+		copied: "Copied",
+		signInNeeded: "Sign-in required",
+		loading: "Loading…",
+		positiveInteger: "Enter a whole number above 0.",
+		requiredName: "Enter a name.",
+		removeModelHint: (name: string) => `Remove ${name} from this provider for everyone who uses it?`,
+		removeHeaderHint: (name: string) =>
+			`Requests to this provider will no longer include the configured ${name} header.`,
 		address: "Address",
 		providerDefault: "Provider default",
 		addressHint: "Requests go here instead of the provider's own address. Empty: the provider's own.",

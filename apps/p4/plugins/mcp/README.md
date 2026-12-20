@@ -48,12 +48,13 @@ return found.structuredOutput;
 
 - `make({ workspace?, name, transport })`: a server in the session or a place (Admin there); `transport` is
   `{ kind: "http", url }` or `{ kind: "stdio", command, args, folder? }` (a program on This device: the agents need
-  Work there). Answers `{ server }`; the agents are Admin of what they make.
+  Work there). Answers `{ server }`; the agents get no role of their own on what they make: their role at its place
+  decides.
 - `config({ server })`: its name, alias, status (`connecting`, `connected`, `signIn`, `failed`), last problem in words,
   its tools' names, how it is reached (with Configure) and whether a sign-in source keeps it. A server on its first
   connect is waited for up to 10 s (a server the agents hold nowhere connects only while a call holds it).
 - `configure({ server, transport?, alias? })` and `reconnect({ server })`: Configure (people at Editor, agents at
-  Admin; theirs on what they made). A new address drops the sign-in; a server kept from an mcp.json file or signed in
+  Admin). A new address drops the sign-in; a server kept from an mcp.json file or signed in
   through a sign-in source refuses one.
 - `ask_sign_in({ server, why })`: only while the status is `signIn` (a first connect waited for as `config` does).
   Raises `pi.mcp.sign-in` in the session (`sign-in-request.ts`). The card in the asking conversation and the Inbox
@@ -83,10 +84,10 @@ if (status === "signIn") await tools.pi__mcp__server__ask_sign_in({ server, why:
   Program on This device (a command such as `npx -y @modelcontextprotocol/server-everything`, and a full folder path,
   the home folder without one). Pi starts the program on This device, as the account Pi runs as, and talks to it over
   its input and output. The command is split as a shell reads it (quotes, backslashes), with no variables or globs.
-- **Its Settings:** the status ("Connecting…", "Connected · 3 tools", "Needs you to sign in", "Can't connect" with
-  Details; it tries again by itself), how it is reached, its **Alias** ("Its tools are named after the alias
-  (mcp__alias__tool), as pi names them"), Save, Reconnect, its tools, and **Sign in**, Sign in again or Sign out for a
-  server by address. Sign in runs in the browser; a local return address is offered when a server refuses HTTPS
+- **Its Settings:** the status and **Tools** come first, followed by **Sign in** or **Sign out** where available and
+  **Reconnect**. Connection failures show a notice with expandable details while Pi retries. Under **Configuration**,
+  **Save** applies edits to the connection and alias, and is disabled until a value changes. An alias edit updates how
+  the tools are named. Sign in runs in the browser. A local return address is offered when a server refuses HTTPS
   registration, and pasting the return address works either way. Changing the address needs signing in again.
 - **mcp.json** in a place's Settings: two switches, "The machine's file (~/.config/pi/mcp.json)" and "The project's file
   (.pi/mcp.json)". Seen from a session it also lists each location's files and servers with their status and tools,

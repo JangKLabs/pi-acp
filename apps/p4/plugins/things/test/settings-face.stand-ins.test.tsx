@@ -102,6 +102,21 @@ describe("a managed thing's Settings face on stand-ins (phone)", () => {
 	});
 
 	// An owner: Share at Pi; the kit lets no person in (its one tick is for agents).
+	// The security review before the release: a move changes who gets a thing, so only who may share it moves it.
+	it("offers an Editor let in on a thing living here Delete; Move only to who may share it", async () => {
+		page = await thingsProbe(
+			"settings-thing",
+			{ t: plan },
+			{
+				tree: tree(["move", "hide"], [{ thing: plan, kind: PLAIN, name: "Plan", ticks: ["read", "edit"] }]),
+				answers: DONE,
+				viewport: PHONE,
+			},
+		);
+		await present("[data-things-delete]");
+		assert.ok(document.querySelector("[data-things-move-open]") === null, "no Move without Share's check");
+	});
+
 	it("offers a Share holder of an agents-only kit from above its Share, no Delete or Move", async () => {
 		const owner = ["move", "rename", "hide", "share"] as const;
 		page = await thingsProbe(
@@ -151,8 +166,10 @@ describe("a managed thing's Settings face on stand-ins (phone)", () => {
 			assert.ok(document.querySelector(absent) === null, `no ${absent}`);
 		const checked = () => document.querySelector(hide)?.getAttribute("aria-checked");
 		assert.equal(checked(), "false", "shown here");
-		// The switch works: hidden here, and shown again.
-		await page.user.click(await present(hide));
+		// Pressing the visible label disables the thing. Pressing the switch enables it again.
+		const label = await present('[data-things-from-line="hide"] label');
+		assert.equal(label.textContent, "From Global · Disable here");
+		await page.user.click(label);
 		await waitFor(() => assert.equal(checked(), "true", "hidden here"));
 		await page.user.click(await present(`${hide}:not([disabled])`));
 		await waitFor(() => assert.equal(checked(), "false", "shown again"));
@@ -175,7 +192,10 @@ describe("moving a thing from its Settings on stand-ins (phone)", () => {
 			{ t: plan },
 			{
 				tree: {
-					...tree(["move", "hide"], [{ thing: plan, kind: PLAIN, name: "Plan", ticks: ["read", "edit"] }]),
+					...tree(
+						["move", "hide"],
+						[{ thing: plan, kind: PLAIN, name: "Plan", ticks: ["read", "edit"], shares: true }],
+					),
 					children: [
 						{
 							workspace: TEAM,
@@ -183,7 +203,8 @@ describe("moving a thing from its Settings on stand-ins (phone)", () => {
 							name: "Team",
 							ticks: ["move", "hide"],
 							makes: [PLACE],
-							things: [{ thing: plan, kind: PLAIN, name: "Plan", ticks: ["read", "edit"] }],
+							// Shares it: a move changes who gets it.
+							things: [{ thing: plan, kind: PLAIN, name: "Plan", ticks: ["read", "edit"], shares: true }],
 							children: [{ workspace: lab, kind: PLACE, name: "Lab", ticks: ["move", "hide"] }],
 						},
 					],

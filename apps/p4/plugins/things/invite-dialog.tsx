@@ -9,8 +9,8 @@
 // the machines its own agents work on (`InviteAgents`), which a newcomer who may send to them reaches. Then one Create
 // link, and the link to copy (`Workspace.invite`), shown again from its row in Share by link (`LinkRows`). A
 // link the server answered relative (the Pi has no public address) is completed with the page's origin; on a loopback
-// address that link works only on this device, which the sheet says, with the offer of a public address
-// (`PublicAddressSetup`, a plugin's).
+// address that link works only on this device, which the sheet says, with the ways other plugins offer to reach the Pi
+// (`PublicAddressParts` at `invite`).
 
 import { Button, CopyButton, Input, Stack, Text } from "@earendil-works/elanor-react";
 import {
@@ -35,7 +35,6 @@ import {
 	RowNote,
 	SheetFrame,
 	useAction,
-	useComponent,
 	useHeld,
 	useLocate,
 	useMessages,
@@ -47,13 +46,13 @@ import {
 } from "@earendil-works/p4/v1/web";
 import { useDialog, usePicker } from "@earendil-works/p4/v1/web/kit";
 import { useMemo, useState } from "react";
-import { PublicAddressSetup } from "./contract.web.ts";
+import { PublicAddressPartsAt, SharePartsAt } from "./contract.web.ts";
 import { ErrorLine } from "./error-line.tsx";
 import { HoldError } from "./hold-error.tsx";
 import styles from "./invite.module.css";
 import { page, RUNG_WORD } from "./page-messages.ts";
 import { PickSheet } from "./pick-sheet.tsx";
-import { qrCode } from "./qr-code.ts";
+import { QrImage } from "./qr-image.tsx";
 import { FoldRow } from "./rows.tsx";
 import type { ShareTicks } from "./share-ticks.ts";
 import { INFO } from "./workspace-info.ts";
@@ -160,9 +159,11 @@ export function Invite({
 						</div>
 						<RowList>
 							<PickRow
+								pending={frozen}
+								presentation="dropdown"
 								data={{ "data-things-invite-role": role }}
 								label={t("inviteRole")}
-								onPick={frozen ? undefined : setRole}
+								onPick={setRole}
 								options={RUNGS.map((rung) => ({ value: rung, label: t(RUNG_WORD[rung]) }))}
 								value={role}
 							/>
@@ -182,9 +183,11 @@ export function Invite({
 								<>
 									<UsesRows frozen={frozen} onUses={setUses} uses={uses} />
 									<PickRow
+										pending={frozen}
+										presentation="dropdown"
 										data={{ "data-things-invite-valid": valid }}
 										label={t("expiresIn")}
-										onPick={frozen ? undefined : setValid}
+										onPick={setValid}
 										options={VALID.map(({ key }) => ({ value: key, label: validWords(key) }))}
 										value={valid}
 									/>
@@ -198,6 +201,7 @@ export function Invite({
 							</RowNote>
 						) : null}
 						<SessionMachines share={share} workspace={workspace} />
+						<SharePartsAt slot="invite" workspace={workspace} {...(thing === undefined ? {} : { thing })} />
 						<ErrorLine text={action.error} />
 						<Button
 							className={styles.create}
@@ -226,7 +230,7 @@ export function Invite({
 						</Button>
 					</>
 				) : (
-					<Stack gap="small">
+					<Stack align="center" className={styles.made} gap="small">
 						<Text data-things-invite-for="">
 							{made.note === "" ? t("inviteLink") : t("inviteLinkFor", made.note)}
 						</Text>
@@ -283,60 +287,36 @@ function GroupLine({
 
 /**
  * Invite link `url` as the server answered it, to copy: completed with the page's origin when relative (the Pi has no
- * public address), the note that it works only on this device where the page is on a loopback address (with a
- * plugin's offer of a public address), and its QR code. The invite sheet's made link and a link's Show link both.
+ * public address), the note that it works only on this device where the page is on a loopback address (with the
+ * plugins' ways to reach the Pi), and its QR code. The invite sheet's made link and a link's Show link both.
  */
 export function LinkToCopy({ url, autoFocus = false }: { readonly url: string; readonly autoFocus?: boolean }) {
 	const { t } = useMessages(page);
 	const absolute = new URL(url, location.origin);
 	const local = !URL.canParse(url) && isLoopback(absolute);
 	return (
-		<Stack data-things-link-to-copy="" gap="small">
-			<Input autoFocus={autoFocus} data-things-invite-url="" readOnly value={absolute.href} />
+		<Stack align="center" className={styles.link} data-things-link-to-copy="" gap="small">
+			<Input autoFocus={autoFocus} className={styles.url} data-things-invite-url="" readOnly value={absolute.href} />
 			<CopyButton data-things-invite-copy="" value={absolute.href}>
 				{t("copy")}
 			</CopyButton>
 			{local ? <LocalOnly /> : null}
-			<QrImage text={absolute.href} />
+			<div className={styles.qr}>
+				<QrImage label={t("qrCodeLabel")} text={absolute.href} />
+			</div>
 		</Stack>
 	);
 }
 
-/**
- * The link as a QR code a phone scans: dark on light in every theme (scanners read a dark code on a light ground), in
- * its quiet zone of 4 modules.
- */
-function QrImage({ text }: { readonly text: string }) {
-	const { t } = useMessages(page);
-	const modules = useMemo(() => qrCode({ text }), [text]);
-	const size = modules.length + 8;
-	const path = modules
-		.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x + 4} ${y + 4}h1v1h-1z`] : [])))
-		.join("");
-	return (
-		<svg
-			aria-label={t("qrCodeLabel")}
-			className={styles.qr}
-			data-things-invite-qr=""
-			role="img"
-			shapeRendering="crispEdges"
-			viewBox={`0 0 ${size} ${size}`}
-		>
-			<path d={path} />
-		</svg>
-	);
-}
-
-/** Under a link that works only on this device: says so, then a plugin's offer of a public address, if any. */
+/** Under a link that works only on this device: says so, then the plugins' ways to reach the Pi, if any. */
 function LocalOnly() {
 	const { t } = useMessages(page);
-	const Setup = useComponent(PublicAddressSetup);
 	return (
 		<>
 			<Text className={styles.muted} data-things-invite-local="">
 				{t("inviteLinkLocal")}
 			</Text>
-			{Setup === undefined ? null : <Setup />}
+			<PublicAddressPartsAt slot="invite" />
 		</>
 	);
 }
@@ -356,15 +336,12 @@ function UsesRows({
 	return (
 		<>
 			<PickRow
+				pending={frozen}
+				presentation="dropdown"
 				data={{ "data-things-invite-uses": uses.kind }}
 				label={t("inviteUses")}
-				onPick={
-					frozen
-						? undefined
-						: (kind) =>
-								onUses(
-									kind === "count" ? { kind, text: "" } : kind === "unlimited" ? { kind } : { kind: "one" },
-								)
+				onPick={(kind) =>
+					onUses(kind === "count" ? { kind, text: "" } : kind === "unlimited" ? { kind } : { kind: "one" })
 				}
 				options={[
 					{ value: "one", label: t("usesOne") },

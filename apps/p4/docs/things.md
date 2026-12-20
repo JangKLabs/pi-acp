@@ -9,7 +9,13 @@ lists, page registries and hooks, served by the core facets `pi.things`), the th
 
 **Answers.** Everything below computes, from the role rows, the things' places and the switches, one *answer* per
 caller, thing and workspace: its ticks with every tick they give, the kind and contract version they were read at,
-the depth of its place above the workspace, the name (`Answer`, `contract.server.ts`).
+the depth of its place above the workspace, the name (`Answer`, `contract.server.ts`). The ticks are the caller's role
+on the thing (`thing-rung.ts`, capped at Participant through a place below the thing's own) looked up in the kind's
+rung table, plus, through such a place, the kind's `here` ticks of the caller's role at the workspace asked
+(`ticksThrough` in `rules.ts`). Two places make ticks that way: `AccessRules.#ticksOn`, every answer's, and
+`newAgentsTicks`, a new session's own agents' (Participant on what comes down, Editor's here ticks). `placedOf`
+(`located.ts`) reads a role's ticks directly, but only at the thing's own place, where `here` changes nothing. Plugin
+code reads a thing's ticks from an answer (`givesTo`, `Things.answerOf`, an admission), never from a role.
 
 **One store, one writer.** `ThingsStore` (`store.ts`, server) owns every table (`tables.ts`; people in `people.ts`)
 and is their only writer; it is internal to the base (no entry point exports it). Plugins' server code uses `Things`
@@ -113,8 +119,9 @@ cuts the top line in one commit (the subtree gives nothing from then on), then `
 it one workspace per background commit, found by parent, deepest first.
 
 **Moving a workspace** (`moveWorkspace` on the parent's `Workspace`, given by Move there; its report `MovePreview`). The write
-reads both lines at its turn (`tree.moving`), then its check decides at the commit: Move at the parent and at `to` for a
-wire caller (`moveWorkspaceCheck`), then the structure (`moveWorkspaceRefusal` in `tree.ts`: live and right below, `to`
+reads both lines at its turn (`tree.moving`), then its check decides at the commit: Move at the parent and at `to` and Share
+in the workspace for a wire caller (`moveWorkspaceCheck`: a move changes who gets it, so only who may share it moves
+it; `moveCheck` asks Share's check on a moved thing likewise), then the structure (`moveWorkspaceRefusal` in `tree.ts`: live and right below, `to`
 live and neither it nor below it, holding workspaces). The one commit removes the uses of groups whose managing
 workspace it leaves (`tree.moveWorkspace`, found by the groups, never the subtree), sets the line's parent, and rewrites
 the path text of the line and of every line below it, archived ones included, with one statement (`tree.moveWorkspace`).
@@ -129,7 +136,10 @@ wouldn't. It reads three World answers (`move-report.ts`: what the workspace's a
 stops being present; named where the caller may see them, else counted), takes one snapshot of the subtree at its turn
 (`subtreeOf`, `thing-references.ts`) in which each plugin's `ThingReferences` contribution counts its stored
 choices naming a lost thing, and flags archived lines below with one index seek (`tree.archivedBelow`,
-`archivedLeftOut`). A failed contribution fails the report.
+`archivedLeftOut`). A failed contribution fails the report. `MovePreview`'s admission refuses in words what the World
+already tells of the move's check (no Move at either end, no Share in the workspace, a destination at or below it, a
+kind not registered, a destination holding no workspaces): a denial answers a hold at once, while a first read the
+store refuses fails `MovePreview`'s source, which a holder waits out as a dependency's failure until its deadline.
 
 **The World** (`world.ts`, one per store attempt, owned by the store object):
 
@@ -198,7 +208,9 @@ of the kind's plugin). `thing-server.ts` serves a kind's object with it and its 
 | An archived workspace, the archive list | `archive.ts`, `archived-lists.ts`; what asks the list again: `list-watches.ts` |
 | Inert crumbs or children | `presence-paths.ts`, `world-view.ts` |
 | A page says Not available, or the wrong view or app opens | `page-view.ts`, `located.ts`, `view-order.ts`, `app-order.ts` (the last two pure: one rule per step) |
-| A rung's ticks, a kind's table | `rung-table.ts` (the table, computed at declaration: `kind.ts`), `rungs.ts` (a tick's reach), `kind-forms.ts` (the table's record), `role-at.ts` (`roleAt`, who wins), `thing-rung.ts` (rule (c): the rung of a thing reached from below its place), `rules.ts` (what a place has, a role's ticks), `role-rows.ts` (the system's rows, the role writes) |
+| A rung's ticks, a kind's table | `rung-table.ts` (the table, computed at declaration: `kind.ts`; its `here` sets and the refusal of a here tick giving a member), `rungs.ts` (a tick's reach), `kind-forms.ts` (the table's record), `role-at.ts` (`roleAt`, who wins), `thing-rung.ts` (rule (c): the rung of a thing reached from below its place), `rules.ts` (what a place has, a role's ticks, `ticksThrough`: the here ticks through a place), `role-rows.ts` (the system's rows, the role writes) |
+| An agent's Admin for a while (an elevation), or one that didn't end | `elevations.ts` (the writes, Take back's check), `role-at.ts` (`WalkRows.elevated`: the Admin pass), `store.ts` (the ends' loop, `deadlines.ts`; the open's sweep), `archive.ts` (held out, a restore past its end), `elevation-ends.ts` (telling the agents of an end); what people see: `session-elevations.ts` (the dock's list), `list-rows.ts` (`ShareRow.elevation`: Share's row stays "Admin · elevated", by whom and until when and Take back in the party's sheet), `world-views.ts` (`RowAccess.elevated`); target §11 "Elevations"; `test/things/elevations.test.ts`, `test/things/session-elevations.test.ts` |
+| A tick a person has at one place and not at another (a machine's Use) | a `here` tick: `rules.ts` `ticksThrough` (the role at the place asked, uncapped), `access-rules.ts` `#ticksOn`, `newAgentsTicks` (a new session's agents: Editor's here ticks); `test/things/here-ticks.test.ts` |
 | A value from `pi.json` not pushed, or pushed again | `policy-push.ts` (the step: its inputs, what is due), `policy-records.ts` (what was pushed, removals), the kind's `policy.value` hooks; `test/things/policy-push.test.ts` |
 | A lock stays "Being applied", is released or held closed | `policy-locks.ts` (requests, bind, settle), `policy-push.ts` (`#settle`, the deadline), `lookup.ts` (a locked kind's table and seed), `rules.ts` `accessHere` |
 | An interface hold refused | `binding.ts`, `interface-accepts.ts`, `thing-as.ts` |
@@ -422,8 +434,6 @@ To understand how the layer works (read, don't copy into plugins):
 Not built, things-layer parts only (the other planned items are their area docs'):
 - §7, §14: interface and kind lists for server code ([ERNDL-1427
   thingsSourceOf](https://linear.app/earendil/issue/ERNDL-1427)).
-- §11: Share's role menu changing only what it names, `setRung` and `setExtra` beside the whole-row `setRole`
-  ([ERNDL-1579 Share's role menu changes only what it names](https://linear.app/earendil/issue/ERNDL-1579)).
 - §14: `RolePlaces` rebuilding only the changed subtree, reaching only the views a change touches ([ERNDL-1563
   RolePlaces: rebuild only the changed subtree, reach only the views a change
   touches](https://linear.app/earendil/issue/ERNDL-1563)).

@@ -32,6 +32,11 @@ export const messages = controlPlugin.messages({
 		cardListed: "Listed the plugins",
 		cardListFailed: "Listing the plugins failed",
 		cardLists: (count: number) => (count === 1 ? "Listed the plugins" : `Listed the plugins ${count} times`),
+		cardErrorsReading: "Reading the page errors",
+		cardErrorsRead: "Read the page errors",
+		cardErrorsFailed: "Reading the page errors failed",
+		cardErrorsReads: (count: number) =>
+			count === 1 ? "Read the page errors" : `Read the page errors ${count} times`,
 		cardTurningOn: (plugin: string, count: number) =>
 			count === 1 ? `Turning on ${plugin}` : `Turning on ${count} plugins`,
 		cardTurningOff: (plugin: string, count: number) =>
@@ -103,14 +108,18 @@ export const messages = controlPlugin.messages({
 		// Its tools kind's title in Settings (`switchesPage`).
 		toolsTitle: "Plugin tools",
 		// Its tools kind's Settings (`switchesPage`): the note, what hiding it means, a row per switch.
-		toolsNote:
-			"Agents load changed plugins, restart the server, turn plugins on and off, and install, update or create them: they change what runs on this Pi.",
+		toolsNote: "Agents can change what runs on this Pi. These tools require Work access on This device.",
 		toolsHidden: "Disabled here: agents here and below get no plugin tools.",
+		groupRuntime: "Server and diagnostics",
+		groupPlugins: "Installed plugins",
+		groupSources: "Sources and updates",
 		toolApply: "Apply plugin changes",
 		toolApplyLine: "Loads changed plugins on the server and in every session.",
 		toolRestart: "Restart the server",
-		toolRestartLine: "Every session's work pauses for a moment.",
-		toolConfig: "Read the config files",
+		toolRestartLine: "Briefly pauses work in every session.",
+		toolConfig: "Read configuration",
+		toolErrors: "Read page errors",
+		toolErrorsLine: "Includes who reported each error.",
 		toolList: "List plugins",
 		toolSwitch: "Turn plugins on and off",
 		toolSources: "List plugin sources",
@@ -118,7 +127,7 @@ export const messages = controlPlugin.messages({
 		toolInstall: "Install plugins",
 		toolInstallLine: "Their server code runs with access to all of Pi.",
 		toolRemove: "Remove plugin sources",
-		toolRemoveLine: "Their plugins stop; their data stays.",
+		toolRemoveLine: "Stops the plugins but keeps their data.",
 		toolUpdate: "Update plugins",
 		toolRetry: "Retry a failed install",
 		toolNew: "Create a plugin",

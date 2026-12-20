@@ -184,6 +184,9 @@ describe("Radius's models' Settings face", () => {
 			},
 		});
 		await page.screen.findByText("Radius's models can't be listed right now.");
+		assert.ok(page.screen.queryByText("pi-ai's provider won't load") === null);
+		await page.user.click(await page.screen.findByRole("button", { name: "Details" }));
+		await page.screen.findByText("pi-ai's provider won't load");
 		assert.deepEqual(page.errors, []);
 	});
 
@@ -199,11 +202,16 @@ describe("Radius's models' Settings face", () => {
 	it("shows its prompt cache settings, changed with Manage", async () => {
 		page.render(<Provider />);
 		await page.screen.findByText("Prompt cache");
+		await page.user.click(await page.screen.findByRole("combobox", { name: /Cache retention/ }));
+		await page.user.click(await page.screen.findByRole("option", { name: "Long (1 hour)" }));
 		await page.user.click(await page.screen.findByRole("switch", { name: /Keep cache warm/ }));
 		await waitFor(() =>
 			assert.deepEqual(
 				page.log.calls.map(({ method, args }) => [method, args]),
-				[["setPromptCache", { warm: false }]],
+				[
+					["setPromptCache", { retention: "long" }],
+					["setPromptCache", { warm: false }],
+				],
 			),
 		);
 		assert.deepEqual(page.errors, []);
@@ -224,14 +232,16 @@ describe("when Radius's models were last refreshed", () => {
 		await waitFor(() => assert.match(refreshed(), /Models last refreshedNot yet/u));
 		refreshedAt.set({ kind: "refreshed", at: ids.epochMs(Date.parse("2026-12-14T13:03:00Z")) });
 		await waitFor(() => assert.match(refreshed(), /Models last refreshed.*2026/u));
-		assert.ok(page.screen.queryByText("Refresh") === null, "no Refresh without Manage");
+		assert.ok(page.screen.queryByText("Refresh models") === null, "no Refresh models without Manage");
+		await page.screen.findByText("Short (5 minutes)");
+		assert.ok(page.screen.queryByRole("combobox") === null);
 		assert.deepEqual(page.errors, []);
 	});
 
 	it("refreshes with Manage", async () => {
 		page = await opened(["manage", "read"]);
 		page.render(<Provider />);
-		await page.user.click(await page.screen.findByText("Refresh"));
+		await page.user.click(await page.screen.findByText("Refresh models"));
 		await waitFor(() =>
 			assert.deepEqual(
 				page.log.calls.map(({ method }) => method),
@@ -244,12 +254,12 @@ describe("when Radius's models were last refreshed", () => {
 	it("shows neither the time nor Refresh while the Pi has no usable sign-in", async () => {
 		page = await opened(["manage", "read"]);
 		page.render(<Provider />);
-		await page.screen.findByText("Refresh");
+		await page.screen.findByText("Refresh models");
 		info.set({ ...SIGNED_IN, status: "signInAgain" });
 		refreshedAt.set({ kind: "none" });
 		await page.screen.findByText("Global → Radius needs a sign-in");
 		await waitFor(() => assert.ok(page.screen.queryByText("Models last refreshed") === null, "no time"));
-		assert.ok(page.screen.queryByText("Refresh") === null, "no Refresh");
+		assert.ok(page.screen.queryByText("Refresh models") === null, "no Refresh models");
 		assert.deepEqual(page.errors, []);
 	});
 
@@ -257,8 +267,16 @@ describe("when Radius's models were last refreshed", () => {
 		refreshes = "refused";
 		page = await opened(["manage", "read"]);
 		page.render(<Provider />);
-		await page.user.click(await page.screen.findByText("Refresh"));
-		await page.screen.findByText("Couldn't refresh the models. Try again later.");
+		await page.user.click(await page.screen.findByText("Refresh models"));
+		const error = await page.screen.findByText("Couldn't refresh the models. Try again later.");
+		const cache = await page.screen.findByText("Prompt cache");
+		assert.ok(
+			error.compareDocumentPosition(cache) & Node.DOCUMENT_POSITION_FOLLOWING,
+			"the failure belongs to Refresh, before the cache",
+		);
+		refreshes = "ok";
+		await page.user.click(await page.screen.findByText("Refresh models"));
+		await waitFor(() => assert.ok(!error.isConnected));
 		assert.deepEqual(page.errors, []);
 	});
 });

@@ -1,7 +1,7 @@
 // The rows a settings list is made of, on one grid: what the tokens of `row-tokens.ts` (`/v1/web`) draw.
 // The things plugin's own views draw these directly, and `FoldRow` and `ActRow`, which have no token.
 
-import { Checkbox, IconButton, Input, Search, Switch } from "@earendil-works/elanor-react";
+import { Checkbox, Dropdown, IconButton, Input, Search, Switch } from "@earendil-works/elanor-react";
 import { QUERY_MAX } from "@earendil-works/p4/v1";
 import {
 	CheckIcon,
@@ -30,7 +30,16 @@ import type {
 	TextRowProps,
 	ValueRowProps,
 } from "@earendil-works/p4/v1/web/kit";
-import { type ComponentType, type CSSProperties, type ReactNode, useId, useRef, useState } from "react";
+import {
+	type ComponentType,
+	type CSSProperties,
+	type ReactElement,
+	type ReactNode,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { SmallSheet } from "./row-sheet.tsx";
 import styles from "./rows.module.css";
 
@@ -141,23 +150,27 @@ function Item({
 }
 
 /** A row's own act at its end: a `More` (⋯), or another act with its own icon (`ActRow`). */
-type RowAct = More & { readonly Icon?: ComponentType };
+export type RowAct = More & {
+	readonly Icon?: ComponentType;
+	readonly renderMenu?: (trigger: ReactElement) => ReactNode;
+};
 
 /** A row's ⋯ (see `More`), or its own act's icon, over the row's end. */
 function MoreButton({ more }: { readonly more: RowAct }) {
 	const Icon = more.Icon ?? MoreHorizIcon;
-	return (
+	const trigger = (
 		<IconButton
 			aria-label={more.label}
 			className={styles.more}
 			density="compact"
 			hierarchy="tertiary"
-			onClick={more.onChoose}
+			onClick={more.renderMenu === undefined ? more.onChoose : undefined}
 			{...more.data}
 		>
 			<Icon />
 		</IconButton>
 	);
+	return more.renderMenu === undefined ? trigger : more.renderMenu(trigger);
 }
 
 /** A label and a switch; read only without `onChange` (or while `disabled`: a write out). */
@@ -207,10 +220,12 @@ export function SwitchRow({ label, description, checked, onChange, disabled, mor
 function Label({
 	label,
 	description,
+	descriptionId,
 	id,
 }: {
 	readonly label: ReactNode;
 	readonly description: ReactNode | undefined;
+	readonly descriptionId?: string;
 	readonly id?: string;
 }) {
 	if (description === undefined)
@@ -224,19 +239,31 @@ function Label({
 			<span className={styles.label} id={id}>
 				{label}
 			</span>
-			<span className={styles.description}>{description}</span>
+			<span className={styles.description} id={descriptionId}>
+				{description}
+			</span>
 		</span>
 	);
 }
 
 /** A label and a checkbox at the end; the whole row its label. */
-export function CheckRow({ label, checked, onChange, data }: CheckRowProps) {
+export function CheckRow({ label, description, checked, onChange, disabled, data }: CheckRowProps) {
 	const id = useId();
+	const labelId = `${id}-label`;
+	const descriptionId = description === undefined ? undefined : `${id}-description`;
 	return (
-		<Item as="div" Icon={undefined}>
+		<Item as="div" disabled={onChange === undefined} Icon={undefined}>
 			<label className={styles.switchLabel} htmlFor={id}>
-				<span className={styles.label}>{label}</span>
-				<Checkbox.Root checked={checked} id={id} onCheckedChange={(on: boolean) => onChange(on)} {...data}>
+				<Label description={description} descriptionId={descriptionId} id={labelId} label={label} />
+				<Checkbox.Root
+					aria-describedby={descriptionId}
+					aria-labelledby={labelId}
+					checked={checked}
+					disabled={onChange === undefined || disabled === true}
+					id={id}
+					onCheckedChange={(on: boolean) => onChange?.(on)}
+					{...data}
+				>
 					<Checkbox.Indicator />
 				</Checkbox.Root>
 			</label>
@@ -277,12 +304,14 @@ export function ValueRow({ label, description, value, control, onChoose, href, m
  */
 export function ActRow({
 	label,
+	description,
 	onChoose,
 	act,
 	Icon,
 	data,
 }: {
 	readonly label: ReactNode;
+	readonly description: ReactNode;
 	readonly onChoose: () => void;
 	readonly act: More & { readonly Icon: ComponentType };
 	readonly Icon?: ComponentType;
@@ -290,7 +319,7 @@ export function ActRow({
 }) {
 	return (
 		<Item as="button" data={data} Icon={Icon} more={act} onClick={onChoose}>
-			<Label description={undefined} label={label} />
+			<Label description={description} label={label} />
 			<span className={styles.end} />
 		</Item>
 	);
@@ -298,17 +327,28 @@ export function ActRow({
 
 /**
  * A label and the chosen value's label; a press opens `options` (the chosen one checked), a pick applies it at once
- * (`onPick`): a menu on a wide viewport, a small sheet of choices on a phone. Read only without `onPick`.
+ * (`onPick`): a menu on desktop and a sheet on a phone, or a dropdown at both widths. Read only without `onPick`.
  */
-export function PickRow<V extends string>({ label, description, options, value, onPick, data }: PickRowProps<V>) {
+export function PickRow<V extends string>({
+	label,
+	description,
+	options,
+	value,
+	placeholder,
+	onPick,
+	data,
+	presentation,
+	pending,
+}: PickRowProps<V>) {
 	const narrow = useNarrowViewport();
-	const shown = options.find((option) => option.value === value)?.label ?? "";
+	const shown = options.find((option) => option.value === value)?.label ?? placeholder ?? "";
 	if (onPick === undefined) return <ValueRow data={data} description={description} label={label} value={shown} />;
 	const props = { label, description, options, value, onPick, shown, data };
+	if (presentation === "dropdown") return <PickDropdownRow {...props} pending={pending} />;
 	return narrow ? <PickSheetRow {...props} /> : <PickMenuRow {...props} />;
 }
 
-/** What a `PickRow`'s two forms take: its props and the chosen value's label. */
+/** What a `PickRow`'s editable forms take: its props and the chosen value's label. */
 type PickProps<V extends string> = {
 	readonly label: ReactNode;
 	readonly description: ReactNode | undefined;
@@ -340,6 +380,79 @@ function PickFace({
 	);
 }
 
+/** A short list anchored to the value. Losing Edit unmounts this picker, dismissing the popup. */
+function PickDropdownRow<V extends string>({
+	label,
+	description,
+	options,
+	value,
+	onPick,
+	data,
+	pending,
+}: PickProps<V> & { readonly pending?: boolean }) {
+	const id = useId();
+	const popup = usePopup();
+	// A new value from another writer may remove the focused option. Dismiss the list and return focus to the trigger.
+	const [openedAt, setOpenedAt] = useState(value);
+	useLayoutEffect(() => {
+		if (popup.open && (pending || openedAt !== value)) popup.onOpenChange(false);
+	}, [popup, pending, openedAt, value]);
+	const picker = (
+		<Dropdown.Root<V>
+			items={options}
+			onOpenChange={(open) => {
+				if (open) setOpenedAt(value);
+				popup.onOpenChange(open);
+			}}
+			onValueChange={(next, details) => {
+				// While open, only an item press commits. Base UI also reports a reset to the initial
+				// value when a selected option disappears. Closed-trigger typeahead is a real pick.
+				if (popup.open && details.reason !== "item-press") return;
+				if (!pending && next !== null && next !== value) onPick(next);
+			}}
+			open={popup.open}
+			readOnly={pending}
+			value={value}
+		>
+			<Dropdown.Trigger
+				aria-describedby={description === undefined ? undefined : `${id}-description`}
+				aria-labelledby={`${id}-label ${id}-value`}
+				id={id}
+				variant="ghost"
+			>
+				<Dropdown.Value id={`${id}-value`} />
+				<Dropdown.Icon />
+			</Dropdown.Trigger>
+			<Dropdown.Portal>
+				<Dropdown.Positioner align="end">
+					<Dropdown.Popup>
+						<Dropdown.List>
+							{options.map((item) => (
+								<Dropdown.Item data-pick-option={item.value} key={item.value} value={item.value}>
+									<Dropdown.ItemText>{item.label}</Dropdown.ItemText>
+									<Dropdown.ItemIndicator />
+								</Dropdown.Item>
+							))}
+						</Dropdown.List>
+					</Dropdown.Popup>
+				</Dropdown.Positioner>
+			</Dropdown.Portal>
+		</Dropdown.Root>
+	);
+	return (
+		<ValueRow
+			control={picker}
+			data={data}
+			description={description === undefined ? undefined : <span id={`${id}-description`}>{description}</span>}
+			label={
+				<label htmlFor={id} id={`${id}-label`}>
+					{label}
+				</label>
+			}
+		/>
+	);
+}
+
 /** A wide viewport's `PickRow`: Elanor's menu of the values. */
 function PickMenuRow<V extends string>({ label, description, options, value, onPick, shown, data }: PickProps<V>) {
 	const popup = usePopup();
@@ -354,10 +467,12 @@ function PickMenuRow<V extends string>({ label, description, options, value, onP
 						<Menu.Popup>
 							{options.map((option) => (
 								<Menu.Item
+									aria-checked={option.value === value}
 									data-pick-option={option.value}
 									endAdornment={option.value === value ? <CheckIcon /> : undefined}
 									key={option.value}
 									onClick={() => onPick(option.value)}
+									role="menuitemradio"
 								>
 									{option.label}
 								</Menu.Item>
@@ -393,6 +508,7 @@ function PickSheetRow<V extends string>({ label, description, options, value, on
 							<RowList>
 								{options.map((option) => (
 									<ChoiceRow
+										current={option.value === value}
 										data={{ "data-pick-option": option.value }}
 										end={option.value === value ? <CheckIcon /> : undefined}
 										Icon={undefined}
@@ -543,7 +659,7 @@ export function ChoiceRow({
 	disabled,
 	more,
 	data,
-}: ChoiceRowProps) {
+}: Omit<ChoiceRowProps, "more"> & { readonly more?: RowAct }) {
 	return (
 		<Item
 			as={href === undefined ? "button" : "link"}

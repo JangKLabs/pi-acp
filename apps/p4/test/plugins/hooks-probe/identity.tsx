@@ -13,7 +13,9 @@
 import {
 	BACKGROUND_CONTEXT,
 	type IdOf,
+	type KindName,
 	type LinkRow,
+	NO_KIND,
 	type PersonId,
 	type PluginName,
 	type RequestId,
@@ -62,6 +64,7 @@ import {
 	usePeople,
 	usePerson,
 	usePopup,
+	usePreHold,
 	usePublicHref,
 	useRegistry,
 	useRequest,
@@ -75,6 +78,8 @@ import {
 	useWatch,
 	useWorkspace,
 } from "@earendil-works/p4/v1/web";
+import { useSharedPhoneBar, useTitleRow } from "@earendil-works/p4/v1/web/chrome";
+import { useDrawerSwipe, useSessionTabs } from "@earendil-works/p4/v1/web/coding";
 import { useCommandMenuInput, useCommandMenuQuery, useOpenCommandMenu } from "@earendil-works/p4/v1/web/commands";
 import { useMachines } from "@earendil-works/p4/v1/web/environments";
 import { useFileLink } from "@earendil-works/p4/v1/web/files";
@@ -113,6 +118,7 @@ import {
 	useViewChoices,
 	useViewOrder,
 } from "@earendil-works/p4/v1/web/kit";
+import { usePaneShown } from "@earendil-works/p4/v1/web/layout";
 import { useSessionFileServerNames } from "@earendil-works/p4/v1/web/mcp";
 import { type ListGroup, type ListSource, useReportedList } from "@earendil-works/p4/v1/web/mentions";
 import { usePreference } from "@earendil-works/p4/v1/web/preferences";
@@ -121,6 +127,7 @@ import {
 	useConversationLocation,
 	useMainConversation,
 	useNearestDefaults,
+	usePaneConversations,
 	usePlaceActs,
 	useSessionAgent,
 	useSessionPreset,
@@ -180,6 +187,7 @@ type Inputs = {
 		readonly moving: "thing";
 		readonly from: WorkspaceId;
 		readonly thing: ThingId;
+		readonly kind: KindName;
 		readonly name: string;
 	};
 	readonly held: readonly { readonly workspace: WorkspaceId }[];
@@ -193,6 +201,9 @@ const onMove = () => {};
 const onPiece = () => {};
 
 const onClose = () => {};
+
+/** No element, for `useDrawerSwipe`'s `within` while it is off. */
+const NO_ELEMENT = { current: null };
 
 const NO_PIECE: readonly string[] = [];
 
@@ -273,6 +284,8 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
 	useComponent: () => useComponent(PageView),
 	useConversationLocation: ({ session }) => useConversationLocation(session, undefined),
 	useDialog: () => useDialog(onClose),
+	useDrawerSwipe: () =>
+		useDrawerSwipe({ side: "end", within: NO_ELEMENT, enabled: false, open: false, onOpen: onClose }),
 	useDrawingApp: () => useDrawingApp(),
 	useDrawnPage: () => useDrawnPage(usePageView()),
 	useErrorText: () => useErrorText(),
@@ -310,11 +323,13 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
 	useMoveRead: ({ moved, w }) => useMoveRead(moved, w),
 	useNames: () => useNames(),
 	useNarrowViewport: () => useNarrowViewport(),
+	useSharedPhoneBar: () => useSharedPhoneBar(),
 	useNearestDefaults: ({ w }) => useNearestDefaults(w),
 	useMarkRead: ({ session }) => useMarkRead(session),
 	useOpenConversation: () => useOpenConversation(),
 	useOpenThing: () => useOpenThing(),
 	useOpensWith: ({ w }) => useOpensWith(w),
+	usePaneConversations: ({ session }) => usePaneConversations(session),
 	usePlaceActs: ({ w }) => usePlaceActs(w),
 	useOverlayCommandScope: () => useOverlayCommandScope(),
 	useCommandScopeMark: () => useCommandScopeMark(),
@@ -330,6 +345,8 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
 		return usePageStep(page.kind === "app" || page.kind === "target" ? page : NO_PAGE, true);
 	},
 	usePageView: () => usePageView(),
+	// Outside a pane grid: `true`, the same answer.
+	usePaneShown: () => usePaneShown(),
 	usePeople: ({ w }) => usePeople(w),
 	usePluginInfo: () => usePluginInfo(SHOWN_PLUGINS),
 	usePluginWords: () => usePluginWords(),
@@ -345,9 +362,10 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
 	usePicker: ({ w }) => usePicker(w, { purpose: "people" }),
 	usePlaceAt: () => usePlaceAt(),
 	usePopup: () => usePopup(),
+	usePreHold: () => usePreHold(),
 	usePreference: () => usePreference(Flag),
 	usePrivatePreview: ({ w }) => usePrivatePreview(w),
-	// `undefined` until `PublicOrigin` answered, then the function while the origin stays.
+	// `undefined` until `PublicBase` answered, then the function while the origin stays.
 	usePublicHref: () => usePublicHref(),
 	useRegistry: () => useRegistry(PageConnection),
 	useReportedList: () => useReportedList(ASKED, GROUPS, LIMITS),
@@ -365,12 +383,16 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
 	useSessionPreset: ({ session }) => useSessionPreset(session, onMove),
 	useSelection: ({ w }) => useSelection(Places, { workspace: w }),
 	useSessionSide: () => useSessionSide(),
+	// Outside a session's area: none, the same answer.
+	useSessionTabs: () => useSessionTabs(),
 	useSheet: () => useSheet(),
 	// A new array of the same ids each render: the same answer.
 	useTargetNames: ({ w, t }) => useTargetNames({ workspaces: [w], things: [t] }),
 	useThing: ({ w, t }) => useThing(BellKind, w, t as IdOf<typeof BellKind>, NO_READ),
 	useThingFaces: () => useThingFaces(),
 	useThings: ({ w }) => useThings(w),
+	// Outside an app sharing the row: `null`, the same answer.
+	useTitleRow: () => useTitleRow(),
 	useViewChoices: ({ target }) => useViewChoices(target, "page"),
 	useViewOrder: ({ target }) => useViewOrder(target, { where: "page" }),
 	useWatch: ({ w }) => {
@@ -395,7 +417,7 @@ function useInputs(w: WorkspaceId, t: ThingId, s?: string | null, request?: Requ
 			session: (s ?? w) as SessionId,
 			request,
 			target: { kind: "workspace", workspace: w },
-			moved: { moving: "thing", from: w, thing: t, name: "Bell" },
+			moved: { moving: "thing", from: w, thing: t, kind: NO_KIND, name: "Bell" },
 			held: [{ workspace: w }],
 		}),
 		[w, t, s, request],

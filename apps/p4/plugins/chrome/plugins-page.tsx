@@ -6,7 +6,8 @@
 // folder's, is a link to its view. A switch
 // shows its new position at once while its call is out ("Turning off…"); a switch others depend on asks once, offering
 // to switch them too (checked) or the plugin alone; a refusal's words stand in the row's line. The order never moves a
-// row under the finger: failed first, then by title, whatever its switch.
+// row under the finger: failed first, then by title, whatever its switch. A plugin whose page code people's pages hit
+// errors in says how many on its row's line (its state stays: it runs); its view lists them.
 // The top of the page is Apply's and Restart's: while there is something to apply or restart, rows saying so open What
 // changed (the plugins an Apply would take and why, read from the server as it opens; the base files and the device
 // policy's change a restart loads), the last apply's row after them (alone while nothing is pending), Apply and
@@ -26,6 +27,7 @@ import {
 	type ApplyRecord,
 	type Context,
 	NO_TIME,
+	type PageError,
 	type PluginMarks,
 	type PluginName,
 	type PluginOrigin,
@@ -45,7 +47,6 @@ import {
 	ErrorLine,
 	type Held,
 	HistoryIcon,
-	homePath,
 	NotAvailable,
 	type PlainAccess,
 	RefreshIcon,
@@ -70,7 +71,7 @@ import { type ReactNode, useCallback, useEffect, useEffectEvent, useLayoutEffect
 import { AddPluginRow } from "./add-plugin.tsx";
 import { type ChromeWords, messages } from "./messages.ts";
 import { type Listed, lineOf, SwitchedRow } from "./plugin-switch.tsx";
-import { Lines, PluginShown, rowWords, Up } from "./plugin-view.tsx";
+import { Lines, PluginShown, rowWords } from "./plugin-view.tsx";
 import { chipShort, PLUGINS_PAGE, useOwnerPlugins, usePluginsChip } from "./plugins-chip.tsx";
 import styles from "./plugins-page.module.css";
 import { idOfRow, type PluginsRoute, pluginsPath } from "./plugins-route.ts";
@@ -106,9 +107,6 @@ export function PluginsAppView({ route, focus }: AppProps<PluginsRoute>) {
 		</div>
 	);
 }
-
-/** Home's address: where the list goes up to. */
-const HOME = homePath([]);
 
 /** Where a target focused in the app goes: its own defaults, whatever draws. */
 const DEFAULTS = { kind: "default" } as const;
@@ -172,6 +170,7 @@ const PLUGINS = [
 	"policy",
 	"sources",
 	"updates",
+	"pageErrors",
 ] as const;
 
 /**
@@ -198,12 +197,14 @@ export function PluginsSettingRow() {
 function Plugins({ held }: { readonly held: Held<typeof ControlPlugins, typeof PLUGINS> }) {
 	const { t } = useMessages(messages);
 	const words = usePluginWords();
-	const { status, plugins, problems, marks, toApply, lastApply, supervised, policy, sources, updates } = held.data;
+	const { status, plugins, problems, marks, toApply, lastApply, supervised, policy, sources, updates, pageErrors } =
+		held.data;
 	const more = useAction(held);
 	const sheet = useSheet();
 	const href = useLinkHref();
 	// Each plugin's source by its declared name; the sources with no plugin to show them get rows of their own.
 	const bySource = useMemo(() => sourcesByPlugin(sources.rows), [sources.rows]);
+	const errorsBy = useMemo(() => pageErrorsByPlugin(pageErrors.rows), [pageErrors.rows]);
 	const listed: Listed[] = plugins.rows
 		.map((row) => {
 			const { title, description } = rowWords(row, words);
@@ -250,8 +251,6 @@ function Plugins({ held }: { readonly held: Held<typeof ControlPlugins, typeof P
 		);
 	return (
 		<div className={styles.page} data-chrome-plugins="">
-			{/* Up to Home: the app has no rail, and an app on a phone's home screen has no Back of its own. */}
-			<Up href={href(HOME)} label={t("home")} />
 			<div className={styles.head}>
 				<span className={styles.icon}>
 					<ShapesIcon />
@@ -323,6 +322,8 @@ function Plugins({ held }: { readonly held: Held<typeof ControlPlugins, typeof P
 										held={held}
 										key={`${each.row.plugin}\0${each.row.root}`}
 										listed={each}
+										// A copy shadowed under its winner's Chord name runs nothing: the errors are the winner's.
+										pageErrors={each.state.kind === "shadowed" ? 0 : (errorsBy.get(each.row.plugin) ?? 0)}
 										titleOf={titleOf}
 										update={updateLine(
 											each.row.manifest === null ? undefined : bySource.get(each.row.manifest.name),
@@ -366,6 +367,13 @@ function Plugins({ held }: { readonly held: Held<typeof ControlPlugins, typeof P
 			) : null}
 		</div>
 	);
+}
+
+/** How many errors pages hit in each plugin, by its Chord name (the page's own, no plugin's, left out). */
+function pageErrorsByPlugin(rows: readonly PageError[]): ReadonlyMap<string, number> {
+	const counts = new Map<string, number>();
+	for (const { plugin } of rows) if (plugin !== null) counts.set(plugin, (counts.get(plugin) ?? 0) + 1);
+	return counts;
 }
 
 /** Each plugin's source by the plugin's declared name. */
@@ -453,22 +461,28 @@ function SourcesRows({ plugins, updates }: { readonly plugins: Sources; readonly
 	const automatic = useAction(plugins);
 	const checking = updates.running || check.pending;
 	return (
-		<>
-			<RowList data={{ "data-chrome-plugins-sources": "" }}>
+		<div data-chrome-plugins-sources="">
+			<RowList>
 				<AddPluginRow plugins={plugins} />
 				<ValueRow
 					data={{ "data-chrome-plugins-check": checking ? "running" : "" }}
 					Icon={RefreshIcon}
-					label={t("checkForUpdates")}
-					onChoose={checking ? undefined : () => void check.run((ctx) => plugins.checkUpdates({}, ctx))}
-					value={
-						checking
-							? t("checking")
-							: updates.lastRunAt === NO_TIME
-								? t("notChecked")
-								: t("checkedAt", updates.lastRunAt)
+					label={t("pluginUpdates")}
+					description={updates.lastRunAt === NO_TIME ? t("notChecked") : t("checkedAt", updates.lastRunAt)}
+					control={
+						<Button
+							density="compact"
+							hierarchy="secondary"
+							onClick={() => check.run((ctx) => plugins.checkUpdates({}, ctx))}
+							pending={checking}
+						>
+							{checking ? t("checking") : t("checkNow")}
+						</Button>
 					}
 				/>
+			</RowList>
+			<ErrorLine text={check.error} />
+			<RowList>
 				<SwitchRow
 					checked={updates.automatic}
 					data={{ "data-chrome-plugins-automatic": "" }}
@@ -482,8 +496,8 @@ function SourcesRows({ plugins, updates }: { readonly plugins: Sources; readonly
 					}
 				/>
 			</RowList>
-			<ErrorLine text={check.error ?? automatic.error} />
-		</>
+			<ErrorLine text={automatic.error} />
+		</div>
 	);
 }
 
@@ -747,18 +761,26 @@ const GROUP_WORDS = { earendil: "groupEarendil", yours: "groupYours" } as const;
 function PluginRow({
 	listed,
 	held,
+	pageErrors,
 	titleOf,
-	update,
+	update: available,
 }: {
 	readonly listed: Listed;
 	readonly held: Held<typeof ControlPlugins, typeof PLUGINS>;
+	/** How many errors pages hit in its page code: its line says so before an update (its state stays: it runs). */
+	readonly pageErrors: number;
 	readonly titleOf: (name: string) => string;
 	/** Its source's update in words, when one is available. */
 	readonly update: string | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const { row, state, title, Icon, href } = listed;
-	const data = { "data-chrome-plugin": row.plugin, "data-chrome-plugin-state": state.kind };
+	const data = {
+		"data-chrome-plugin": row.plugin,
+		"data-chrome-plugin-state": state.kind,
+		"data-chrome-plugin-page-errors": String(pageErrors),
+	};
+	const update = pageErrors > 0 ? t("pageErrorsCount", pageErrors) : available;
 	const current = row.switch;
 	if (current === null || row.manifest === null)
 		return (

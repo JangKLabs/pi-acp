@@ -66,6 +66,13 @@ export const messages = transcriptPlugin.messages({
 		note: "Note",
 		compacted: "Context compacted",
 		handoff: "Context handed off",
+		// A settled compaction's or handoff's marker as a button: its words, then what it opens.
+		viewSummaryLabel: "Context compacted, view summary",
+		viewNoteLabel: "Context handed off, view note",
+		compactionSummary: "Compaction summary",
+		handoffNote: "Handoff note",
+		summaryTab: (entry: number) => `Summary #${entry}`,
+		handoffTab: (entry: number) => `Handoff #${entry}`,
 		reset: "New context",
 		compacting: "Compacting context…",
 		/** A running compaction's marker's one control, and its accessible name. */
@@ -112,8 +119,15 @@ export const messages = transcriptPlugin.messages({
 		runningScript: "Running a script",
 		questionAsked: "Agent asked a question",
 		questionAsking: "Asking a question",
-		roleAsked: "Agent asked for a role",
-		roleAsking: "Asking for a role",
+		elevationAsked: "Agent asked for Admin",
+		elevationAsking: "Asking for Admin",
+		elevationDropped: "Agent gave up Admin",
+		elevationDropping: "Giving up Admin",
+		elevationEndedPlain: "The agent's Admin ended",
+		elevationExpired: (place: string) => `The agent's Admin at ${place} ended: its time ran out`,
+		elevationTakenBack: (place: string) => `The agent's Admin at ${place} was taken back`,
+		elevationTakenBackBy: (place: string, by: string) => `${by} took back the agent's Admin at ${place}`,
+		elevationRemoved: (place: string) => `The agent's Admin at ${place} ended: the place was removed`,
 		thingRequested: "Agent asked for a thing",
 		thingRequesting: "Asking for a thing",
 		questionReply: "Question reply",
@@ -235,7 +249,13 @@ export const messages = transcriptPlugin.messages({
 			files === 1 ? "Sending once the file has uploaded" : `Sending once ${files} files have uploaded`,
 		/** Why a send's files didn't upload where it went: nothing there takes files, or one failed. */
 		attachNothing: "nothing here takes files",
-		filesNotUploaded: "The files didn't upload.",
+		/**
+		 * A new session's first message on its way, in its transcript (`handed-sends.tsx`): its files uploading, then sent;
+		 * and why it came back unsent.
+		 */
+		handedUploading: "Uploading files…",
+		handedSending: "Sending…",
+		handedNotSent: "The session was made, but this message couldn't be sent to it.",
 		didntUpload: (failed: readonly { readonly name: string; readonly why: string }[]) =>
 			failed.length === 1
 				? `${failed[0]?.name} didn't upload: ${sentence(failed[0]?.why ?? "")}`

@@ -58,7 +58,7 @@ await tools.pi__sessions__session__configure({ model: { provider, model: models[
   Where no model provider reaches a new session yet, the start screen and Home ask to
   sign in first ("No model yet. An owner of this Pi signs in to a provider." for anyone who may not make one).
 - **A model provider's Settings:** its status ("Signed in · subscription", "Signed in · API key", Sign in again),
-  "Models" with its count and a sheet of them, "Models last refreshed" with Refresh, and its **Prompt cache**: "Cache
+  "Models" with its count and a sheet of them, "Models last refreshed" with "Refresh models" under it, and its **Prompt cache**: "Cache
   retention" (Short or Long, with the lifetimes its models give each) and "Keep cache warm". With Configure: its
   Address (and a compatible endpoint's API), Headers, the Bearer header, Edit as JSON, and each model's sheet
   (overrides of name, context window, max output and reasoning, reset field by field; "+ Add model" for a custom one,
@@ -69,7 +69,8 @@ await tools.pi__sessions__session__configure({ model: { provider, model: models[
   skip letters (`snnt` for Sonnet), combine terms (`anthropic/snnt`) or type a version without punctuation (`gpt52`
   for GPT-5.2). For `openrouter/opus46`, the picker looks for `opus` together before the version digits, so Opus 4.6
   ranks above Sonnet 4.6. Enter picks the first result. The command menu's "Change model…" uses the same search.
-  Pick a thinking level beside the model or with "Thinking level…".
+  Pick a thinking level beside the model or with "Thinking level…". A narrow composer (a phone's) shortens the chosen
+  level beside the model: "min" for minimal, "med" for medium.
 - **Mentioning a model:** `@` in a message lists the models and thinking levels ("switch to @Claude Opus 4.5 with
   @thinking high"); a model's chip opens its provider's Settings. A mention switches nothing: the agent does when asked.
 
@@ -153,6 +154,7 @@ wins over the Pi's of the same name. The file is read live, with comments.
 the server's cache folder (`models/<provider>.json`).
 
 ## More
+The page-side extension points of this plugin and every other, with code: `pi:ui-extension-points`.
 
 `pi:target-api` (by section: "The interfaces and their kinds: model providers, models.json" holds the model provider
 interface, its kinds, `models.json` and the compatible endpoint; "Selections" the model picker and session models;

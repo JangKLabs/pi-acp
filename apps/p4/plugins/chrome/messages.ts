@@ -1,6 +1,6 @@
 // The chrome's texts: everything that reaches the page is a message.
 
-import { formatTime, type MessagesOf, type Translator } from "@earendil-works/p4/v1";
+import { formatNumber, formatTime, type MessagesOf, type Translator } from "@earendil-works/p4/v1";
 import { chromePlugin } from "./plugin.ts";
 
 /**
@@ -22,18 +22,22 @@ export const messages = chromePlugin.messages({
 		searchApps: "Search apps",
 		more: "More",
 		settings: "Settings",
-		pluginsChanged: (count: number) => (count === 1 ? "1 plugin changed" : `${count} plugins changed`),
+		pluginCount: (count: number) => (count > 9 ? `${formatNumber(9)}+` : formatNumber(count)),
+		pluginsChanged: (count: number) => (count === 1 ? "1 plugin changed" : `${formatNumber(count)} plugins changed`),
 		restartNeeded: "Restart needed",
 		restartShort: "Restart",
 		policyProblem: "Device policy has a problem",
 		policyShort: "Policy",
-		updatesAvailable: (count: number) => (count === 1 ? "1 plugin update" : `${count} plugin updates`),
+		updatesAvailable: (count: number) => (count === 1 ? "1 plugin update" : `${formatNumber(count)} plugin updates`),
 		updatesShort: (count: number) => (count === 1 ? "1 update" : `${count} updates`),
 		// The Plugins page (`plugins-page.tsx`).
 		plugins: "Plugins",
 		// The owner's Policy page (`policy-page.tsx`): what the config files' `kinds` entries do.
 		policyTitle: "Policy",
-		policyAllApplied: "Everything the files set is applied",
+		policyAllApplied: "All settings applied",
+		policyEmpty: "No policy set",
+		policyReadFailed: "Can't read a policy file",
+		policyUsingPrevious: "Using the last readable version of a policy file",
 		policyNotApplied: (count: number) => (count === 1 ? "1 not applied" : `${count} not applied`),
 		policyDevice: "Device policy",
 		policyOrganization: "Your organization's policy",
@@ -42,9 +46,9 @@ export const messages = chromePlugin.messages({
 		policyAbsent: "Not set",
 		policyHeld: "Can't be read: its last good value applies. Read from:",
 		policyUnreadable: "Can't be read: what it restricts isn't available",
-		policyUnknownField: "a field this kind doesn't have",
+		policyUnknownField: "Unknown field",
 		policyLock: "lock",
-		policyPushed: "Pushed",
+		policyPushed: "Applied",
 		policyBeingApplied: "Being applied",
 		policyWaitingFor: (what: string) => `Waiting for ${what}`,
 		policyFailed: (why: string) => `Couldn't be applied: ${why}`,
@@ -53,7 +57,7 @@ export const messages = chromePlugin.messages({
 		policyReleased: (why: string) => `Not in force: ${why}`,
 		policyRestriction: (make: string, allow: number, deny: number) =>
 			`make: ${make}, ${allow} allowed, ${deny} denied`,
-		pluginsFailed: (count: number) => (count === 1 ? "1 plugin failed" : `${count} plugins failed`),
+		pluginsFailed: (count: number) => (count === 1 ? "1 plugin failed" : `${formatNumber(count)} plugins failed`),
 		restartWhy: (why: string) => `Restart needed: ${why} changed`,
 		changesToApply: (count: number) => (count === 1 ? "1 change to apply" : `${count} changes to apply`),
 		noChanges: "No changes pending",
@@ -171,6 +175,15 @@ export const messages = chromePlugin.messages({
 		recheckShadowed: "The Pi's own copy shadows this one: check that one again.",
 		recheckGone: "This folder isn't listed any more.",
 		failsOn: (host: string) => `Fails on ${host}`,
+		// The errors people's pages hit in a plugin's page code: its row's line, its view's list.
+		pageErrorsCount: (count: number) => (count === 1 ? "1 page error" : `${formatNumber(count)} page errors`),
+		pageErrors: "Page errors",
+		pageErrorAt: (component: string, where: string) =>
+			component === "" ? where : where === "" ? component : `${component} · ${where}`,
+		pageErrorHits: (count: number, pages: number) =>
+			`${count === 1 ? "Once" : `${formatNumber(count)} times`} in ${pages === 1 ? "1 page" : `${formatNumber(pages)} pages`}`,
+		pageErrorFrom: (name: string, owner: boolean, at: number) =>
+			`From ${name === "" ? "someone" : name}${owner ? " (owner)" : ""} · last ${formatTime(at, USED)}`,
 		hostServer: "the server",
 		hostPage: "the page",
 		hostSession: "a session",
@@ -231,7 +244,8 @@ export const messages = chromePlugin.messages({
 		dismiss: "Dismiss",
 		updateAll: (count: number) => `Update all (${count})`,
 		updatingAll: "Updating…",
-		checkForUpdates: "Check for updates",
+		pluginUpdates: "Plugin updates",
+		checkNow: "Check now",
 		checking: "Checking…",
 		checkedAt: (time: number) => `Checked ${formatTime(time, USED)}`,
 		notChecked: "Not checked yet",
@@ -299,6 +313,7 @@ export const messages = chromePlugin.messages({
 		owner: "Owner",
 		// The Sign-ins section (`me-sign-ins.tsx`): its groups, each sign-in's facts, its Sign out and that one's question.
 		signIns: "Sign-ins",
+		anotherDevice: "Sign in another device",
 		signInsHint: "Every browser and device signed in as you.",
 		thisBrowser: "This browser",
 		otherSignIns: "Other sign-ins",

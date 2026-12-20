@@ -8,6 +8,7 @@ import { invalid, type SessionId } from "@earendil-works/p4/v1";
 import type { ConversationKey } from "@earendil-works/p4/v1/harness";
 import type { HistoryMatches } from "./contract.ts";
 import { historyMatch } from "./history-query.ts";
+import { messageMatch } from "./message-query.ts";
 import type { Batch, Candidate, HistoryQuery, MatchQuery, Trim, VisibleMatchQuery } from "./own.server.ts";
 import type { Bookmark } from "./own.ts";
 
@@ -94,7 +95,7 @@ export class SearchDatabase {
 
 	/** Reads ranked candidates, with the newest messages first among equal scores. */
 	matches({ query, offset, limit }: MatchQuery): Candidate[] {
-		const match = matchExpression(query);
+		const match = messageMatch(query);
 		if (match === undefined) return [];
 		const rows = this.#database
 			.prepare(candidateQuery("", "LIMIT ? OFFSET ?"))
@@ -105,7 +106,7 @@ export class SearchDatabase {
 
 	/** Finds each matching session once. No ranks or message text cross back into the server here. */
 	matchingSessions(query: string): SessionId[] {
-		const match = matchExpression(query);
+		const match = messageMatch(query);
 		if (match === undefined) return [];
 		const rows = this.#database.prepare(`SELECT DISTINCT m.session ${MATCH_FILTER}`).all(match);
 		// The private schema accepts only session ids from schema-checked message batches.
@@ -114,7 +115,7 @@ export class SearchDatabase {
 
 	/** Ranks the current matches in authorized sessions, so a denied hit never takes a spot in the result. */
 	visibleMatches({ query, sessions, limit }: VisibleMatchQuery): Candidate[] {
-		const match = matchExpression(query);
+		const match = messageMatch(query);
 		if (match === undefined || sessions.length === 0) return [];
 		const rows = this.#database
 			.prepare(candidateQuery("AND m.session IN (SELECT value FROM json_each(?))", "LIMIT ?"))
@@ -160,26 +161,22 @@ const MATCH_SNIPPET = `substr(snippet(message_search, 0, '', '', '…', 24), 1, 
 const MATCH_FIELDS = "m.session, m.conversation, m.entry, m.role, m.messageAt";
 const MATCH_ORDER = `ORDER BY rank, m.messageAt DESC, m.session, m.entry DESC`;
 
-/** Get the ranked page first, then bound each excerpt from near SQLite's first match. */
+/** Keep SQLite's whole excerpt when it fits. For oversized excerpts keep the first match in view. */
 function candidateQuery(filter: string, page: string): string {
 	// A fresh marker distinguishes SQLite's match starts from ordinary transcript text.
 	return `WITH ranked AS MATERIALIZED (
 		SELECT ${MATCH_FIELDS}, rank, snippet(message_search, 0, $marker, '', '…', 24) AS marked
 		${MATCH_FILTER} ${filter} ${MATCH_ORDER} ${page}
 	), excerpt AS (
-		SELECT *, max(1, instr(marked, $marker) - 48) AS start FROM ranked
+		SELECT *, replace(marked, $marker, '') AS text, instr(marked, $marker) AS firstMatch FROM ranked
 	)
 	SELECT ${MATCH_FIELDS},
-		(CASE WHEN start > 1 THEN '…' ELSE '' END) ||
-		substr(replace(marked, $marker, ''), start, 300 - (start > 1)) AS snippet
+		CASE
+			WHEN length(text) <= 300 THEN text
+			WHEN firstMatch <= 49 THEN substr(text, 1, 300)
+			ELSE '…' || substr(text, firstMatch - 48, 299)
+		END AS snippet
 	FROM excerpt m ${MATCH_ORDER}`;
-}
-
-/** Quotes literal search terms for FTS, retaining punctuation within a term as a phrase. */
-function matchExpression(query: string): string | undefined {
-	// A NUL would end SQLite's MATCH expression mid-quote. Treat it as whitespace.
-	const terms = query.replaceAll("\0", " ").match(/\S+/g);
-	return terms?.map((term) => `"${term.replaceAll('"', '""')}"`).join(" AND ");
 }
 
 /** Bump when the schema or the selection of indexed text changes. Derived data is rebuilt, not migrated. */

@@ -21,6 +21,14 @@
 /* A row's item is the containing block of a control stretched over the row (the model picker's rows). */
 .item {
 	position: relative;
+}
+
+/*
+ * The list draws its last row's separator so it stays put while the rows scroll. At one class's weight (`:where`), as
+ * the rows' other lines, so a list of its own look (a grouped list, a boxed one) takes them off with one class.
+ */
+.list:where(:has(> .item:last-child)),
+.item:where(:not(.list > :last-child)) {
 	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 }
 
@@ -78,8 +86,9 @@ a.row {
 	-webkit-tap-highlight-color: transparent;
 }
 
-/* Where the person is (`ChoiceRow`'s `current`). */
+/* The current choice fills the row up to its full-width dividers. */
 .row[data-current] {
+	border-radius: 0;
 	background: var(--semantic-color-background-fill-ghost-neutral-active);
 	font-weight: var(--semantic-font-weight-ui-selected);
 }
@@ -113,7 +122,9 @@ a.row {
 	color: var(--semantic-color-text-primary);
 }
 
-.row[data-tone="danger"] {
+.row[data-tone="danger"],
+.dangerMenuItem[role="menuitem"],
+.dangerMenuItem svg {
 	color: var(--semantic-color-text-negative);
 }
 

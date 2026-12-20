@@ -8,7 +8,8 @@
 // Placed by another app (`PlacedSessionFrame`), it keeps its focused view and conversation in its own state, never the
 // address: no history step, Back is the placing app's; there it has a header of its own (`SessionHeader`), which the
 // coding app's own session screen has not: the rail shows where it is, and while the rail is out of view the window's
-// title bar names the session (`SessionTitle`).
+// title bar names the session (`SessionTitle`). Only the app's own screen sets `extendIntoTitleBar`.
+// In native windows the grid always starts below the bar.
 
 import { Notice, Skeleton } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/p4/v1";
@@ -23,6 +24,7 @@ import {
 	useHost,
 	useHostedRoute,
 	usePageSlot,
+	usePreHold,
 	useRegistry,
 	useWorkspace,
 	type ViewRoute,
@@ -40,6 +42,7 @@ import {
 	AttachDrop,
 	type OpenConversation,
 	OpenConversationProvider,
+	preHoldSessionComposer,
 	type Quote,
 	SessionCommands,
 	SessionComposer,
@@ -50,19 +53,31 @@ import {
 	TranscriptDock,
 	useMarkRead,
 } from "@earendil-works/p4/v1/web/transcript";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+	createContext,
+	memo,
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { BelowTitleRow } from "./app-frame.tsx";
 import { addressedMessage, type CodingRoute, codingRoute } from "./app-route.ts";
 import { Areas, type StoredArea, TRANSCRIPT } from "./area-grid.ts";
 import { useAreaMoves } from "./area-moves.ts";
 import styles from "./coding.module.css";
 import { SessionPinCommands } from "./commands.tsx";
-import type { SessionFrameProps } from "./contract.web.ts";
+import { type SessionFrameProps, SessionHere } from "./contract.web.ts";
 import { SidePanelCommand } from "./pane-commands.tsx";
 import { SessionTitle } from "./screen-title.tsx";
 import { SessionArea } from "./session-area.tsx";
+import { SessionElevated } from "./session-elevated.tsx";
 import { SessionHeader } from "./session-header.tsx";
-import { SessionHere } from "./session-here.tsx";
 import { type FrameParts, frameParts } from "./session-parts.ts";
+import { sessionSettingsPart } from "./session-settings.tsx";
 import { SessionThings, useSessionThings } from "./session-things.tsx";
 import { useShownThings } from "./shown-things.ts";
 
@@ -104,7 +119,10 @@ export function RoutedSessionFrame({
 }) {
 	const held = useWorkspace(session, NO_READ);
 	const entries = useRegistry(SessionParts);
-	const parts = useMemo(() => (entries === undefined ? undefined : frameParts(entries)), [entries]);
+	const parts = useMemo(
+		() => (entries === undefined ? undefined : frameParts([...entries, sessionSettingsPart])),
+		[entries],
+	);
 	// The session's main conversation (its summary's `main`, read with the session's own hold: the transcript loads
 	// until it answers) and its agent thing's refusal, told by `MainConversationOf` (which renders for the session's row
 	// facts, so this frame doesn't): a switch of the session's tree moves the main
@@ -132,19 +150,21 @@ export function RoutedSessionFrame({
 		if (part === undefined) return undefined;
 		return { ...route, value: { kind: "side", part: part.part }, inner: part.pieceOf(message.conversation) };
 	}, [route, main, parts, message]);
+	const placed = useContext(FramePlace) === "placed";
+	const frameState = (content: ReactNode) => (placed ? content : <BelowTitleRow>{content}</BelowTitleRow>);
 	const failure = held.kind === "failed" ? held.error : agent?.kind === "failed" ? agent.error : undefined;
 	return (
 		<>
 			<MainConversationOf onTold={setTold} session={session} />
 			{denied || agent?.kind === "unavailable" ? (
-				<NotAvailable />
+				frameState(<NotAvailable />)
 			) : failure !== undefined ? (
-				<ErrorLine text={failure} />
+				frameState(<ErrorLine text={failure} />)
 			) : // Wait for the main key before a reveal, so the first frame uses the conversation's current role.
 			parts === undefined || (message !== undefined && main === undefined) ? (
-				<Skeleton data-coding-frame-loading="" />
+				frameState(<Skeleton data-coding-frame-loading="" />)
 			) : areaRoute === undefined ? (
-				<NotAvailable />
+				frameState(<NotAvailable />)
 			) : (
 				<FrameBody
 					area={area}
@@ -188,7 +208,7 @@ const FrameBody = memo(function FrameBody({
 	const things = useSessionThings(session);
 	const thingsButton = useMemo(
 		() =>
-			things.kind === "ready" && things.rows.length === 0 ? undefined : (
+			things.kind === "loading" || (things.kind === "ready" && things.rows.length === 0) ? undefined : (
 				<SessionThings session={session} things={things} />
 			),
 		[things, session],
@@ -202,6 +222,11 @@ const FrameBody = memo(function FrameBody({
 	// The same reference the transcript and the composer hold (`useHeld`), reading nothing: Send gives the composer, so
 	// the Quote.
 	const feed = useHeld(AgentConversation, main === undefined ? undefined : { session, conversation: main }, NO_READ);
+	// The composer mounts once the feed's Send is known, a round trip later: what it reads first is asked for now.
+	const preHold = usePreHold();
+	useEffect(() => {
+		if (main !== undefined) preHoldSessionComposer(preHold, session, main);
+	}, [preHold, session, main]);
 	const writes = feed.kind === "ready" && feed.held.can.send !== undefined;
 	// The dock's line waits for the conversation as the transcript and the composer do: no chips over a loading frame.
 	const loading = main === undefined || feed.kind === "loading";
@@ -245,6 +270,7 @@ const FrameBody = memo(function FrameBody({
 								<div className={styles.dockStart}>
 									<SubagentsBar session={session} />
 								</div>
+								<SessionElevated session={session} />
 								<SessionHere session={session} />
 							</div>
 						)}
@@ -271,6 +297,7 @@ const FrameBody = memo(function FrameBody({
 						<SessionArea
 							conversation={main}
 							entries={parts.side}
+							extendIntoTitleBar={placed ? undefined : true}
 							menu={parts.menu}
 							moves={moves}
 							session={session}

@@ -1,6 +1,5 @@
-// Serves the registries of personal preferences' controls, of the sections plugins add to the person's settings and of
-// the rows they add to their profile,
-// and implements the choice control they draw (`PreferenceChoice`).
+// Serves the registries of personal preferences' rows, of the sections plugins add to the person's settings and of the
+// rows they add to their profile, and implements the choice row those preferences draw (`PreferenceChoice`).
 
 import {
 	type ComposeContext,
@@ -35,7 +34,7 @@ export default defineFacet((host, self) => {
 	);
 	host.serve(
 		ProfileRows,
-		onePerKey<ProfileRow>(({ name }) => name),
+		onePerKey<ProfileRow>(({ part }) => part),
 	);
 });
 

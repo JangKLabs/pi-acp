@@ -55,23 +55,30 @@ export const catalog = {
 		ownerRow:
 			"Die Rolle eines Eigentümers in Global ergibt sich aus seinem Eigentümerstatus: Sie kann hier nicht geändert werden.",
 		roleUnknown: "Diese Rolle wird hier nicht angeboten.",
+		noRoleThere: "Sie haben hier keine Rolle: Gib ihnen zuerst eine.",
+		linkNotOpen:
+			"Dieser Link ist nicht mehr offen, daher lässt sich nicht zeigen, wen er gebracht hat: Widerrufe ihn, ohne Personen zu entfernen.",
 		leafHoldsNoWorkspaces: "Dies kann keine Arbeitsbereiche enthalten.",
 		appliesOnlyBelow:
 			"Dies gilt nur für Arbeitsbereiche, die darunter erstellt werden, und dieser Ort enthält keine.",
 		mayNotMake: "Du darfst dies hier nicht erstellen.",
 		makePeopleOnly: "Nur Personen erstellen dies: Bitte eine Person darum.",
 		makeAgentsNoUse: "Agenten können diesen Typ nicht verwenden und erstellen ihn daher nicht.",
-		makeNeedsViewer: "Dafür ist hier die Rolle Betrachter erforderlich.",
-		makeNeedsParticipant: "Dafür ist hier die Rolle Teilnehmer erforderlich.",
-		makeNeedsEditor: "Dafür ist hier die Rolle Bearbeiter erforderlich.",
-		makeNeedsAdmin: "Dafür ist hier die Rolle Admin erforderlich.",
+		needsViewer: "Dafür ist hier die Rolle Betrachter erforderlich.",
+		needsParticipant: "Dafür ist hier die Rolle Teilnehmer erforderlich.",
+		needsEditor: "Dafür ist hier die Rolle Bearbeiter erforderlich.",
+		needsAdmin: "Dafür ist hier die Rolle Admin erforderlich.",
+		makePrivateNeedsAdmin: "Agenten machen dies nur dort privat, wo sie Admin sind.",
+		elevationEnded: "Wähle ein Ende, das in der Zukunft liegt.",
 		oneHere: "Dieser Ort hat bereits eines: Bearbeite es.",
 		notWorkspaceBelow: "Dies ist kein untergeordneter Arbeitsbereich.",
 		stillMaking: "Dies wird noch eingerichtet. Versuche es gleich noch einmal.",
 		restoreFromNearest:
 			"Stelle dies vom nächsten übergeordneten Arbeitsbereich wieder her, der nicht archiviert ist.",
-		mayNotMove: "Zum Verschieben benötigst du das Recht Verschieben hier und am bisherigen Ort.",
-		mayNotMoveWorkspace: "Zum Verschieben benötigst du das Recht Verschieben am bisherigen und am neuen Ort.",
+		mayNotMove:
+			"Zum Verschieben benötigst du das Recht Verschieben hier und am bisherigen Ort sowie die Rolle Admin dafür.",
+		mayNotMoveWorkspace:
+			"Zum Verschieben benötigst du das Recht Verschieben am bisherigen und am neuen Ort sowie die Rolle Admin dafür.",
 		notMovedHere: "Dieser Typ von Arbeitsbereich kann nicht hierher verschoben werden.",
 		moveIntoItself:
 			"Ein Arbeitsbereich kann nicht in sich selbst oder in einen untergeordneten Arbeitsbereich verschoben werden.",
