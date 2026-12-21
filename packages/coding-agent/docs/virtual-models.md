@@ -67,6 +67,8 @@ Set either or both environment variables before starting Pi. Pi displays both pr
 | ACPv2 | `PI_ACP_AGENTS` | `ACPx/<name>` | The agent echoes the inserted message and active foreground work returns to idle |
 | ACPv1 | `PI_ACP_V1_AGENTS` | `acp-v1/<name>` | The agent replies to `session/prompt` with a stop reason |
 
+For direct ACPv2 configuration, rename `PI_ACP2_AGENTS` to `PI_ACP_V2_AGENTS` and `PI_ACPX_AGENTS` to `PI_ACP_X_AGENTS`. Pi-ACP does not read the old names. Entries in `PI_ACP_X_AGENTS` take precedence over `PI_ACP_V2_AGENTS`, which takes precedence over `PI_ACP_AGENTS` for the same agent ID.
+
 For direct ACPv2 agents, `acp/<name>` and `acpx/<name>` still work in saved sessions, settings and CLI arguments. Pi hides these aliases from the picker and `--list-models`. Both protocols accept the same launch settings, but `ACPx/worker` and `acp-v1/worker` select separate agents. A protocol mismatch fails the request without trying the other protocol.
 
 To use a server on the same Wilco socket, set `peer` to `"local"` or the home peer's ID. Start Wilco, run `roger acp serve -- agy acp` in a separate terminal, then launch Pi:
