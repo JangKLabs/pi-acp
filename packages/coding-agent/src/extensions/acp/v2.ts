@@ -30,6 +30,9 @@ import { openSession } from "./resume.ts";
 import { AcpSessionSelectors } from "./session-options.ts";
 import { AcpUsage } from "./usage.ts";
 
+const STEERING = "pi.sameTurnSteering";
+const STEERING_VERSION = "messageId/1";
+
 export const acpV2: AcpFamily = {
 	provider: "ACPx",
 	name: "ACPx",
@@ -126,12 +129,19 @@ export const acpV2: AcpFamily = {
 					{
 						protocolVersion: PROTOCOL_VERSION,
 						info: { name: "pi", version: VERSION },
-						capabilities: elicitation?.capabilities ?? {},
+						capabilities: {
+							...elicitation?.capabilities,
+							_meta: { [STEERING]: STEERING_VERSION },
+						},
 					},
 					options,
 				);
 				const result = initialized;
 				if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error("The peer does not support ACPv2");
+				// A manual managed command may attach to an existing binding, where session/new
+				// means reattach. Only an independent launch may receive summary input.
+				if (target.ephemeral && result.capabilities?._meta?.["roger.managed"])
+					throw new Error("ACP summaries require an independent, unmanaged Roger launch");
 				// Some v2 peers omit the session marker but accept session/new. Try the
 				// requested setup without assuming support for any optional capabilities.
 				const sessionCaps = result.capabilities?.session ?? {};
@@ -244,6 +254,10 @@ export const acpV2: AcpFamily = {
 						resumableId: id,
 						selectors,
 						firstCommands: active.firstCommands.promise,
+						steer:
+							!target.ephemeral && !lending && sessionCaps._meta?.[STEERING] === STEERING_VERSION
+								? (text, record) => active.steer(text, record)
+								: undefined,
 						get commands() {
 							return active.commands;
 						},
@@ -276,6 +290,8 @@ interface Turn {
 	response: AcpResponse;
 	messageId?: string;
 	inserted: boolean;
+	ready: PromiseWithResolvers<void>;
+	steering?: Promise<void>;
 	active: boolean;
 	buffer: SessionUpdate[];
 	nativeReview?: AbortController;
@@ -429,7 +445,10 @@ class SessionReader {
 			return;
 		}
 		if (SessionUpdate.isUserMessage(event) || SessionUpdate.isUserMessageChunk(event)) {
-			if (event.messageId === turn.messageId) turn.inserted = true;
+			if (event.messageId === turn.messageId) {
+				turn.inserted = true;
+				if (turn.active) turn.ready.resolve();
+			}
 			return;
 		}
 		// Running can precede insertion. A repeated idle snapshot may include the previous
@@ -452,10 +471,32 @@ class SessionReader {
 				turn.active = false;
 			} else if (StateUpdate.isRunning(event) || StateUpdate.isRequiresAction(event)) {
 				turn.active = true;
+				if (turn.inserted) turn.ready.resolve();
 			}
 		}
-		// Project every update; an unseen ID creates its entity. inserted only gates idle.
+		// Project every update; an unseen ID creates its entity.
 		update(turn.response, event);
+	}
+
+	async steer(text: string, record: () => Promise<void>): Promise<void> {
+		const turn = this.turn;
+		if (!turn || this.stopped) throw new Error("No active ACP turn");
+		if (turn.steering) throw new Error("This turn already received a steering request");
+		turn.steering = turn.ready.promise.then(async () => {
+			if (turn !== this.turn || !turn.messageId || !turn.active || !turn.inserted || turn.localSignal?.aborted)
+				throw new Error("The ACP turn is no longer running");
+			// The primary receipt pins the destination; this distinct key identifies only the insertion.
+			// Like the primary prompt, wait for settlement or disconnect. A setup deadline can
+			// discard a valid late receipt while the primary is still running.
+			await this.agent.request("session/prompt", {
+				sessionId: this.sessionId,
+				idempotencyKey: randomUUID(),
+				prompt: [{ type: "text", text }],
+				_meta: { [STEERING]: turn.messageId },
+			});
+			await record();
+		});
+		return turn.steering;
 	}
 
 	async prompt(
@@ -470,6 +511,7 @@ class SessionReader {
 		const turn: Turn = {
 			response,
 			inserted: false,
+			ready: Promise.withResolvers<void>(),
 			active: false,
 			buffer: [],
 			nativeReview: this.nativePermissions ? new AbortController() : undefined,
@@ -513,6 +555,10 @@ class SessionReader {
 		} finally {
 			if (this.turn === turn) this.turn = undefined;
 			turn.nativeReview?.abort();
+			turn.ready.resolve();
+			// The receipt and idle can arrive in one read. Finish local insertion before the
+			// assistant is committed; the caller of steer() reports any insertion failure.
+			await turn.steering?.catch(() => {});
 		}
 	}
 }

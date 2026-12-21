@@ -151,6 +151,7 @@ describe("InteractiveMode.setToolsExpanded", () => {
 		const fakeThis: any = {
 			toolOutputExpanded: false,
 			customHeader: undefined,
+			observedTools: { setExpanded: vi.fn() },
 			builtInHeader: header,
 			loadedResourcesContainer: { children: [loadedResourcesChild] },
 			chatContainer: { children: [chatChild] },
@@ -162,6 +163,7 @@ describe("InteractiveMode.setToolsExpanded", () => {
 		(InteractiveMode as any).prototype.setToolsExpanded.call(fakeThis, true);
 
 		expect(fakeThis.toolOutputExpanded).toBe(true);
+		expect(fakeThis.observedTools.setExpanded).toHaveBeenCalledWith(true);
 		expect(header.setExpanded).toHaveBeenCalledWith(true);
 		expect(loadedResourcesChild.setExpanded).toHaveBeenCalledWith(true);
 		expect(chatChild.setExpanded).toHaveBeenCalledWith(true);
@@ -181,6 +183,7 @@ describe("InteractiveMode pending user bash output", () => {
 		const fakeThis: any = {
 			isInitialized: true,
 			toolOutputExpanded: false,
+			observedTools: { setExpanded: vi.fn() },
 			loadedResourcesContainer: new Container(),
 			chatContainer: new Container(),
 			pendingMessagesContainer,

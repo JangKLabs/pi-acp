@@ -4,6 +4,7 @@
 
 ### Added
 
+- On opted-in Roger models, `/acpx-options` shows when one text instruction can steer the running turn. Pi records a confirmed instruction before the assistant reply and does not resend it after a restart. Follow-ups and sessions with tool loans stay queued
 - `/acpx-options` shows the live agent's model, mode and reasoning choices. Use `/acpx-options mode` or `/acpx-options thought_level` to pick a value. `/acpx-command` lists guest commands and drafts a selection; `/acpx-command compact` sends `/compact` to the guest rather than compacting Pi's own session
 - Added the `roger-id32.ts` example extension. `/roger-id32` demonstrates signed local attachment and reconnection without reading Roger's keys or starting a model session
 - Added the `markdown.showLinkUrls` setting ("Show link URLs" in `/settings`) to print link targets next to clickable links

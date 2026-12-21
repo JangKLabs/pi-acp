@@ -1,9 +1,10 @@
 /** A remote session advances in place, unlike Pi's branchable transcript. */
 import { createHash } from "node:crypto";
 import { RequestError } from "@agentclientprotocol/sdk";
+import type { UserMessage } from "@earendil-works/pi-ai";
 import * as z from "zod/v4";
 import { serializeConversation } from "../../core/compaction/utils.ts";
-import { convertToLlm } from "../../core/messages.ts";
+import { convertToLlm, isInsertedUserInput } from "../../core/messages.ts";
 import type { ReadonlySessionManager, SessionEntry } from "../../core/session-manager.ts";
 import type { AcpFamily, AcpSessionOptions, Launch } from "./connection.ts";
 import type { sessionTools } from "./mcp.ts";
@@ -68,15 +69,38 @@ function isBoundary(entry: SessionEntry): boolean {
 	);
 }
 
-/** A crash can leave a submitted user message in the transcript without an assistant reply. */
-export function unsentUserCount(manager: ReadonlySessionManager): number {
-	let count = 0;
+function userInputTail(manager: ReadonlySessionManager): UserMessage[] {
+	const tail: UserMessage[] = [];
 	let entry = manager.getLeafEntry();
 	while (entry && !isBoundary(entry)) {
-		if (entry.type === "message" && entry.message.role === "user") count++;
+		if (entry.type === "message" && entry.message.role === "user") tail.push(entry.message);
 		entry = entry.parentId ? manager.getEntry(entry.parentId) : undefined;
 	}
-	return count;
+	return tail.reverse();
+}
+
+export function unsentUserCount(manager: ReadonlySessionManager): number {
+	return userInputTail(manager).filter((message) => !isInsertedUserInput(message)).length;
+}
+
+/** Match the entire post-dispatch suffix before excluding acknowledged steering. */
+export function unsentUserInputs(manager: ReadonlySessionManager, pending: readonly UserMessage[]): UserMessage[] {
+	const tail = userInputTail(manager);
+	const projected = pending.slice(Math.max(0, pending.length - tail.length));
+	if (!tail.some(isInsertedUserInput)) return projected;
+	// Context hooks can replace messages, including dropping the stored marker. A mixed
+	// timestamp cannot distinguish an ordinary input from a reordered insertion.
+	const inserted = new Set(tail.filter(isInsertedUserInput).map((m) => m.timestamp));
+	if (
+		tail.length !== projected.length ||
+		tail.some(
+			(message, i) =>
+				message.timestamp !== projected[i].timestamp ||
+				(!isInsertedUserInput(message) && inserted.has(message.timestamp)),
+		)
+	)
+		throw new Error("ACP input history changed around an acknowledged instruction; no prompt sent");
+	return projected.filter((_, i) => !isInsertedUserInput(tail[i]));
 }
 
 /** A native reply does not advance the remote. A dispatch without a settlement
@@ -113,8 +137,11 @@ export function unseenHistory(manager: ReadonlySessionManager, watermark?: strin
 		if (entry.type === "message") {
 			const message = entry.message;
 			if (message.role === "user") {
-				if (started) pending.length = 0;
-				started = false;
+				// A confirmed insertion belongs to the primary turn, not a new request.
+				if (!isInsertedUserInput(message)) {
+					if (started) pending.length = 0;
+					started = false;
+				}
 				pending.push(entry.id);
 			} else if (message.role === "toolResult") {
 				started = true;

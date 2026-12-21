@@ -23,12 +23,14 @@ import {
 	SessionUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { convertToLlm, isInsertedUserInput } from "../../src/core/messages.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import acpExtension, { registerAgent } from "../../src/extensions/acp/index.ts";
+import { unseenHistory, unsentUserInputs } from "../../src/extensions/acp/resume.ts";
 import { acpV1 } from "../../src/extensions/acp/v1.ts";
 import { acpV2 } from "../../src/extensions/acp/v2.ts";
 import roger from "../../src/extensions/roger/index.ts";
-import { createHarness, createTestUiContext, getAssistantTexts } from "./harness.ts";
+import { createHarness, createTestUiContext, getAssistantTexts, getUserTexts } from "./harness.ts";
 
 // Cross-repo integration. Point this at an explicit Roger build; ordinary Pi unit tests need no Rust binary.
 const binary = process.env.PI_ACP_TEST_ROGER_SYNTH_BIN;
@@ -366,7 +368,16 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 		},
 	);
 
-	it("runs a managed no-loan session through Pi's strict ACPv2 client", async () => {
+	async function managed(
+		steering: boolean,
+		check: (h: Awaited<ReturnType<typeof createHarness>>, notices: string[]) => Promise<void>,
+	) {
+		if (steering) {
+			const spec = JSON.parse(readFileSync(config, "utf8"));
+			spec.targets[0].managed_v1_steering = true;
+			spec.targets[0].command.push("--steering");
+			writeFileSync(config, JSON.stringify(spec));
+		}
 		const state = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "pi-m-"));
 		vi.stubEnv("HOME", state);
 		vi.stubEnv("XDG_CONFIG_HOME", join(state, "config"));
@@ -385,22 +396,32 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 				},
 				{ timeout: 5000 },
 			);
+			const notices: string[] = [];
 			const h = await createHarness({
+				sessionManager: SessionManager.create(dir, join(dir, "disk")),
 				extensionFactories: [
 					acpExtension,
-					(pi) =>
-						void registerAgent(pi, acpV2, "managed", {
+					(pi) => {
+						pi.on("input", (event) =>
+							event.text === "transform" ? { action: "transform", text: "early" } : undefined,
+						);
+						registerAgent(pi, acpV2, "managed", {
 							command: binary!,
 							args: ["acpx", "open", "--managed", key],
 							cwd: dir,
 							piTools: [],
-						}),
+							start: "select",
+						});
+					},
 				],
 			});
 			try {
+				await h.session.bindExtensions({
+					mode: "tui",
+					uiContext: createTestUiContext({ notify: (text) => notices.push(text) }),
+				});
 				await h.session.setModel(h.session.modelRuntime.getModel("ACPx", "managed")!);
-				await h.session.prompt("managed input");
-				expect(getAssistantTexts(h)).toEqual(["echo:managed input"]);
+				await check(h, notices);
 			} finally {
 				await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 				h.cleanup();
@@ -411,11 +432,125 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 				"session/new",
 				"session/set_config_option", // The managed key selects the fixture model.
 				"session/prompt",
+				...(steering ? ["session/prompt"] : []),
 				"session/close",
 			]);
 		} finally {
 			if (owner.exitCode === null && owner.signalCode === null) owner.kill();
 			await finished;
+			rmSync(state, { recursive: true, force: true });
+		}
+	}
+
+	it("runs a managed no-loan session through Pi's strict ACPv2 client", async () => {
+		await managed(false, async (h, notices) => {
+			await h.session.prompt("/acpx-options");
+			expect(notices.at(-1)).not.toContain("Steering:");
+			await h.session.prompt("managed input");
+			expect(getAssistantTexts(h)).toEqual(["echo:managed input"]);
+		});
+	}, 20_000);
+
+	it.each(["early", "late", "reject"])(
+		"steers a running managed turn once: %s reply",
+		async (kind) => {
+			await managed(true, async (h, notices) => {
+				await h.session.prompt("/acpx-options");
+				expect(notices.at(-1)).toContain("Steering: one text instruction");
+				const first = h.session.prompt("hold");
+				try {
+					await vi.waitFor(() => expect(trace().some((frame) => frame.input === "hold")).toBe(true));
+					if (kind === "early") await h.session.prompt("transform", { streamingBehavior: "steer" });
+					else expect(await h.session.steer(kind)).toBe("handled");
+					expect(h.session.pendingMessageCount).toBe(0);
+					expect(
+						trace()
+							.filter((frame) => frame.method === "session/prompt")
+							.map((frame) => frame.input),
+					).toEqual(["hold", kind]);
+					await first;
+					const accepted = kind !== "reject";
+					expect(getUserTexts(h)).toEqual(accepted ? ["hold", kind] : ["hold"]);
+					expect(getAssistantTexts(h)).toEqual([accepted ? `waiting + ${kind}` : "waiting"]);
+					if (!accepted) expect(notices.join(" ")).toContain("steer refused");
+					const messages = h.sessionManager.getBranch().flatMap((e) => (e.type === "message" ? [e.message] : []));
+					expect(messages.map((m) => m.role)).toEqual(
+						accepted ? ["system", "user", "user", "assistant"] : ["system", "user", "assistant"],
+					);
+					expect(messages.filter(isInsertedUserInput)).toHaveLength(accepted ? 1 : 0);
+					if (!accepted) return;
+					expect(convertToLlm([messages[2]])[0]).not.toHaveProperty("piInputDelivery");
+					expect(unseenHistory(h.sessionManager)).toContain(`[User]: hold`);
+					expect(unseenHistory(h.sessionManager)).toContain(`[User]: ${kind}`);
+					// Simulate a crash at the exact user append, before assistant or checkpoint.
+					const lines = readFileSync(h.sessionManager.getSessionFile()!, "utf8").trim().split("\n");
+					const at = lines.findIndex((line) => JSON.parse(line).message?.piInputDelivery === "inserted");
+					expect(at).toBeGreaterThan(0);
+					const copy = join(dir, "interrupted.jsonl");
+					writeFileSync(copy, `${lines.slice(0, at + 1).join("\n")}\n`);
+					const restored = SessionManager.open(copy);
+					const next = { role: "user", content: "third", timestamp: Date.now() } as const;
+					restored.appendMessage(next);
+					const pending = restored.buildSessionProjection().messages.filter((m) => m.role === "user");
+					expect(unsentUserInputs(restored, pending)).toEqual([next]);
+					expect(unseenHistory(restored)).toBe("");
+				} finally {
+					if (h.session.isStreaming) await h.session.abort();
+					await first;
+				}
+			});
+		},
+		20_000,
+	);
+
+	it("opens an opted-in picker model on its own binding and summarizes outside the owner", async () => {
+		const spec = JSON.parse(readFileSync(config, "utf8"));
+		spec.targets[0].managed_v1_steering = true;
+		spec.targets[0].command.push("--steering");
+		writeFileSync(config, JSON.stringify(spec));
+		symlinkSync(binary!, join(dir, "roger"));
+		vi.stubEnv("PATH", `${dir}:${dirname(binary!)}:${process.env.PATH}`);
+		vi.stubEnv("ROGER_ACP_OWNER_EPOCH", undefined);
+		const state = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "pi-p-"));
+		vi.stubEnv("HOME", state);
+		vi.stubEnv("XDG_STATE_HOME", state);
+		vi.stubEnv("XDG_CONFIG_HOME", join(state, "config"));
+		vi.stubEnv("XDG_CACHE_HOME", join(state, "cache"));
+		const notices: string[] = [];
+		const h = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+			extensionFactories: [acpExtension, roger],
+		});
+		try {
+			const { session } = h;
+			await session.bindExtensions({
+				mode: "tui",
+				uiContext: createTestUiContext({ notify: (text) => notices.push(text) }),
+			});
+			await session.setModel(session.modelRuntime.getModel("ACPx", "fixture/fixture")!);
+			await session.prompt("/acpx-options");
+			expect(notices.at(-1)).toContain("Steering: one text instruction");
+			const first = session.prompt("hold");
+			await vi.waitFor(() => expect(trace().some((frame) => frame.input === "hold")).toBe(true));
+			expect(await session.steer("picture", [{ type: "image", data: "AA==", mimeType: "image/png" }])).toBe(
+				"handled",
+			);
+			expect(notices.at(-1)).toContain("text only");
+			expect(await session.steer("early")).toBe("handled");
+			await first;
+			await session.prompt("next");
+			expect(getUserTexts(h)).toEqual(["hold", "early", "next"]);
+			const result = await session.compact("summary-marker");
+			expect(result.summary).toContain("summary-marker");
+			const prompts = trace().filter((f) => f.method === "session/prompt");
+			expect(prompts.slice(0, 3).map((f) => f.input)).toEqual(["hold", "early", "next"]);
+			expect(prompts).toHaveLength(4);
+			expect(prompts[3].pid).not.toBe(prompts[0].pid);
+			expect(prompts[3].sessionId).not.toBe(prompts[0].sessionId);
+		} finally {
+			if (h.session.isStreaming) await h.session.abort();
+			await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			h.cleanup();
 			rmSync(state, { recursive: true, force: true });
 		}
 	}, 20_000);

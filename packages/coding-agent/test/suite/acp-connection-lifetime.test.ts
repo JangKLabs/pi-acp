@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { registerAgent } from "../../src/extensions/acp/index.ts";
 import { acpV1 } from "../../src/extensions/acp/v1.ts";
 import { acpV2 } from "../../src/extensions/acp/v2.ts";
@@ -38,6 +38,7 @@ describe.each([acpV1, acpV2])("$name connection lifetime", (family) => {
 			session,
 			select,
 			other,
+			release: () => writeFileSync(join(dir, "release"), "1"),
 			async prompt(text: string) {
 				await session.prompt(text);
 				return session.messages.at(-1);
@@ -154,6 +155,33 @@ describe.each([acpV1, acpV2])("$name connection lifetime", (family) => {
 				expect(client.wire("session/new")).toMatchObject([{ params: { mcpServers: [] } }]);
 				expect(client.wire("session/prompt")).toHaveLength(1);
 			} finally {
+				await client.close();
+			}
+		});
+
+	if (family === acpV2)
+		it.each(["echo", "running"])("waits for delayed primary %s before steering", async (last) => {
+			const client = await open("steering");
+			const first = client.prompt(`wait for delayed ${last}`);
+			try {
+				await vi.waitFor(() => expect(client.wire("session/prompt")).toHaveLength(1));
+				const steer = client.session.steer("second").catch((error: unknown) => error);
+				try {
+					await new Promise<void>((resolve) => setImmediate(resolve));
+					expect(client.wire("session/prompt")).toHaveLength(1);
+				} finally {
+					client.release();
+					expect(await steer).toBe("handled");
+				}
+				await first;
+				const [primary, inserted] = client.wire("session/prompt");
+				expect(inserted.params._meta["pi.sameTurnSteering"]).toBe("input-1");
+				expect(inserted.params.idempotencyKey).not.toBe(primary.params.idempotencyKey);
+				expect(client.session.pendingMessageCount).toBe(0);
+			} finally {
+				client.release();
+				if (client.session.isStreaming) await client.session.abort();
+				await first;
 				await client.close();
 			}
 		});

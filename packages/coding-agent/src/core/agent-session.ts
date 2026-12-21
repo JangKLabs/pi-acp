@@ -119,7 +119,7 @@ import {
 import { type BeforeAgentStartTrigger, emitSessionShutdownEvent } from "./extensions/runner.ts";
 import type { ToolCallScope } from "./extensions/types.ts";
 import { createToolNameMatcher, isMcpToolName } from "./mcp-servers.ts";
-import { type BashExecutionMessage, type CustomMessage, convertToLlm } from "./messages.ts";
+import { type BashExecutionMessage, type CustomMessage, convertToLlm, isInsertedUserInput } from "./messages.ts";
 import { ModelRegistry } from "./model-registry.ts";
 import type { ModelRuntime } from "./model-runtime.ts";
 import { NestedToolCallRunner } from "./nested-tool-calls.ts";
@@ -160,6 +160,7 @@ import {
 	getBranchSelection,
 	getVirtualModelState,
 	isVirtualModel,
+	type ModelRoute,
 	VIRTUAL_MODEL_STATE_ENTRY,
 	type VirtualModelStateData,
 } from "./virtual-models.ts";
@@ -450,6 +451,7 @@ export class AgentSession {
 
 	/** Tracks pending steering messages for UI display. Removed when delivered. */
 	private _steeringMessages: string[] = [];
+	private _streamSteer?: ModelRoute["steer"];
 	/** Tracks pending follow-up messages for UI display. Removed when delivered. */
 	private _followUpMessages: string[] = [];
 	/** Queued user messages whose images are normalized when they are delivered. */
@@ -967,6 +969,7 @@ export class AgentSession {
 				if (entry) this._emit({ type: "entry_appended", entry });
 			}
 			if (route.stream) {
+				this._streamSteer = route.steer;
 				return {
 					...previous,
 					context,
@@ -1251,6 +1254,7 @@ export class AgentSession {
 
 	/** Internal handler for agent events - shared by subscribe and reconnect */
 	private _handleAgentEvent = async (event: AgentEvent): Promise<void> => {
+		if (event.type === "turn_end" || event.type === "agent_end") this._streamSteer = undefined;
 		// An abort requested while the run was starting, e.g. during before_agent_start, stops it
 		// here. agent_start is awaited before the first request.
 		if (event.type === "agent_start" && this._agentRunAbortRequested) this.agent.abort();
@@ -1269,7 +1273,7 @@ export class AgentSession {
 		}
 		// When a user message starts, check if it's from either queue and remove it BEFORE emitting
 		// This ensures the UI sees the updated queue state
-		if (event.type === "message_start" && event.message.role === "user") {
+		if (event.type === "message_start" && event.message.role === "user" && !isInsertedUserInput(event.message)) {
 			this._overflowRecoveryAttempted = false;
 			const messageText = contentText(event.message.content, "");
 			// Check steering queue first
@@ -1293,8 +1297,11 @@ export class AgentSession {
 			}
 		}
 
-		// Emit to extensions first, then notify public listeners.
+		// A message_end hook can replace the user object in place. Restore the delivery
+		// evidence before notifying the UI and appending the single durable entry.
+		const inserted = event.type === "message_end" && isInsertedUserInput(event.message);
 		await this._emitExtensionEvent(event);
+		if (inserted && event.type === "message_end") Object.assign(event.message, { piInputDelivery: "inserted" });
 		this._emit(event.type === "agent_end" ? { ...event, willRetry: this._willRetryAfterAgentEnd(event) } : event);
 
 		// Handle session persistence
@@ -2320,8 +2327,15 @@ export class AgentSession {
 		this._promptPreflightCount++;
 		let prepared: { text: string; images: ImageContent[] | undefined } | undefined;
 		try {
+			const steer = options?.streamingBehavior === "steer" ? this._streamSteer : undefined;
 			prepared = await this._preparePrompt(text, options);
 			if (!prepared) return;
+			const insertion = steer && this._insertIntoStream(steer, prepared.text, prepared.images);
+			if (insertion) {
+				await insertion;
+				preflightResult?.("handled");
+				return;
+			}
 			// A prompt sent while a run streams is queued into it, without requiring a model and auth.
 			if (this.isStreaming) {
 				await this._queuePrompt(prepared.text, prepared.images, options);
@@ -2489,6 +2503,7 @@ export class AgentSession {
 			this._throwIfExtensionCommand(text);
 		}
 
+		const steer = behavior === "steer" ? this._streamSteer : undefined;
 		const processedInput = await this._runInputHandlers(
 			text,
 			images,
@@ -2501,6 +2516,11 @@ export class AgentSession {
 		expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
 
 		if (behavior === "steer") {
+			const insertion = steer && this._insertIntoStream(steer, expandedText, processedInput.images);
+			if (insertion) {
+				await insertion;
+				return "handled";
+			}
 			await this._queueSteer(expandedText, processedInput.images);
 		} else {
 			await this._queueFollowUp(expandedText, processedInput.images);
@@ -2539,6 +2559,21 @@ export class AgentSession {
 		options?: { source?: InputSource },
 	): Promise<QueuedInputDisposition> {
 		return this._queueUserInput(text, images, "followUp", options?.source ?? "interactive");
+	}
+
+	/** A virtual stream can accept steering after input hooks and template expansion, before queueing. */
+	private _insertIntoStream(steer: NonNullable<ModelRoute["steer"]>, text: string, images?: ImageContent[]) {
+		const message: UserMessage = {
+			role: "user",
+			content: [{ type: "text", text }, ...(images ?? [])],
+			timestamp: Date.now(),
+		};
+		return steer(message, async () => {
+			const inserted = { ...message, piInputDelivery: "inserted" } as const;
+			this.agent.state.messages.push(inserted);
+			await this._handleAgentEvent({ type: "message_start", message: inserted });
+			await this._handleAgentEvent({ type: "message_end", message: inserted });
+		});
 	}
 
 	/**

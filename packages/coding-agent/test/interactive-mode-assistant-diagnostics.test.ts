@@ -1,8 +1,10 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { Container } from "@earendil-works/pi-tui";
+import { Container, Text, visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, test } from "vitest";
+import type { AgentSessionEvent } from "../src/core/agent-session.ts";
+import type { InsertedUserInput } from "../src/core/messages.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
-import { initTheme } from "../src/modes/interactive/theme/theme.ts";
+import { getMarkdownTheme, initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 
 const message: AssistantMessage = {
@@ -58,6 +60,52 @@ const maybeShowThinkingDropNotice = Reflect.get(InteractiveMode.prototype, "mayb
 	this: NoticeContext,
 	message: AssistantMessage,
 ) => void;
+
+describe("InteractiveMode steering", () => {
+	test.each([80, 120])("shows the finalized instruction before a streaming assistant at %i columns", async (width) => {
+		initTheme("dark");
+		const chatContainer = new Container();
+		const streamingComponent = new Text("streaming answer", 0, 0);
+		chatContainer.addChild(new Text("first question", 0, 0));
+		chatContainer.addChild(streamingComponent);
+		chatContainer.addChild(new Text("tool report", 0, 0));
+		const view = {
+			isInitialized: true,
+			chatContainer,
+			streamingComponent,
+			outputPad: 1,
+			footer: { invalidate() {} },
+			programStatus: { handleEvent() {} },
+			ui: { requestRender() {} },
+			updatePendingMessagesDisplay() {},
+			getMarkdownThemeWithSettings: getMarkdownTheme,
+			getMarkdownTransformers: () => [],
+			getUserMessageText: Reflect.get(InteractiveMode.prototype, "getUserMessageText"),
+			addMessageToChat: Reflect.get(InteractiveMode.prototype, "addMessageToChat"),
+		};
+		const handle = Reflect.get(InteractiveMode.prototype, "handleEvent") as (
+			this: typeof view,
+			event: AgentSessionEvent,
+		) => Promise<void>;
+		const second: InsertedUserInput = {
+			role: "user",
+			content: "unmodified",
+			timestamp: 2,
+			piInputDelivery: "inserted",
+		};
+		await handle.call(view, { type: "message_start", message: second });
+		second.content = "confirmed instruction";
+		await handle.call(view, { type: "message_end", message: second });
+		const lines = chatContainer.render(width);
+		expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
+		expect(
+			stripAnsi(lines.join("\n"))
+				.split("\n")
+				.map((s) => s.trim())
+				.filter(Boolean),
+		).toEqual(["first question", "confirmed instruction", "streaming answer", "tool report"]);
+	});
+});
 
 describe("InteractiveMode assistant diagnostics", () => {
 	test("shows Anthropic thinking drops when reasoning drop notices are enabled", () => {

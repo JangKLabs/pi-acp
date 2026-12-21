@@ -3,9 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { InsertedUserInput } from "../../src/core/messages.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { registerAgent } from "../../src/extensions/acp/index.ts";
-import { ACP_SESSION, endpointKey, resumeId, routeKey, unsentUserCount } from "../../src/extensions/acp/resume.ts";
+import {
+	ACP_SESSION,
+	endpointKey,
+	resumeId,
+	routeKey,
+	unsentUserCount,
+	unsentUserInputs,
+} from "../../src/extensions/acp/resume.ts";
 import { AcpSessionLedger, sessionLedgerFile, sessionLedgerRoot } from "../../src/extensions/acp/session-ledger.ts";
 import { acpV2 } from "../../src/extensions/acp/v2.ts";
 import { createHarness, createTestUiContext, type Harness } from "./harness.ts";
@@ -137,6 +145,26 @@ describe("ACP session ledger", () => {
 			remoteSessionId: remote(),
 			sessionFile: file,
 		});
+	});
+
+	it("keeps ordinary unsent input but refuses ambiguous recovery around an acknowledged instruction", () => {
+		const ordinary = { role: "user", content: "unsent", timestamp: 100 } as const;
+		const inserted: InsertedUserInput = {
+			role: "user",
+			content: "inserted",
+			timestamp: 101,
+			piInputDelivery: "inserted",
+		};
+		const third = { ...ordinary, content: "next", timestamp: 102 };
+		const manager = SessionManager.inMemory();
+		for (const message of [ordinary, inserted, third]) manager.appendMessage(message);
+		expect(unsentUserInputs(manager, [ordinary, inserted, third])).toEqual([ordinary, third]);
+		expect(unsentUserCount(manager)).toBe(2);
+		expect(() => unsentUserInputs(manager, [inserted, third])).toThrow("no prompt sent");
+		const sameTime = { ...inserted, timestamp: ordinary.timestamp };
+		const collision = SessionManager.inMemory();
+		for (const message of [ordinary, sameTime, third]) collision.appendMessage(message);
+		expect(() => unsentUserInputs(collision, [sameTime, ordinary, third])).toThrow("no prompt sent");
 	});
 
 	it("indexes unsafe local session IDs by digest inside the ledger directory", () => {

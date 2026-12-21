@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 const dir = process.argv[2];
 const hookMode = process.argv[3] === "--hook-collapse";
 const modeOnly = process.argv[3] === "--mode-only";
+const steering = process.argv[3] === "--steering";
 const controls = modeOnly || process.argv[3] === "--controls";
 const trace = (entry) => appendFileSync(join(dir, "native.jsonl"), `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
@@ -188,6 +189,21 @@ for await (const line of createInterface({ input: process.stdin })) {
 		}
 		send({ id, result: { configOptions } });
 	} else if (method === "session/prompt") {
+		if (steering && active !== undefined) {
+			assert.notEqual(id, active);
+			assert.equal(params._meta?.["pi.sameTurnSteering"], undefined);
+			const text = params.prompt[0].text;
+			if (text === "reject") {
+				send({ id, error: { code: -32603, message: "steer refused" } });
+				finish("end_turn");
+				continue;
+			}
+			chunk(` + ${text}`);
+			if (text === "late") finish("end_turn");
+			send({ id, result: { stopReason: "end_turn" } });
+			if (text !== "late") finish("end_turn");
+			continue;
+		}
 		assert.equal(active, undefined, "Roger dispatched overlapping ACP1 turns");
 		active = id;
 		void prompt(params.prompt[0].text).catch((error) => {

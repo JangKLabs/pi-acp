@@ -146,6 +146,14 @@ export function createCustomMessage(
 	};
 }
 
+/** The stored user entry itself carries delivery evidence, including in a crash-truncated session. */
+export type InsertedUserInput = Extract<AgentMessage, { role: "user" }> & { piInputDelivery: "inserted" };
+
+export function isInsertedUserInput(message: AgentMessage): message is InsertedUserInput {
+	// Earlier session files stored user messages without a delivery marker.
+	return message.role === "user" && "piInputDelivery" in message && message.piInputDelivery === "inserted";
+}
+
 /**
  * Transform AgentMessages (including custom types) to LLM-compatible Messages.
  *
@@ -190,8 +198,13 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
 						],
 						timestamp: m.timestamp,
 					};
-				case "system":
 				case "user":
+					if (isInsertedUserInput(m)) {
+						const { piInputDelivery: _delivery, ...user } = m;
+						return user;
+					}
+					return m;
+				case "system":
 				case "assistant":
 				case "toolResult":
 					return m;

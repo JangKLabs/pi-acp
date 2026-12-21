@@ -104,6 +104,7 @@ interface AcpSession {
 	readonly selectors?: AcpSessionSelectors;
 	readonly commands?: readonly AvailableCommand[];
 	readonly firstCommands?: Promise<void>;
+	steer?(text: string, record: () => Promise<void>): Promise<void>;
 	cancelTool?(key: string): Promise<void>;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
 	configure?(options: SendRequestOptions, thinkingLevel?: ModelThinkingLevel): Promise<void>;
@@ -229,6 +230,11 @@ export class AcpConnection {
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
 		await session.selectModel(id, setupOptions(signal));
 		this.selectedModel = id;
+	}
+
+	/** Only an explicitly negotiated insertion may bypass Pi's normal queue. */
+	get steering() {
+		return this.loan?.awaitingResult ? undefined : this.session?.steer;
 	}
 
 	async setOption(key: "mode" | "thought_level", value: string): Promise<void> {

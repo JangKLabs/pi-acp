@@ -18,7 +18,7 @@ import { type ActiveRoute, registerLiveControls } from "./live-controls.ts";
 import { AcpNativePermissions } from "./native-permissions.ts";
 import { DEFAULT_LENT_TOOLS, PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
-import { ACP_SESSION, endpointKey, resumeCheckpoint, routeKey, unseenHistory, unsentUserCount } from "./resume.ts";
+import { ACP_SESSION, endpointKey, resumeCheckpoint, routeKey, unseenHistory, unsentUserInputs } from "./resume.ts";
 import { AcpSessionLedger, type LedgerIdentity } from "./session-ledger.ts";
 import { acpV1 } from "./v1.ts";
 import { acpV2 } from "./v2.ts";
@@ -176,18 +176,25 @@ export function registerAgent(
 	pi: ExtensionAPI,
 	family: AcpFamily,
 	id: string,
-	launch: Omit<Launch, "cwd"> & { cwd?: string; start?: "select" | "prompt" },
+	launch: Omit<Launch, "cwd"> & { cwd?: string; start?: "select" | "prompt"; managedRoger?: boolean },
 	name = id,
 	label?: string,
 ): () => void {
+	// A Roger owner is bound to a particular model and Pi conversation. Summaries
+	// keep the plain launch so they cannot take the writer or use its conversation.
+	function primaryLaunch(ctx: ExtensionContext): Launch {
+		const cwd = launch.cwd ?? ctx.cwd;
+		if (!launch.managedRoger) return { ...launch, cwd };
+		const args = [...launch.args, "--managed", "--binding", `pi-${ctx.sessionManager.getSessionId()}`];
+		return { ...launch, cwd, args, endpointArgs: undefined };
+	}
 	async function open(ctx: ExtensionContext): Promise<LiveEndpoint> {
 		const manager = ctx.sessionManager;
-		const cwd = launch.cwd ?? ctx.cwd;
+		const primary = primaryLaunch(ctx);
 		const target = {
-			...launch,
-			cwd,
+			...primary,
 			mcpAccess: {
-				projectTrusted: cwd === ctx.cwd && ctx.isProjectTrusted(),
+				projectTrusted: primary.cwd === ctx.cwd && ctx.isProjectTrusted(),
 				providerToken: (provider: string) => ctx.modelRegistry.getApiKeyForProvider(provider),
 			},
 		};
@@ -438,6 +445,8 @@ export function registerAgent(
 					},
 				};
 			const { ui } = ctx;
+			let steer: AcpConnection["steering"];
+			let settled = false;
 
 			async function run(response: AcpResponse, messages: readonly AgentMessage[], signal?: AbortSignal) {
 				const last = messages.at(-1);
@@ -446,8 +455,7 @@ export function registerAgent(
 					const pending = messages
 						.slice(messages.findLastIndex((m) => m.role === "assistant") + 1)
 						.filter((m) => m.role === "user");
-					const count = unsentUserCount(ctx.sessionManager);
-					prompt = promptBlocks(pending.slice(Math.max(0, pending.length - count)), images ?? family.allowLoan);
+					prompt = promptBlocks(unsentUserInputs(ctx.sessionManager, pending), images ?? family.allowLoan);
 				} else if (reason === "continuation" && last?.role === "custom" && last.display) {
 					// A visible extension message can start its own turn (worker inbox, background result).
 					// Do not replay earlier status messages or forward context attached to a user prompt.
@@ -480,7 +488,8 @@ export function registerAgent(
 						prompt,
 						response,
 						() => {
-							const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+							const target = primaryLaunch(ctx);
+							if (reason === "user") steer = live.connection.steering;
 							live.turn = {
 								route: routeKey(family, id, target),
 								model: id,
@@ -500,6 +509,7 @@ export function registerAgent(
 					if (outcome && remote)
 						live.ledger.record(live.ledgerEntry(remote), outcome === "completed" ? "settled" : "cancelled");
 				} finally {
+					settled = true;
 					live.loan?.finish();
 				}
 			}
@@ -507,6 +517,26 @@ export function registerAgent(
 				model,
 				thinkingLevel,
 				deferSteering: true,
+				steer(message, record) {
+					if (!steer) return;
+					const insert = steer;
+					// This closure belongs to the turn selected before asynchronous input hooks.
+					// Once attempted, even an ambiguous failure cannot become a later prompt.
+					return (async () => {
+						try {
+							if (settled || signal?.aborted || ctx.model?.provider !== family.provider || ctx.model.id !== id)
+								throw new Error("The selected turn ended or changed");
+							if (typeof message.content !== "string" && message.content.some((block) => block.type === "image"))
+								throw new Error("Same-turn steering accepts text only");
+							await insert(contentText(message.content), record);
+						} catch (error) {
+							const reason = error instanceof Error ? error.message : String(error);
+							const warning = replaceControlCharacters(`ACP steering not confirmed: ${reason}`);
+							if (ctx.hasUI) ui.notify(warning, "error");
+							else throw new Error(warning);
+						}
+					})();
+				},
 				stream(messages, signal) {
 					let usageStatus: string | undefined;
 					const response = new AcpResponse(

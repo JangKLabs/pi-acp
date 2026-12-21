@@ -21,6 +21,7 @@ import {
 	type ModelThinkingLevel,
 	type Provider,
 	type ThinkingLevelMap,
+	type UserMessage,
 } from "@earendil-works/pi-ai";
 import { getModelProviderLabel } from "./model-display.ts";
 import type { SessionEntry } from "./session-manager.ts";
@@ -81,6 +82,9 @@ export interface ModelRoute<TState = unknown> {
 	 * can join the request; the queue drains once a reply ends without a tool call.
 	 */
 	deferSteering?: boolean;
+	/** Offer expanded input to this stream. Return undefined before attempting delivery to use
+	 * the normal queue. Otherwise await record() on confirmed insertion before finishing the stream. */
+	steer?(message: UserMessage, record: () => Promise<void>): Promise<void> | undefined;
 	model: Model<Api>;
 	thinkingLevel: ModelThinkingLevel;
 	/**

@@ -103,7 +103,7 @@ import type {
 import { FooterDataProvider, type ReadonlyFooterDataProvider } from "../../core/footer-data-provider.ts";
 import { configureHttpDispatcher, formatHttpIdleTimeoutMs } from "../../core/http-dispatcher.ts";
 import { type AppKeybinding, KeybindingsManager } from "../../core/keybindings.ts";
-import { createCompactionSummaryMessage, createCustomMessage } from "../../core/messages.ts";
+import { createCompactionSummaryMessage, createCustomMessage, isInsertedUserInput } from "../../core/messages.ts";
 import { getModelKeyLabel } from "../../core/model-display.ts";
 import {
 	defaultModelPerProvider,
@@ -3781,6 +3781,7 @@ export class InteractiveMode {
 					this.addMessageToChat(event.message);
 					this.ui.requestRender();
 				} else if (event.message.role === "user") {
+					if (isInsertedUserInput(event.message)) break; // Render the finalized instruction at message_end.
 					this.addMessageToChat(event.message);
 					this.updatePendingMessagesDisplay();
 					this.ui.requestRender();
@@ -3838,7 +3839,17 @@ export class InteractiveMode {
 				break;
 
 			case "message_end":
-				if (event.message.role === "user") break;
+				if (event.message.role === "user") {
+					if (!isInsertedUserInput(event.message)) break;
+					// Match journal order even if the assistant has already streamed text or tools.
+					const children = this.chatContainer.children;
+					const start = children.length;
+					this.addMessageToChat(event.message);
+					const before = this.streamingComponent ? children.indexOf(this.streamingComponent) : -1;
+					if (before >= 0) children.splice(before, 0, ...children.splice(start));
+					this.ui.requestRender();
+					break;
+				}
 				if (this.streamingComponent && event.message.role === "assistant") {
 					this.streamingMessage = event.message;
 					let errorMessage: string | undefined;

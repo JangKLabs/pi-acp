@@ -6,6 +6,8 @@ import { createInterface } from "node:readline";
 
 const dir = process.argv[2];
 const remote = join(dir, "remote");
+const steering = process.argv[3] === "steering";
+const marker = "pi.sameTurnSteering";
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
 let v1;
 let sessionId;
@@ -35,9 +37,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 			continue;
 		}
 		v1 = params.protocolVersion === 1;
+		const session = steering ? { _meta: { [marker]: "messageId/1" } } : {};
 		send({ id, result: v1
 			? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } }
-			: { protocolVersion: 2, info: { name: "controlled-peer", version: "1" }, capabilities: process.argv[3] === "sparse" ? {} : { session: {} } } });
+			: { protocolVersion: 2, info: { name: "controlled-peer", version: "1" }, capabilities: process.argv[3] === "sparse" ? {} : { session } } });
 	} else if (method === "session/new") {
 		sessionId = randomUUID();
 		writeFileSync(remote, sessionId);
@@ -66,6 +69,19 @@ for await (const line of createInterface({ input: process.stdin })) {
 		const messageId = `input-${++seq}`;
 		if (!v1) {
 			send({ id, result: { messageId } });
+			if (steering && text.startsWith("wait for delayed ")) {
+				const echo = { sessionUpdate: "user_message", messageId, content: params.prompt };
+				const running = { sessionUpdate: "state_update", state: "running" };
+				const delayedEcho = text.endsWith("echo");
+				update(delayedEcho ? running : echo);
+				const release = setInterval(() => {
+					if (!existsSync(join(dir, "release"))) return;
+					clearInterval(release);
+					update(delayedEcho ? echo : running);
+				}, 5);
+				release.unref();
+				continue;
+			}
 			update({ sessionUpdate: "user_message", messageId, content: params.prompt });
 			update({ sessionUpdate: "state_update", state: "running" });
 		}

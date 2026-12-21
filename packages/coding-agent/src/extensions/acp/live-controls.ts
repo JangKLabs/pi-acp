@@ -39,7 +39,8 @@ export function registerLiveControls(
 			await prepare(ctx);
 			const live = current(ctx);
 			const route = live?.active;
-			const selectors = live && (await live.connection.ready).selectors;
+			const session = live && (await live.connection.ready);
+			const selectors = session?.selectors;
 			if (!live || !route || !selectors) return ctx.ui.notify("No active ACPx session", "warning");
 			const [key, ...rest] = args.trim().split(/\s+/);
 			if (!key) {
@@ -52,6 +53,7 @@ export function registerLiveControls(
 					);
 					lines.push(replaceControlCharacters(`${category}: ${option.currentValue} (${values.join(", ")})`));
 				}
+				if (session.steer) lines.push("Steering: one text instruction during the current turn");
 				return ctx.ui.notify(lines.join("\n") || "No model, mode or thought level offered", "info");
 			}
 			if (key !== "mode" && key !== "thought_level")
