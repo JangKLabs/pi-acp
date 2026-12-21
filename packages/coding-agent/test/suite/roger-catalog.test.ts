@@ -99,6 +99,7 @@ case "$*" in
   'acp list --json --no-probe') echo "$$ $*" >> "$D/log"; exec cat "$D/pinned" ;;
   'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;
   'acp list --json --target muse') echo "$$ $*" >> "$D/log"; exec cat "$D/target" ;;
+  'acp list --json --target custom') echo "$$ $*" >> "$D/log"; exec cat "$D/custom-target" ;;
   'acp list --json --target agy --candidate gemini-4-carbon') echo "$$ $*" >> "$D/log"; exec cat "$D/candidate" ;;
   'acp open --agent-default agy/default') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-session-options-agent.mjs" "$D/wire" mode-only ;;
   'acp open agy/gemini-4-neon') echo "$$ $*" >> "$D/log"; exec node "$D/loan-peer.mjs" "$D/wire" ;;
@@ -905,6 +906,171 @@ esac\n`,
 			expect(ambiguous.error).toContain("ambiguous across providers: ACPx/agy/hydrogen, other-acp/agy/hydrogen");
 		} finally {
 			unregisterOther();
+		}
+	});
+
+	it("seeds unprobed picker targets from physical catalogs, resolves donor aliases, and lets refreshed store metadata override discovery snapshots", async () => {
+		writeFileSync(
+			join(dir, "pinned"),
+			JSON.stringify({
+				version: 1,
+				models: [
+					{
+						key: "claude/opus",
+						target: "claude",
+						harness: "claude",
+						harness_label: "Claude Agent",
+						acp_version: 2,
+						model_id: "opus",
+						display_name: "Opus 5.5",
+						transport: "local",
+					},
+					{
+						key: "kimi/kimi-code/kimi-for-coding",
+						target: "kimi",
+						harness: "kimi",
+						harness_label: "Kimi Code",
+						acp_version: 1,
+						model_id: "kimi-code/kimi-for-coding",
+						display_name: "K2.8 Preview",
+						transport: "local",
+					},
+					{
+						key: "muse/muse-spark-1.3-contributor",
+						target: "muse",
+						harness: "muse",
+						harness_label: "Muse Code",
+						acp_version: 1,
+						model_id: "muse-spark-1.3-contributor",
+						display_name: "Muse Spark 1.3 Contributor",
+						transport: "local",
+					},
+					{
+						key: "agy/gemini-4-carbon",
+						target: "agy",
+						harness: "agy",
+						harness_label: "Antigravity",
+						acp_version: 1,
+						model_id: "gemini-4-carbon",
+						display_name: "Gemini Carbon",
+						transport: "local",
+						supports_images: true,
+						input_modalities: ["text", "image"],
+						thinking_levels: ["low"],
+						context_window: 9999,
+					},
+					{
+						key: "custom/unknown",
+						target: "custom",
+						harness: "custom",
+						harness_label: "Custom",
+						acp_version: 2,
+						model_id: "unknown",
+						display_name: "Unknown",
+						transport: "local",
+						thinking_levels: ["low", "high"],
+					},
+				],
+				unprobed_targets: [
+					{
+						target: "grok",
+						harness: "grok",
+						harness_label: "Grok",
+						acp_version: 1,
+						allow_models: ["grok-4.7"],
+					},
+					{
+						target: "codex",
+						harness: "codex",
+						harness_label: "Codex",
+						acp_version: 2,
+						exclude_models: ["gpt-5.6-*", "gpt-6-*", "gpt-6.1-*", "gpt-6.2-*"],
+					},
+					{
+						target: "custom",
+						harness: "custom-unseeded",
+						harness_label: "Custom Unseeded",
+						acp_version: 2,
+					},
+				],
+			}),
+		);
+		writeFileSync(
+			join(dir, "custom-target"),
+			JSON.stringify({
+				version: 1,
+				models: [
+					{
+						key: "custom/probed",
+						target: "custom",
+						harness: "custom-unseeded",
+						harness_label: "Custom Unseeded",
+						acp_version: 2,
+						model_id: "probed",
+						display_name: "Probed Custom",
+						transport: "local",
+					},
+				],
+			}),
+		);
+
+		const start = log().length;
+		const seeded = await createHarness({
+			extensionFactories: [acp, (pi) => roger(pi, undefined, harness.session.modelRuntime)],
+		});
+		try {
+			await seeded.session.bindExtensions({ uiContext: createTestUiContext() });
+			const runtime = seeded.session.modelRuntime;
+
+			// Donor-named cached entries inherit canonical physical catalog metadata:
+			const opusPhysical = runtime.getPhysicalModel("anthropic", "claude-opus-5-5")!;
+			expect(runtime.getModel("ACPx", "claude/opus")).toMatchObject({
+				contextWindow: opusPhysical.contextWindow,
+				maxTokens: opusPhysical.maxTokens,
+			});
+			const kimiPhysical = runtime.getPhysicalModel("kimi-coding", "kimi-for-coding")!;
+			expect(runtime.getModel("ACPx", "kimi/kimi-code/kimi-for-coding")).toMatchObject({
+				contextWindow: kimiPhysical.contextWindow,
+				maxTokens: kimiPhysical.maxTokens,
+			});
+			const sparkPhysical = runtime.getPhysicalModel("meta", "muse-spark-1.3")!;
+			expect(runtime.getModel("ACPx", "muse/muse-spark-1.3-contributor")).toMatchObject({
+				contextWindow: sparkPhysical.contextWindow,
+				maxTokens: sparkPhysical.maxTokens,
+			});
+
+			// Physical catalog metadata wins over stale discovery snapshots on warm rows:
+			const carbonPhysical = runtime.getPhysicalModel("google-ai-ultra", "gemini-4-carbon")!;
+			expect(runtime.getModel("ACPx", "agy/gemini-4-carbon")).toMatchObject({
+				contextWindow: carbonPhysical.contextWindow,
+				maxTokens: carbonPhysical.maxTokens,
+				thinkingLevelMap: { low: "low", medium: "medium", high: "high", xhigh: null },
+			});
+
+			// Discovery snapshot on an uncataloged model does not block pre-connect explicit effort selection:
+			const unknownModel = runtime.getModel("ACPx", "custom/unknown")!;
+			seeded.session.agent.state.model = unknownModel;
+			expect(() => seeded.session.setThinkingLevel("xhigh")).not.toThrow();
+
+			// Picker refresh populates known unprobed targets from ModelsStore without probing them,
+			// and probes only the unseeded custom target:
+			await runtime.refreshPickerModels(new AbortController().signal);
+			expect(runtime.getModel("ACPx", "grok/grok-4.7")?.contextWindow).toBe(
+				runtime.getPhysicalModel("xai", "grok-4.7")!.contextWindow,
+			);
+			expect(runtime.getModel("ACPx", "grok/grok-4.6")).toBeUndefined();
+			expect(runtime.getModel("ACPx", "codex/gpt-6.3-astra")?.contextWindow).toBe(
+				runtime.getPhysicalModel("openai-codex", "gpt-6.3-astra")!.contextWindow,
+			);
+			expect(runtime.getModel("ACPx", "custom/probed")?.name).toBe("Probed Custom");
+			expect(
+				log()
+					.slice(start)
+					.map((line) => line.replace(/^\d+ /, "")),
+			).toEqual(["acp list --json --no-probe", "acp list --json --no-probe", "acp list --json --target custom"]);
+		} finally {
+			await seeded.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			seeded.cleanup();
 		}
 	});
 });

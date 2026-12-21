@@ -16,7 +16,7 @@
 
 ### Changed
 
-- ACPx uses Pi’s provider catalog for missing reasoning levels, input types and token limits. A known local model selected by exact CLI ID can skip the separate discovery session. Pi rejects unavailable levels at selection and checks again against live controls
+- ACPx uses Pi’s provider catalog across the picker as well as exact CLI routes, matching donor aliases, prefixes and contributor variants while avoiding disposable discovery sessions for known harnesses. Refreshed store metadata overrides stale discovery snapshots, and real `roger acp open` sessions warm the catalog cache. Pi rejects unavailable catalog levels at selection without turning discovery snapshots into permanent restrictions, then checks live controls before dispatch
 - ACP virtual models launch through `roger acp` instead of `roger-acp`
 - ACPx now tries to open a text session when a v2 agent omits `capabilities.session`. Optional tools and extra directories still require advertised support
 - Updated `marked` to 18.3.0 (test dependency and the vendored copy used by HTML export), the version every other workspace in this repo uses, so npm hoists a single copy

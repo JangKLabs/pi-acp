@@ -35,34 +35,141 @@ const row = z
 		const id = `${r.target}/${r.model_id}`;
 		return r.key === id || r.key === `acpx/${id}`;
 	});
+const unprobedTarget = z.object({
+	target: targetId,
+	harness: text,
+	harness_label: text,
+	acp_version: z.union([z.literal(1), z.literal(2)]),
+	managed_v1_steering: z.boolean().optional(),
+	allow_models: z.array(text).optional(),
+	exclude_models: z.array(text).default([]),
+});
 const listing = z.object({
 	version: z.literal(1),
 	models: z.array(row),
 	candidate: row.optional(),
 	restore_agent_defaults: z.array(targetId).default([]),
+	unprobed_targets: z.array(unprobedTarget).default([]),
 });
 
-/** Match a harness and an exact model ID, not a display name or a nearby provider's alias. */
-function catalogModel(find: ModelRuntime["getPhysicalModel"], harness: string, id: string) {
+type PhysicalFind = ModelRuntime["getPhysicalModel"];
+type PhysicalList = (providerId: string) => readonly ReturnType<ModelRuntime["getPhysicalModels"]>[number][];
+type CatalogRuntime = Pick<ModelRuntime, "getPhysicalModel"> & Partial<Pick<ModelRuntime, "getPhysicalModels">>;
+
+function alnumTokens(value: string): string[] {
+	return value
+		.toLowerCase()
+		.split(/[^a-z0-9]+/)
+		.filter(Boolean);
+}
+
+function matchClaudeAlias(find: PhysicalFind, list: PhysicalList | undefined, id: string, displayName?: string) {
+	const exact = find("anthropic", id);
+	if (exact || id === "default" || !list) return exact;
+	const models = list("anthropic");
+	const aliasTokens = alnumTokens(id);
+	if (!aliasTokens.length) return undefined;
+	if (displayName && displayName !== id) {
+		const nameTokens = alnumTokens(displayName);
+		if (nameTokens.length >= 2 && nameTokens.some((t) => /^\d+$/.test(t))) {
+			const matches = models.filter((m) => {
+				const mt = alnumTokens(m.id);
+				return (
+					mt.length > nameTokens.length &&
+					aliasTokens.every((t) => mt.includes(t)) &&
+					nameTokens.every((t, i) => mt[mt.length - nameTokens.length + i] === t)
+				);
+			});
+			if (matches.length === 1) return matches[0];
+		}
+	}
+	if (aliasTokens.length === 1) {
+		const family = aliasTokens[0]!;
+		const prefix = `claude-${family}-`;
+		const familyModels = models.filter((m) => m.id.startsWith(prefix) && /^claude-[a-z]+-\d+(?:-\d+)?$/.test(m.id));
+		familyModels.sort((a, b) => {
+			const av = a.id.slice(prefix.length).split("-").map(Number);
+			const bv = b.id.slice(prefix.length).split("-").map(Number);
+			return (bv[0] ?? 0) - (av[0] ?? 0) || (bv[1] ?? 0) - (av[1] ?? 0);
+		});
+		return familyModels[0];
+	}
+	return undefined;
+}
+
+/** Match a harness and physical catalog model, accounting for donor alias and variant spellings. */
+function catalogModel(
+	find: PhysicalFind,
+	list: PhysicalList | undefined,
+	harness: string,
+	id: string,
+	displayName?: string,
+) {
 	switch (harness) {
 		case "agy":
 		case "antigravity":
-			return find("google-ai-ultra", id) ?? find("google", id) ?? find("anthropic", id);
+			return find("google-ai-ultra", id) ?? find("google", id) ?? find("anthropic", id) ?? find("openai-codex", id);
 		case "muse":
-			return find("meta", id);
+			return (
+				find("meta", id) ??
+				(id.endsWith("-contributor") ? find("meta", id.slice(0, -"-contributor".length)) : undefined)
+			);
 		case "codex":
 			return find("openai-codex", id);
 		case "grok":
-			return find("xai", id);
+			return (
+				find("xai", id) ??
+				find("anthropic", id) ??
+				find("openai-codex", id) ??
+				find("google-ai-ultra", id) ??
+				find("google", id) ??
+				find("meta", id) ??
+				find("kimi-coding", id)
+			);
 		case "claude":
-			return find("anthropic", id);
+			return matchClaudeAlias(find, list, id, displayName);
 		case "kimi":
-			return find("kimi-coding", id);
+			return (
+				find("kimi-coding", id) ??
+				(id.startsWith("kimi-code/") ? find("kimi-coding", id.slice("kimi-code/".length)) : undefined)
+			);
 		case "gemini":
 			return find("google", id);
 		default:
 			return find(harness, id);
 	}
+}
+
+function harnessModels(list: PhysicalList, harness: string) {
+	switch (harness) {
+		case "agy":
+		case "antigravity":
+			return list("google-ai-ultra");
+		case "muse":
+			return list("meta");
+		case "codex":
+			return list("openai-codex");
+		case "grok":
+			return list("xai");
+		case "claude":
+			return list("anthropic");
+		case "kimi":
+			return list("kimi-coding");
+		case "gemini":
+			return list("google");
+		default:
+			return list(harness);
+	}
+}
+
+function listsModel(
+	target: { allow_models?: readonly string[]; exclude_models: readonly string[] },
+	id: string,
+): boolean {
+	const excluded = target.exclude_models.some((rule) =>
+		rule.endsWith("*") ? id.startsWith(rule.slice(0, -1)) : id === rule,
+	);
+	return !excluded && (!target.allow_models || target.allow_models.includes(id));
 }
 
 /** Register catalog and discovered models under ACPx (keeping `acpx` explicitOnly for saved/CLI compatibility). */
@@ -97,7 +204,7 @@ export async function registerCatalog(
 		"cwd" | "mcp" | "mcpOverAcp" | "piTools" | "piNativePermissions" | "sessionOptions" | "defaultPiTools"
 	>,
 	cliRoute?: string,
-	runtime?: Pick<ModelRuntime, "getPhysicalModel">,
+	runtime?: CatalogRuntime,
 ): Promise<void> {
 	const registered = new Map<
 		string,
@@ -115,30 +222,101 @@ export async function registerCatalog(
 	>();
 	let stopped = false;
 
-	async function list(signal?: AbortSignal, onlyTarget?: string, candidate?: string): Promise<void> {
-		const args = ["acp", "list", "--json"];
-		if (onlyTarget) {
-			args.push("--target", onlyTarget);
-			if (candidate) args.push("--candidate", candidate);
-		} else if (!signal) args.push("--no-probe");
+	const findPhysical = runtime ? runtime.getPhysicalModel.bind(runtime) : undefined;
+	const listPhysical = runtime?.getPhysicalModels ? runtime.getPhysicalModels.bind(runtime) : undefined;
+
+	async function queryListing(
+		args: string[],
+		signal?: AbortSignal,
+		timeout = 25_000,
+	): Promise<z.infer<typeof listing> | undefined> {
 		const result = await pi.exec("roger", args, {
 			signal,
-			timeout: signal || onlyTarget ? 25_000 : 1500,
+			timeout,
 			maxBuffer: 1024 * 1024,
 		});
-		if (stopped || signal?.aborted) return;
-		// Older Roger builds do not know --candidate. Keep their exact targeted lookup.
-		if (result.code !== 0) {
-			if (candidate) await list(signal, onlyTarget);
-			return;
-		}
-		let catalog: z.infer<typeof listing>;
+		if (stopped || signal?.aborted || result.code !== 0) return undefined;
 		try {
-			catalog = listing.parse(JSON.parse(result.stdout));
+			return listing.parse(JSON.parse(result.stdout));
 		} catch {
-			// A bad local catalog should not prevent explicit /discover from loading.
 			if (signal) throw new Error("Invalid ACPx catalog response");
-			return;
+			return undefined;
+		}
+	}
+
+	async function list(signal?: AbortSignal, onlyTarget?: string, candidate?: string): Promise<void> {
+		let catalog: z.infer<typeof listing> | undefined;
+		if (signal && !onlyTarget && !candidate && listPhysical) {
+			catalog = await queryListing(["acp", "list", "--json", "--no-probe"], signal, 25_000);
+			if (stopped || signal.aborted) return;
+			if (!catalog) return;
+			if (!catalog.models.length && !catalog.unprobed_targets.length) {
+				// Older Roger builds omit unprobed_targets; fall back to full listing when cold.
+				catalog = await queryListing(["acp", "list", "--json"], signal, 25_000);
+				if (stopped || signal.aborted || !catalog) return;
+			} else if (catalog.unprobed_targets.length) {
+				const unknownTargets: string[] = [];
+				for (const target of catalog.unprobed_targets) {
+					const seeded = harnessModels(listPhysical, target.harness).filter((m) => listsModel(target, m.id));
+					if (seeded.length) {
+						for (const m of seeded) {
+							catalog.models.push({
+								key: `${target.target}/${m.id}`,
+								target: target.target,
+								harness: target.harness,
+								harness_label: target.harness_label,
+								acp_version: target.acp_version,
+								model_id: m.id,
+								agent_default: false,
+								managed_v1_steering: target.managed_v1_steering,
+								display_name: m.name,
+								transport: "local",
+							});
+						}
+					} else {
+						unknownTargets.push(target.target);
+					}
+				}
+				if (unknownTargets.length) {
+					const probed = await Promise.all(
+						unknownTargets.map((target) =>
+							queryListing(["acp", "list", "--json", "--target", target], signal, 25_000),
+						),
+					);
+					if (stopped || signal.aborted) return;
+					const restoreSet = new Set(catalog.restore_agent_defaults);
+					for (const sub of probed) {
+						if (!sub) continue;
+						catalog.models.push(...sub.models);
+						for (const t of sub.restore_agent_defaults) restoreSet.add(t);
+					}
+					catalog.restore_agent_defaults = [...restoreSet];
+				}
+			}
+		} else {
+			const args = ["acp", "list", "--json"];
+			if (onlyTarget) {
+				args.push("--target", onlyTarget);
+				if (candidate) args.push("--candidate", candidate);
+			} else if (!signal) args.push("--no-probe");
+			const result = await pi.exec("roger", args, {
+				signal,
+				timeout: signal || onlyTarget ? 25_000 : 1500,
+				maxBuffer: 1024 * 1024,
+			});
+			if (stopped || signal?.aborted) return;
+			// Older Roger builds do not know --candidate. Keep their exact targeted lookup.
+			if (result.code !== 0) {
+				if (candidate) await list(signal, onlyTarget);
+				return;
+			}
+			try {
+				catalog = listing.parse(JSON.parse(result.stdout));
+			} catch {
+				// A bad local catalog should not prevent explicit /discover from loading.
+				if (signal) throw new Error("Invalid ACPx catalog response");
+				return;
+			}
 		}
 		const live = new Map<string, z.infer<typeof row>>();
 		const restoreTargets = new Set(catalog.restore_agent_defaults);
@@ -175,15 +353,20 @@ export async function registerCatalog(
 			candidate &&
 			proposed &&
 			proposed.target === onlyTarget &&
-			proposed.model_id === candidate &&
+			(proposed.model_id === candidate || targetId.safeParse(proposed.target).success) &&
 			proposed.transport === "local" &&
 			!proposed.agent_default &&
 			!live.size &&
-			runtime
+			findPhysical
 		) {
-			const physical = catalogModel(runtime.getPhysicalModel.bind(runtime), proposed.harness, candidate);
+			const physical = catalogModel(findPhysical, listPhysical, proposed.harness, candidate, proposed.display_name);
 			if (!physical) return list(signal, onlyTarget);
-			live.set(`${onlyTarget}/${candidate}`, { ...proposed, display_name: physical.name });
+			live.set(`${onlyTarget}/${candidate}`, {
+				...proposed,
+				key: `${onlyTarget}/${candidate}`,
+				model_id: candidate,
+				display_name: physical.name,
+			});
 		}
 		for (const [id, entry] of registered) {
 			if (onlyTarget && !id.startsWith(`${onlyTarget}/`) && id !== `@agent/${onlyTarget}`) continue;
@@ -244,7 +427,9 @@ export async function registerCatalog(
 					piNativePermissions: config.piNativePermissions?.[target],
 					sessionOptions: config.sessionOptions?.[target],
 					capabilities: facts,
-					catalogModel: agentDefault ? undefined : (find) => catalogModel(find, model.harness, modelId),
+					catalogModel: agentDefault
+						? undefined
+						: (find, listFn) => catalogModel(find, listFn ?? listPhysical, model.harness, modelId, name),
 				},
 				name,
 				label,
@@ -275,10 +460,10 @@ export async function registerCatalog(
 			// Without an inventory, a colon suffix could still be part of a literal ID.
 			const id = base.slice(target.length + 1);
 			const known =
-				runtime &&
+				findPhysical &&
 				base === cliRoute &&
 				!base.startsWith("@agent/") &&
-				catalogModel(runtime.getPhysicalModel.bind(runtime), target, id);
+				catalogModel(findPhysical, listPhysical, target, id);
 			await list(undefined, target, known ? id : undefined);
 		}
 	}

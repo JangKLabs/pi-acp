@@ -406,10 +406,23 @@ export function registerAgent(
 		if (!liveEffort || !live || live.connection.disconnected) return;
 		if (live.active?.model === id && live.active.provider === family.provider) return live.active.selectors;
 	}
-	const levels =
-		thinkingLevels ?? (config?.thought_level === undefined ? advertisedLevels(launch.capabilities) : undefined);
-	const imageCapable =
-		images ?? launch.capabilities?.supportsImages ?? launch.capabilities?.inputModalities?.includes("image");
+	const pinnedLevels = thinkingLevels ?? (config?.thought_level !== undefined ? (["off"] as const) : undefined);
+	const discoveredLevels = config?.thought_level === undefined ? advertisedLevels(launch.capabilities) : undefined;
+	const fallbackLevels = discoveredLevels ?? (launch.capabilities?.thinkingLevels ? (["off"] as const) : undefined);
+	const levels = pinnedLevels ?? discoveredLevels;
+	const pinnedInput: ("text" | "image")[] | undefined =
+		images === undefined ? undefined : images ? ["text", "image"] : ["text"];
+	const discoveredImages =
+		launch.capabilities?.supportsImages ?? launch.capabilities?.inputModalities?.includes("image");
+	const fallbackInput: ("text" | "image")[] = discoveredImages ? ["text", "image"] : ["text"];
+	let hasCatalogSource = false;
+	const catalogLookup: VirtualModelDefinition["catalogModel"] =
+		launch.catalogModel &&
+		((find, list) => {
+			const source = launch.catalogModel!(find, list);
+			hasCatalogSource = source !== undefined;
+			return source;
+		});
 	const noEffort = { levels: [], level: "off" as const };
 	pi.registerVirtualModel({
 		provider: family.provider,
@@ -418,19 +431,22 @@ export function registerAgent(
 		label,
 		// Catalogue models take part in fallback and cycling like any other model.
 		explicitOnly: family.explicitOnly ?? false,
-		catalogModel: launch.catalogModel,
-		input: imageCapable
-			? ["text", "image"]
-			: imageCapable === undefined && launch.catalogModel
-				? undefined
-				: ["text"],
-		thinkingLevels:
-			levels ?? (config?.thought_level !== undefined || launch.capabilities?.thinkingLevels ? ["off"] : undefined),
+		catalogModel: catalogLookup,
+		fallback: catalogLookup
+			? {
+					contextWindow: launch.capabilities?.contextWindow,
+					input: fallbackInput,
+					thinkingLevels: fallbackLevels,
+				}
+			: undefined,
+		input: catalogLookup ? pinnedInput : (pinnedInput ?? fallbackInput),
+		thinkingLevels: catalogLookup ? pinnedLevels : (pinnedLevels ?? fallbackLevels),
 		selectThinking(manager, level, model) {
 			const selectors = activeSelectors(manager);
 			const offered = selectors
 				? (selectors.liveThinking?.levels ?? [])
-				: (levels ?? (model.reasoning ? getSupportedThinkingLevels(model) : undefined));
+				: (pinnedLevels ??
+					(hasCatalogSource ? (model.reasoning ? getSupportedThinkingLevels(model) : []) : undefined));
 			if (offered && !offered.includes(level)) {
 				throw new Error(`ACPx ${id}: ${level} is not offered. Available levels: ${offered.join(", ") || "none"}.`);
 			}
@@ -447,7 +463,7 @@ export function registerAgent(
 			const level = choices.levels.find((candidate) => candidate === wanted);
 			return { ...choices, level };
 		},
-		contextWindow: launch.capabilities?.contextWindow,
+		contextWindow: catalogLookup ? undefined : launch.capabilities?.contextWindow,
 		async route({ model, reason, signal, thinkingLevel: requestedLevel }, ctx) {
 			const current = endpoints.get(ctx.sessionManager);
 			const loan = current?.loan;
@@ -467,7 +483,7 @@ export function registerAgent(
 					return { model, thinkingLevel, stream: (messages) => loan.continue(messages), ...deferred };
 			}
 			const liveChoice = activeSelectors(ctx.sessionManager)?.chosenEffort;
-			const thinkingLevel = levels || liveChoice ? requestedLevel : "off";
+			const thinkingLevel = levels || hasCatalogSource || liveChoice ? requestedLevel : "off";
 			if (reason === "direct")
 				return {
 					model,

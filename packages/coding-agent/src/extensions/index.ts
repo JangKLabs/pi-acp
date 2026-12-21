@@ -9,7 +9,7 @@ import toolSearchExtension from "./tool-search/index.ts";
 
 export const builtInExtensions = (
 	cliRoute?: string,
-	models?: Pick<ModelRuntime, "getPhysicalModel">,
+	models?: Pick<ModelRuntime, "getPhysicalModel"> & Partial<Pick<ModelRuntime, "getPhysicalModels">>,
 ): InlineExtension[] => [
 	{ name: "acp", factory: acpExtension, builtin: true },
 	{ name: "roger", factory: (pi) => rogerExtension(pi, cliRoute, models), builtin: true },

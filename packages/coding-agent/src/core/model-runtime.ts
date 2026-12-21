@@ -1090,19 +1090,25 @@ export class ModelRuntime implements Models {
 		const lookup = definition.catalogModel;
 		if (lookup) {
 			const find = this.getPhysicalModel.bind(this);
+			const list = this.getPhysicalModels.bind(this);
 			registration.refreshMetadata = () => {
-				const source = lookup(find);
+				const source = lookup(find, list);
 				// Keep the selected virtual identity. No provider transport, cost or credentials cross over.
+				// Explicit route pins on `definition` win; otherwise `ModelsStore` (`source`) overrides stale
+				// discovery snapshots (`definition.fallback`).
 				Object.assign(
 					registration.model,
 					createVirtualModel({
 						...definition,
-						contextWindow: definition.contextWindow ?? source?.contextWindow,
-						maxTokens: definition.maxTokens ?? source?.maxTokens,
-						input: definition.input ?? source?.input ?? ["text"],
+						contextWindow:
+							definition.contextWindow ?? source?.contextWindow ?? definition.fallback?.contextWindow,
+						maxTokens: definition.maxTokens ?? source?.maxTokens ?? definition.fallback?.maxTokens,
+						input: definition.input ?? source?.input ?? definition.fallback?.input ?? ["text"],
 						thinkingLevels:
 							definition.thinkingLevels ??
-							(source?.thinkingLevelMap ? getSupportedThinkingLevels(source) : undefined),
+							(source?.thinkingLevelMap
+								? getSupportedThinkingLevels(source)
+								: definition.fallback?.thinkingLevels),
 					}),
 				);
 			};
@@ -1197,5 +1203,10 @@ export class ModelRuntime implements Models {
 	getPhysicalModel(providerId: string, modelId: string): Model<Api> | undefined {
 		const model = this.models.getModel(providerId, modelId);
 		return model && !isVirtualModel(model) ? model : undefined;
+	}
+
+	/** All catalog chat models of a provider that are not virtual. */
+	getPhysicalModels(providerId: string): Model<Api>[] {
+		return (this.models.getProvider(providerId)?.getModels() ?? []).filter((model) => !isVirtualModel(model));
 	}
 }

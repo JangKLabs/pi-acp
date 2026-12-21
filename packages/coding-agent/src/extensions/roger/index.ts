@@ -47,7 +47,7 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 export default async function roger(
 	pi: ExtensionAPI,
 	cliRoute?: string,
-	runtime?: Pick<ModelRuntime, "getPhysicalModel">,
+	runtime?: Pick<ModelRuntime, "getPhysicalModel"> & Partial<Pick<ModelRuntime, "getPhysicalModels">>,
 ) {
 	const config = readSettings();
 	await registerCatalog(pi, config, cliRoute, runtime);
