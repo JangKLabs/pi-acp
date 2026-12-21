@@ -11,7 +11,7 @@ export interface ShellConfig {
 }
 
 /** Environment variable that carries the command when `commandTransport` is `"env"`. */
-export const SHELL_COMMAND_ENV_VAR = "PI_BASH_COMMAND";
+export const SHELL_COMMAND_ENV_VAR = "PI_ACP_BASH_COMMAND";
 
 // Keep in sync with packages/durable/src/env/node.ts.
 function isLegacyWslBashPath(path: string): boolean {

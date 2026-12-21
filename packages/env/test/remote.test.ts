@@ -156,7 +156,7 @@ describe("RemoteExecutionEnv", () => {
 		const onOutput = (text: string) => {
 			output += text;
 		};
-		const long = `printf 'START\\n'; # ${"a ".repeat(10_000)}\ntrue\nprintf '%s\\n' "\${PI_BASH_COMMAND-unset}" DONE`;
+		const long = `printf 'START\\n'; # ${"a ".repeat(10_000)}\ntrue\nprintf '%s\\n' "\${PI_ACP_BASH_COMMAND-unset}" DONE`;
 		expect(getOrThrow(await env.exec(long, { onOutput }, context)).exitCode).toBe(0);
 		expect(output).toBe("START\nunset\nDONE\n");
 		// Split at the newline, `bash -c true` would run with `$0` set to `false` and exit 0.

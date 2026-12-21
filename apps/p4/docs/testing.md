@@ -9,9 +9,9 @@ build`. Which of these a change runs before it lands: [process.md](https://githu
 Tests of This device, Files, terminals and MCP use this machine's pi-env daemon (`piEnvDaemons().local`, `base.md`).
 On your own machine run `npm run build:daemon` in `packages/env` to reuse a matching build or compile one with Cargo.
 Elsewhere use a prebuilt daemon matching the checkout. The pinned npm release can lag protocol changes in the checkout.
-When set, `PI_ROAM_PI_ENV_DAEMONS` points to a directory laid out as pi-env's `bin/` and overrides the local build.
+When set, `PI_ACP_ROAM_PI_ENV_DAEMONS` points to a directory laid out as pi-env's `bin/` and overrides the local build.
 A test that needs a daemon and finds none fails, saying so. No test builds one. A change to This
-device or Files runs the environments and Files suites a second time with `PI_ROAM_LOCAL_PI_ENV=1`: This device then
+device or Files runs the environments and Files suites a second time with `PI_ACP_ROAM_LOCAL_PI_ENV=1`: This device then
 goes wholly through the daemon, the path remote machines take. On Windows every test of This device needs the daemon:
 its commands go through it there, and a start without one is refused. A test that pins a mode sets the variable around
 its server's start itself.
@@ -27,7 +27,7 @@ its server's start itself.
 | `npm run test:page`; one file: `npm test -- ./<file>.test.tsx` | the page stand-ins' tests (`*.test.tsx`, below), grouped ("Running the suite"); `npm test` runs them beside the rest. A file's path starts with `./` (Node's runner reads a bare `.tsx` path as a pattern). One beside a browser test of its name is `<name>.stand-ins.test.tsx` (`test/api-surface.test.ts` refuses `x.test.tsx` beside `x.test.ts`); `npm run check` type-checks them all |
 | a third party's plugin repository: `node --disable-warning=ExperimentalWarning --import @earendil-works/p4/v1/testing/register --test --test-timeout=120000 "test/*.test.ts"`; its page tests with `--import @earendil-works/p4/v1/testing/page` (which loads the register first) | Pi Roam installed as the repository's dev dependency, resolved as anyone who installs it gets it: no `--conditions=source`, so `/v1*` load from Pi Roam's `dist`. Node strips types from no file under `node_modules`, and plugins ship as source, so a test importing another plugin's contract from npm needs the register's hook: it strips the types of an ESM `.ts` (a `type: module` package) or `.mts` there; CommonJS TypeScript fails in Node's own loader, with or without it (`test/testing-register.test.ts`). A facet importing either register is refused at its build (`test/plugin-api-boundary.test.ts`) |
 | `npm run test:examples` | the example plugin's tests (`examples/hello`: `pi-roam plugin new`'s output, which `npm run examples:write` regenerates; `test/plugin-scaffold.test.ts` keeps it equal), the server tests with the register hook, the page tests with the page register |
-| `PI_ROAM_LOCAL_PI_ENV=1 npm test -- plugins/environments/test/*.test.ts` | a suite with This device wholly through pi-env's daemon |
+| `PI_ACP_ROAM_LOCAL_PI_ENV=1 npm test -- plugins/environments/test/*.test.ts` | a suite with This device wholly through pi-env's daemon |
 | `node --conditions=source --disable-warning=ExperimentalWarning plugins/<p>/test/mutations.ts --rule=<rule>` | the mutation check |
 
 ## Running the suite

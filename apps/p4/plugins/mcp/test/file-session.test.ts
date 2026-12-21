@@ -1,5 +1,5 @@
 // The servers of `mcp.json` files in a real session (`testHarness`, the environments plugin's worker facet giving This
-// device's environment and starting its programs; with `PI_ROAM_LOCAL_PI_ENV=1` through pi-env's daemon, the path
+// device's environment and starting its programs; with `PI_ACP_ROAM_LOCAL_PI_ENV=1` through pi-env's daemon, the path
 // remote machines take), the session working in a folder of the case's own, the home in a folder of its own: the
 // machine's file's server gives its tools in code mode (`mcp__<server>__<tool>`), which a script calls; a server thing
 // of the same name keeps the plain name and the file's server gets a short hash; Pi's MCP files thing with the

@@ -38,13 +38,13 @@ INFOPLIST_FILE = App/Info.plist
 // The update channel's appcast and EdDSA public key (ERNDL-1383): empty here, so a build has no updater unless it is
 // given both (scripts/build-app.sh passes them from the environment). Never set in this file: `//` in a URL starts an
 // xcconfig comment.
-PI_FEED_URL =
-PI_SPARKLE_PUBLIC_KEY =
+PI_ACP_FEED_URL =
+PI_ACP_SPARKLE_PUBLIC_KEY =
 // The checkout a Debug build runs p4 from to list this Mac's Pis (PiKit's P4Command.swift, its Info.plist's
 // PiCheckout): a Debug build carries no runtime, and is built from a checkout of this repository. Empty in a Release
 // build, which runs its runtime copy's p4 and names no folder of the machine it was built on.
-PI_CHECKOUT =
-PI_CHECKOUT[config=Debug] = $(SRCROOT)/../..
+PI_ACP_CHECKOUT =
+PI_ACP_CHECKOUT[config=Debug] = $(SRCROOT)/../..
 // Sparkle.framework is embedded in Contents/Frameworks.
 LD_RUNPATH_SEARCH_PATHS = @executable_path/../Frameworks
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon

@@ -14,7 +14,7 @@
 # The smoke test reads the same settings: with DEVELOPMENT_TEAM set it checks the team's Developer ID signature and
 # needs a clean checkout of the app's commit (scripts/smoke-app.sh), as CI's verify job does.
 #
-# Environment (optional): PI_FEED_URL and PI_SPARKLE_PUBLIC_KEY, the update channel's appcast and EdDSA public key,
+# Environment (optional): PI_ACP_FEED_URL and PI_ACP_SPARKLE_PUBLIC_KEY, the update channel's appcast and EdDSA public key,
 # which scripts/build-app.sh puts into the app (ERNDL-1383). Without them the app has no updater.
 set -euo pipefail
 unset CDPATH
@@ -31,9 +31,9 @@ trap 'rm -rf "$build"' EXIT
 ./scripts/sign-app.sh "build/Pi Roam.app" ../../packages/env
 ./scripts/smoke-app.sh "build/Pi Roam.app"
 # Derived data of its own, with no Debug products, besides the test emptying the DYLD_ paths XCTest points at them
-# (README, "Starting the Pi"). TEST_RUNNER_PI_APP names the app just built, also when the environment names another.
+# (README, "Starting the Pi"). TEST_RUNNER_PI_ACP_APP names the app just built, also when the environment names another.
 # A plan whose selection names no test passes with none run (Xcode 27.2), so its two tests must have run.
-TEST_RUNNER_PI_APP="$PWD/build/Pi Roam.app" xcodebuild test -scheme Pi -testPlan PackagedApp \
+TEST_RUNNER_PI_ACP_APP="$PWD/build/Pi Roam.app" xcodebuild test -scheme Pi -testPlan PackagedApp \
 	-destination 'platform=macOS,arch=arm64' -derivedDataPath build/apptests | tee build/apptests.log
 grep -q "Executed 2 tests, with 0 failures" build/apptests.log || {
 	echo "package-app.sh: the PackagedApp plan did not run exactly its two tests" >&2

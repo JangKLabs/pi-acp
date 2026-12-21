@@ -1,5 +1,5 @@
 // This device's mode (`local-mode.ts`): on Node without a daemon, Node with the daemon's listing with one, Node's files
-// with the daemon's commands on Windows, wholly through the daemon under `PI_ROAM_LOCAL_PI_ENV=1`; Windows and the flag
+// with the daemon's commands on Windows, wholly through the daemon under `PI_ACP_ROAM_LOCAL_PI_ENV=1`; Windows and the flag
 // without a daemon throw, saying how to get one, and only `1` sets the flag. The environments of the mode with the
 // daemon's commands: files on Node, commands and listing through the daemon, ready once it answered (the failing
 // daemon's stand-in is a shell script, and `$PPID` reads 1 in Windows' shells: those cases run elsewhere). On Windows
@@ -25,48 +25,48 @@ import { localMode, type ThisDeviceEnvs, thisDeviceEnvs } from "../local-mode.ts
 
 const DAEMON = "/opt/pi-env/pi-env";
 
-const before = process.env.PI_ROAM_LOCAL_PI_ENV;
+const before = process.env.PI_ACP_ROAM_LOCAL_PI_ENV;
 
 afterEach(() => {
-	if (before === undefined) delete process.env.PI_ROAM_LOCAL_PI_ENV;
-	else process.env.PI_ROAM_LOCAL_PI_ENV = before;
+	if (before === undefined) delete process.env.PI_ACP_ROAM_LOCAL_PI_ENV;
+	else process.env.PI_ACP_ROAM_LOCAL_PI_ENV = before;
 });
 
 describe("This device's mode", () => {
 	it("is Node without a daemon, Node with the daemon's listing with one", () => {
-		delete process.env.PI_ROAM_LOCAL_PI_ENV;
+		delete process.env.PI_ACP_ROAM_LOCAL_PI_ENV;
 		assert.deepEqual(localMode(undefined, "linux"), { kind: "node" });
 		assert.deepEqual(localMode(DAEMON, "linux"), { kind: "listing", daemon: DAEMON });
 		assert.deepEqual(localMode(DAEMON, "darwin"), { kind: "listing", daemon: DAEMON });
 	});
 
 	it("is Node's files with the daemon's commands on Windows", () => {
-		delete process.env.PI_ROAM_LOCAL_PI_ENV;
+		delete process.env.PI_ACP_ROAM_LOCAL_PI_ENV;
 		assert.deepEqual(localMode(DAEMON, "win32"), { kind: "commands", daemon: DAEMON });
 	});
 
-	it("is wholly the daemon under PI_ROAM_LOCAL_PI_ENV=1, on Windows too, and only for 1", () => {
-		process.env.PI_ROAM_LOCAL_PI_ENV = "1";
+	it("is wholly the daemon under PI_ACP_ROAM_LOCAL_PI_ENV=1, on Windows too, and only for 1", () => {
+		process.env.PI_ACP_ROAM_LOCAL_PI_ENV = "1";
 		assert.deepEqual(localMode(DAEMON, "linux"), { kind: "pi-env", daemon: DAEMON });
 		assert.deepEqual(localMode(DAEMON, "win32"), { kind: "pi-env", daemon: DAEMON });
-		process.env.PI_ROAM_LOCAL_PI_ENV = "true";
+		process.env.PI_ACP_ROAM_LOCAL_PI_ENV = "true";
 		assert.deepEqual(localMode(DAEMON, "linux"), { kind: "listing", daemon: DAEMON });
 	});
 
 	it("throws under the flag without a daemon, saying how to get one", () => {
-		process.env.PI_ROAM_LOCAL_PI_ENV = "1";
+		process.env.PI_ACP_ROAM_LOCAL_PI_ENV = "1";
 		assert.throws(
 			() => localMode(undefined, "linux"),
-			/PI_ROAM_LOCAL_PI_ENV=1 needs a pi-env daemon.*PI_ROAM_PI_ENV_DAEMONS.*npm run build:daemon/,
+			/PI_ACP_ROAM_LOCAL_PI_ENV=1 needs a pi-env daemon.*PI_ACP_ROAM_PI_ENV_DAEMONS.*npm run build:daemon/,
 			"the flag without a daemon throws",
 		);
 	});
 
 	it("throws on Windows without a daemon, saying how to get one", () => {
-		delete process.env.PI_ROAM_LOCAL_PI_ENV;
+		delete process.env.PI_ACP_ROAM_LOCAL_PI_ENV;
 		assert.throws(
 			() => localMode(undefined, "win32"),
-			/on Windows needs a pi-env daemon.*PI_ROAM_PI_ENV_DAEMONS.*npm run build:daemon/,
+			/on Windows needs a pi-env daemon.*PI_ACP_ROAM_PI_ENV_DAEMONS.*npm run build:daemon/,
 			"Windows without a daemon throws",
 		);
 	});
@@ -90,7 +90,7 @@ function daemon(): string {
 	const found = piEnvDaemons().local;
 	assert.ok(
 		found !== undefined,
-		"no pi-env daemon: set PI_ROAM_PI_ENV_DAEMONS, or run `npm run build:daemon` in packages/env",
+		"no pi-env daemon: set PI_ACP_ROAM_PI_ENV_DAEMONS, or run `npm run build:daemon` in packages/env",
 	);
 	return found;
 }

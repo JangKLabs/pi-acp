@@ -17,11 +17,11 @@ describe("managed models in Settings", { skip: BROWSER_SKIP }, () => {
 	before(async () => {
 		radius = await startRadius();
 		radius.oauth.approveAtOnce = true;
-		process.env.PI_ROAM_RADIUS_GATEWAY = radius.gateway;
+		process.env.PI_ACP_ROAM_RADIUS_GATEWAY = radius.gateway;
 	});
 	after(async () => {
 		await radius?.close();
-		delete process.env.PI_ROAM_RADIUS_GATEWAY;
+		delete process.env.PI_ACP_ROAM_RADIUS_GATEWAY;
 	});
 	for (const viewport of [PHONE, DESKTOP]) {
 		it(`shows the gateway list and opens Global Radius (${viewport.width}px)`, async () => {

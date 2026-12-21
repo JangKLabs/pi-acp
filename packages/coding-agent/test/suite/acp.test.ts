@@ -75,7 +75,7 @@ describe("extension-controlled agent execution", () => {
 		});
 	});
 
-	it.each(["PI_ACP_AGENTS", "PI_ACP2_AGENTS", "PI_ACPX_AGENTS"])(
+	it.each(["PI_ACP_AGENTS", "PI_ACP_V2_AGENTS", "PI_ACP_X_AGENTS"])(
 		"names the malformed variable %s",
 		async (variable) => {
 			vi.stubEnv(variable, "{");

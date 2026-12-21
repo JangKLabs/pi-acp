@@ -333,13 +333,13 @@ jobs:
         id: write_auth
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          PI_AUTH_JSON: ${{ secrets.PI_AUTH_JSON }}
+          PI_ACP_AUTH_JSON: ${{ secrets.PI_AUTH_JSON }}
         with:
           script: |
             const fs = require('fs');
             const path = require('path');
 
-            const authJson = process.env.PI_AUTH_JSON;
+            const authJson = process.env.PI_ACP_AUTH_JSON;
             if (!authJson) {
               throw new Error('PI_AUTH_JSON secret is not configured for the pi-analyze environment');
             }
@@ -423,7 +423,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           GH_TOKEN: ${{ secrets.PI_AUTH_UPDATE_TOKEN }}
-          PI_AUTH_JSON: ${{ secrets.PI_AUTH_JSON }}
+          PI_ACP_AUTH_JSON: ${{ secrets.PI_AUTH_JSON }}
           PI_ACP_CODING_AGENT_DIR: ${{ runner.temp }}/pi-agent
         with:
           script: |
@@ -454,7 +454,7 @@ jobs:
               throw new Error('Refusing to persist auth.json without openai-codex OAuth refresh credentials');
             }
 
-            if (authJson === process.env.PI_AUTH_JSON) {
+            if (authJson === process.env.PI_ACP_AUTH_JSON) {
               console.log('auth.json is unchanged; skipping secret update');
               return;
             }
@@ -544,14 +544,14 @@ jobs:
         if: always() && steps.export_session_files.outcome == 'success'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          PI_GIST_TOKEN: ${{ secrets.PI_GIST_TOKEN }}
+          PI_ACP_GIST_TOKEN: ${{ secrets.PI_GIST_TOKEN }}
         with:
           github-token: ${{ secrets.PI_GIST_TOKEN }}
           script: |
             const fs = require('fs');
             const path = require('path');
 
-            if (!process.env.PI_GIST_TOKEN) {
+            if (!process.env.PI_ACP_GIST_TOKEN) {
               throw new Error('PI_GIST_TOKEN is not configured');
             }
 

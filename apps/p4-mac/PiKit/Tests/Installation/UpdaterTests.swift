@@ -122,8 +122,8 @@ import Testing
 		let url = Checkout.appFolder.appending(path: "App/Info.plist")
 		let info = try #require(
 			try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
-		#expect(info["SUFeedURL"] as? String == "$(PI_FEED_URL)")
-		#expect(info["SUPublicEDKey"] as? String == "$(PI_SPARKLE_PUBLIC_KEY)")
+		#expect(info["SUFeedURL"] as? String == "$(PI_ACP_FEED_URL)")
+		#expect(info["SUPublicEDKey"] as? String == "$(PI_ACP_SPARKLE_PUBLIC_KEY)")
 		#expect(info["SUScheduledCheckInterval"] as? Int == 14400)
 		for key in [
 			"SUEnableAutomaticChecks", "SUAutomaticallyUpdate", "SUVerifyUpdateBeforeExtraction", "SURequireSignedFeed",

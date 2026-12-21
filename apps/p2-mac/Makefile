@@ -42,7 +42,7 @@ run-radius: build checkout-ready
 	@test -f "$(RADIUS_DATA_DIR)/radius.json" || $(MAKE) radius-login
 	$(OWN_ENV) P2MAC_PORT=$(RADIUS_PORT) P2MAC_DATA_DIR="$(RADIUS_DATA_DIR)" $(APP_BIN) -source own
 
-# Device-code sign-in to Radius for the radius data directory (PI_RADIUS_GATEWAY picks another gateway).
+# Device-code sign-in to Radius for the radius data directory (PI_ACP_RADIUS_GATEWAY picks another gateway).
 radius-login:
 	mkdir -p -m 700 "$(RADIUS_DATA_DIR)"
 	cd "$(CHECKOUT)" && P2_DATA_DIR="$(RADIUS_DATA_DIR)" npm run radius:login

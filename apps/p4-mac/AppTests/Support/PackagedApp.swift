@@ -3,7 +3,7 @@ import Foundation
 import Synchronization
 import XCTest
 
-/// The packaged app (`build/Pi Roam.app`, else the one `PI_APP` names) in a home of its own, and the Pi it starts
+/// The packaged app (`build/Pi Roam.app`, else the one `PI_ACP_APP` names) in a home of its own, and the Pi it starts
 /// there, which end with the test runner.
 ///
 /// The home is a short root `/private/tmp/p4app-XXXX`, as a socket's path has at most 103 bytes. The app is launched
@@ -58,9 +58,9 @@ final class PackagedApp {
 	/// - Throws: `Failure` when the app under test has no executable or bundle id, the runner is sandboxed, or the root
 	///   or the wrapper cannot be made.
 	static func make() throws -> PackagedApp {
-		// `PI_APP` (to xcodebuild: `TEST_RUNNER_PI_APP`), else this checkout's `build/Pi Roam.app`.
+		// `PI_ACP_APP` (to xcodebuild: `TEST_RUNNER_PI_ACP_APP`), else this checkout's `build/Pi Roam.app`.
 		let url = URL(
-			filePath: ProcessInfo.processInfo.environment["PI_APP"]
+			filePath: ProcessInfo.processInfo.environment["PI_ACP_APP"]
 				?? URL(filePath: #filePath).appending(path: "../../../build/Pi Roam.app").standardized.path,
 			directoryHint: .isDirectory)
 		let appExecutable = url.appending(path: "Contents/MacOS/Pi Roam")

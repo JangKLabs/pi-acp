@@ -1829,8 +1829,8 @@ export default defineFacet((host) => {
 		assert.deepEqual(
 			warned(text).map(([, line]) => line),
 			[
-				"pi-roam: P4_RADIUS_GATEWAY is no longer read; set PI_ROAM_RADIUS_GATEWAY",
-				"pi-roam: P4_PI_ENV_DAEMONS is no longer read; set PI_ROAM_PI_ENV_DAEMONS",
+				"pi-roam: P4_RADIUS_GATEWAY is no longer read; set PI_ACP_ROAM_RADIUS_GATEWAY",
+				"pi-roam: P4_PI_ENV_DAEMONS is no longer read; set PI_ACP_ROAM_PI_ENV_DAEMONS",
 			],
 		);
 	});

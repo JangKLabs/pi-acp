@@ -65,7 +65,7 @@ async function mcp(method, params, capabilities = {}) {
 }
 
 function hook(event, payload = {}) {
-	const groups = JSON.parse(readFileSync(join(process.env.PI_HOOK_FIXTURE_HOME, "hooks.json"), "utf8"))["roger-acpx"];
+	const groups = JSON.parse(readFileSync(join(process.env.PI_ACP_HOOK_FIXTURE_HOME, "hooks.json"), "utf8"))["roger-acpx"];
 	const [binding] = groups[event];
 	const handler = binding.hooks?.[0] ?? binding;
 	assert.equal(handler.type, "command");

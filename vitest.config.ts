@@ -64,7 +64,7 @@ export default defineConfig({
 				test: {
 					name: "durable-evicting",
 					root: fileURLToPath(new URL("./packages/durable", import.meta.url)),
-					env: { PI_DURABLE_DOCUMENT_RETENTION_MS: "0" },
+					env: { PI_ACP_DURABLE_DOCUMENT_RETENTION_MS: "0" },
 					exclude: [
 						"test/codemode-imports.test.ts",
 						"test/env-*.test.ts",

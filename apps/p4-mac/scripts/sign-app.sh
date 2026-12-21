@@ -38,7 +38,7 @@
 # non-zero, most failures with "sign-app: …" or "release-env: …" on stderr (a tool's own status where it fails by
 # itself).
 #
-# A release (an identity) needs the update channel in the environment, PI_FEED_URL and PI_SPARKLE_PUBLIC_KEY, as the
+# A release (an identity) needs the update channel in the environment, PI_ACP_FEED_URL and PI_ACP_SPARKLE_PUBLIC_KEY, as the
 # build had it (scripts/build-app.sh): the app's Info.plist must carry exactly that feed (https, with a host) and key
 # (an EdDSA public key, 32 bytes in base64), as strings, and Sparkle's other keys exactly as App/Info.plist sets them,
 # types included, no other.
@@ -90,10 +90,10 @@ done
 	fail "Sparkle.framework is not what scripts/pins/sparkle-files.txt pins"
 if [ "$identity" != "-" ]; then
 	info="$app/Contents/Info.plist"
-	feed="${PI_FEED_URL:-}"
-	key="${PI_SPARKLE_PUBLIC_KEY:-}"
-	[[ "$feed" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/|$) ]] || fail "PI_FEED_URL is no https URL with a host: '$feed'"
-	[[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || fail "PI_SPARKLE_PUBLIC_KEY is no 32-byte key in base64: '$key'"
+	feed="${PI_ACP_FEED_URL:-}"
+	key="${PI_ACP_SPARKLE_PUBLIC_KEY:-}"
+	[[ "$feed" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/|$) ]] || fail "PI_ACP_FEED_URL is no https URL with a host: '$feed'"
+	[[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || fail "PI_ACP_SPARKLE_PUBLIC_KEY is no 32-byte key in base64: '$key'"
 	# Each value with its type, as Sparkle reads it: printed alone, a key as data would read as its base64.
 	# A string's exact bytes: `$(…)` would drop a trailing newline.
 	is_string() {
@@ -103,8 +103,8 @@ if [ "$identity" != "-" ]; then
 	value() { plutil -extract "$1" xml1 -o - "$2" 2>/dev/null; }
 	# Top-level keys only: they sit one tab deep in the XML form.
 	sparkle_keys() { plutil -convert xml1 -o - "$1" | sed -n $'s|^\t<key>\\(SU[^<]*\\)</key>$|\\1|p' | LC_ALL=C sort; }
-	is_string SUFeedURL "$feed" || fail "the app's feed is not PI_FEED_URL, as a string"
-	is_string SUPublicEDKey "$key" || fail "the app's key is not PI_SPARKLE_PUBLIC_KEY, as a string"
+	is_string SUFeedURL "$feed" || fail "the app's feed is not PI_ACP_FEED_URL, as a string"
+	is_string SUPublicEDKey "$key" || fail "the app's key is not PI_ACP_SPARKLE_PUBLIC_KEY, as a string"
 	[ "$(sparkle_keys "$info")" = "$(sparkle_keys App/Info.plist)" ] ||
 		fail "the app's Sparkle keys are not App/Info.plist's"
 	for name in $(sparkle_keys App/Info.plist); do

@@ -86,7 +86,7 @@ tools/vm input hittest 400,24 70,24   # by hand: what Windows answers there (cap
 
 `tools/vm sync` also copies the fixture's files the projects take (the stand-in, `conformance.json`) to
 `C:\dev\p4\plugins\host-bridge\spec\fixture`, beside the app's folder as in the repo. `tools/vm` with no arguments lists
-everything; it uses whichever VM runs (`PI_WIN_TARGET=qemu` or `parallels` when both do). SSH commands run in Windows'
+everything; it uses whichever VM runs (`PI_ACP_WIN_TARGET=qemu` or `parallels` when both do). SSH commands run in Windows'
 service session, where windows are invisible, so the app and the UI tests start in the signed-in user's session through
 a one-off scheduled task (`C:\Tools\desktop-run.ps1`). The page's DevTools are opened by WebView2's own environment
 variable (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, set by `tools/vm run`), never by the app, and reached through an SSH
@@ -96,7 +96,7 @@ Under QEMU, WebView2 renders on the CPU, so numbers need Parallels (with its GPU
 catches more without a GPU (QEMU), where the window's first frames come late.
 
 On a Windows PC, the same from the folder: `dotnet build Pi\Pi.csproj -r win-x64 -p:Platform=x64`, `dotnet test
-Pi.Core.Tests`, and with `PI_APP` naming the built `Pi.exe`, `dotnet test Pi.UITests --filter TestCategory!=Package`
+Pi.Core.Tests`, and with `PI_ACP_APP` naming the built `Pi.exe`, `dotnet test Pi.UITests --filter TestCategory!=Package`
 on the desktop (the package's tests install and remove packages: `tools/vm package-test`; `tools/vm` passes
 `-p:Platform` only to keep the VM's builds apart);
 `dotnet publish Pi\Pi.csproj -c Release -r win-x64 -p:Platform=x64` for the Native AOT build (with the MSVC Build
@@ -153,7 +153,7 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   web view noted gone until the next need), each recovery once until a page is shown, across web views, then the
   fallback; the 8 s and Show anyway, the bridge silent). The model's later work runs on the test's own thread
   (`TestThread.cs`), and its waits (1 s, 5 s, 8 s) on the test's clock (`TestClock.cs`), never waited for with a sleep.
-- **`Pi.UITests`** (MSTest with FlaUI and Windows' hit test, on the app `PI_APP` names):
+- **`Pi.UITests`** (MSTest with FlaUI and Windows' hit test, on the app `PI_ACP_APP` names):
   - the page loads and shows the values the app measured; its top bar stays clear of the caption buttons;
   - Windows answers caption only at the pixel the pointer rests on in the page's drag region, once the page answered it
     free; client on the page's control, elsewhere on the bar and below it; minimize, maximize (Snap Layouts) and close
@@ -185,8 +185,8 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   Each launch has a WebView2 user data folder of its own, removed afterwards. The tests change Windows settings for
   their run (light or dark, animation effects, text size) and put them back, also when they fail; a run killed at
   `tools/vm`'s timeout leaves them changed.
-- **The package** (`PackageTests.cs`, category Package, `tools/vm package-test` on the bundle `PI_BUNDLE` names,
-  packed with the feed `PI_FEED`; the other commands leave them out): the bundle holds x64 and ARM64 and installs
+- **The package** (`PackageTests.cs`, category Package, `tools/vm package-test` on the bundle `PI_ACP_BUNDLE` names,
+  packed with the feed `PI_ACP_FEED`; the other commands leave them out): the bundle holds x64 and ARM64 and installs
   this PC's, for the person with the desktop session's limited token, as "Pi Roam" by Earendil Inc. (the signer's CN
   and the manifest's publisher name); the package carries its channel's `Pi.appinstaller`, naming the feed and this
   very bundle; launched from its AUMID on a PC where Pi Roam never ran, it shows its page and writes its data to
@@ -197,7 +197,7 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   person's data folder waits at `%LocalAppData%\Earendil.PiDev.package-test` while the data test runs; a run killed
   meanwhile leaves it there, and the next run puts it back; a data folder found in its place is kept as
   `Earendil.PiDev.package-test-<time>` (named in the test's output), never deleted.
-- **The updates** (`UpdateTests.cs`, category Update, `tools/vm update-test` on the packages `PI_UPDATE` names, made
+- **The updates** (`UpdateTests.cs`, category Update, `tools/vm update-test` on the packages `PI_ACP_UPDATE` names, made
   for the VM's architecture with the feed `https://localhost:8765/Pi.appinstaller`; `FeedServer.cs` serves them over
   HTTPS with a certificate the VM trusts, ranges as dl.earendil.com answers them, and counts what it sent), on a PC
   where Pi has no data (the data folder moved aside and put back): N-1, installed as the person installs it and

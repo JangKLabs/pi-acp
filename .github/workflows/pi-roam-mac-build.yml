@@ -93,8 +93,8 @@ jobs:
 
       - name: Build the app, unsigned
         env:
-          PI_FEED_URL: ${{ inputs.feed }}
-          PI_SPARKLE_PUBLIC_KEY: ${{ inputs.public-key }}
+          PI_ACP_FEED_URL: ${{ inputs.feed }}
+          PI_ACP_SPARKLE_PUBLIC_KEY: ${{ inputs.public-key }}
         run: ./scripts/build-app.sh
 
       # The contents report runs scripts/contents.ts on the payload's Node version.

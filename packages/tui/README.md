@@ -946,8 +946,8 @@ node test/chat-simple.ts
 
 ### Debug logging
 
-Set `PI_TUI_WRITE_LOG` to capture the raw ANSI stream written to stdout.
+Set `PI_ACP_TUI_WRITE_LOG` to capture the raw ANSI stream written to stdout.
 
 ```bash
-PI_TUI_WRITE_LOG=/tmp/tui-ansi.log node test/chat-simple.ts
+PI_ACP_TUI_WRITE_LOG=/tmp/tui-ansi.log node test/chat-simple.ts
 ```

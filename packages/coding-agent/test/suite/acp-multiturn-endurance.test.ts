@@ -111,7 +111,7 @@ async function endurance() {
 		});
 	let harness: Harness | undefined;
 	async function setup(manager: SessionManager) {
-		vi.stubEnv("PI_ACPX_AGENTS", JSON.stringify({ endurance: config, retired: config }));
+		vi.stubEnv("PI_ACP_X_AGENTS", JSON.stringify({ endurance: config, retired: config }));
 		let result = await createTestExtensionsResult(
 			[
 				acp,
@@ -127,7 +127,7 @@ async function endurance() {
 			...createTestResourceLoader(),
 			getExtensions: () => result,
 			async reload() {
-				vi.stubEnv("PI_ACPX_AGENTS", JSON.stringify({ endurance: config }));
+				vi.stubEnv("PI_ACP_X_AGENTS", JSON.stringify({ endurance: config }));
 				result = await createTestExtensionsResult([acp], dir);
 			},
 		};

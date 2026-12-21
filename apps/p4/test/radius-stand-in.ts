@@ -279,7 +279,7 @@ export async function startOAuthRadius(): Promise<StandInRadius> {
 }
 
 /**
- * Connects the Pi of `host` (a test's server) to the stand-in Radius its `PI_ROAM_RADIUS_GATEWAY` names, through the
+ * Connects the Pi of `host` (a test's server) to the stand-in Radius its `PI_ACP_ROAM_RADIUS_GATEWAY` names, through the
  * owner's command `radius-login` (a new Radius login), once the stand-in approves at once: the access then.
  */
 export async function signInRadius(host: Host<P4Principal>, context: Context): Promise<RadiusAccessValue> {

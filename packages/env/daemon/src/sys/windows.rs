@@ -1811,7 +1811,7 @@ mod tests {
             bash_config("C:\\Program Files\\Git\\bin\\bash.exe").args,
             [
                 "-c",
-                ": \"${PI_BASH_COMMAND?pi: the command was not passed in PI_BASH_COMMAND}\"; eval -- \"unset PI_BASH_COMMAND; $PI_BASH_COMMAND\""
+                ": \"${PI_ACP_BASH_COMMAND?pi: the command was not passed in PI_ACP_BASH_COMMAND}\"; eval -- \"unset PI_ACP_BASH_COMMAND; $PI_ACP_BASH_COMMAND\""
             ]
         );
     }

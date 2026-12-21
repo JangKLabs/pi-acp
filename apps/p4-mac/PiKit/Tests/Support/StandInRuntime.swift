@@ -44,12 +44,12 @@ struct StandInRuntime {
 			line="$0 $*"
 			echo "$HOME" >> '\(homesRecord.path)'
 			case " $* " in *" list --json ")
-				printf '%s|cwd=%s|mark=%s\\n' "$line" "$(pwd)" "$PI_TEST_MARK" >> '\(record.path)'
+				printf '%s|cwd=%s|mark=%s\\n' "$line" "$(pwd)" "$PI_ACP_TEST_MARK" >> '\(record.path)'
 				if [ -e '\(fail.path)' ]; then /bin/cat '\(listing.path)'; echo "pi-roam: the list failed" >&2; exit 1; fi
 				exec /bin/cat '\(listing.path)'
 				;;
 			esac
-			printf '%s|cwd=%s|mark=%s|out=%s\\n' "$line" "$(pwd)" "$PI_TEST_MARK" "$(/usr/bin/stat -f %HT /dev/fd/3)" \\
+			printf '%s|cwd=%s|mark=%s|out=%s\\n' "$line" "$(pwd)" "$PI_ACP_TEST_MARK" "$(/usr/bin/stat -f %HT /dev/fd/3)" \\
 				>> '\(record.path)'
 			while [ -e '\(hold.path)' ]; do /bin/sleep 0.02; done
 			if [ -e '\(fail.path)' ]; then
@@ -81,7 +81,7 @@ struct StandInRuntime {
 	/// `environment` as the login shell's.
 	@MainActor func localPi(
 		_ dataDirectory: URL? = nil, payload: Bool = true, startDeadline: Duration = LocalPi.defaultStartDeadline,
-		environment: [String: String] = ["PATH": "/usr/bin:/bin", "PI_TEST_MARK": "login"]
+		environment: [String: String] = ["PATH": "/usr/bin:/bin", "PI_ACP_TEST_MARK": "login"]
 	) -> LocalPi {
 		LocalPi(
 			dataDirectory: dataDirectory ?? data, payload: payload ? self.payload : nil,
@@ -94,7 +94,7 @@ struct StandInRuntime {
 	/// login shell's.
 	@MainActor func localPis(
 		_ dataDirectory: URL? = nil, payload: Bool = true,
-		environment: [String: String] = ["PATH": "/usr/bin:/bin", "PI_TEST_MARK": "login"]
+		environment: [String: String] = ["PATH": "/usr/bin:/bin", "PI_ACP_TEST_MARK": "login"]
 	) -> LocalPis {
 		let copies = RuntimeCopies(root: root)
 		let payload = payload ? self.payload : nil

@@ -41,9 +41,9 @@ function fixture(scenario = "normal", remote = false) {
 	const modelId = scenario === "nomodel" ? "default" : "fixture";
 	vi.stubEnv(ENV_AGENT_DIR, dir);
 	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
-	vi.stubEnv("PI_OPTIONS_FIXTURE", peer);
-	vi.stubEnv("PI_OPTIONS_NODE", process.execPath);
-	vi.stubEnv("PI_OPTIONS_SCENARIO", scenario);
+	vi.stubEnv("PI_ACP_OPTIONS_FIXTURE", peer);
+	vi.stubEnv("PI_ACP_OPTIONS_NODE", process.execPath);
+	vi.stubEnv("PI_ACP_OPTIONS_SCENARIO", scenario);
 	writeFileSync(
 		join(dir, "catalog"),
 		JSON.stringify({
@@ -57,7 +57,7 @@ function fixture(scenario = "normal", remote = false) {
 D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') exec cat "$D/catalog" ;;
-  'acp open fixture/'*) exec "$PI_OPTIONS_NODE" "$PI_OPTIONS_FIXTURE" "$D/wire" "$PI_OPTIONS_SCENARIO" ;;
+  'acp open fixture/'*) exec "$PI_ACP_OPTIONS_NODE" "$PI_ACP_OPTIONS_FIXTURE" "$D/wire" "$PI_ACP_OPTIONS_SCENARIO" ;;
   *) exit 1 ;;
 esac
 `,

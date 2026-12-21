@@ -412,8 +412,8 @@ jobs:
         env:
           DEVELOPMENT_TEAM: ${{ env.RELEASE_TEAM }}
           CODE_SIGN_IDENTITY: ${{ env.RELEASE_IDENTITY }}
-          PI_FEED_URL: ${{ needs.check.outputs.feed }}
-          PI_SPARKLE_PUBLIC_KEY: ${{ env.RELEASE_SPARKLE_PUBLIC_KEY }}
+          PI_ACP_FEED_URL: ${{ needs.check.outputs.feed }}
+          PI_ACP_SPARKLE_PUBLIC_KEY: ${{ env.RELEASE_SPARKLE_PUBLIC_KEY }}
         run: |
           ./scripts/sign-app.sh "$RUNNER_TEMP/app/Pi Roam.app" "$RUNNER_TEMP/pi-env"
           ./scripts/app-zip.sh pack "$RUNNER_TEMP/app/Pi Roam.app" "$RUNNER_TEMP/Pi-Roam-signed.zip"

@@ -9,7 +9,7 @@ import { createHarness, getAssistantTexts } from "./harness.ts";
 it("delivers standalone extension turns to ACP without replaying adjacent context", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-acp-inbox-"));
 	const command = [process.execPath, fileURLToPath(new URL("../fixtures/acp-agent.mjs", import.meta.url))];
-	vi.stubEnv("PI_ACPX_AGENTS", JSON.stringify({ worker: { cwd, command } }));
+	vi.stubEnv("PI_ACP_X_AGENTS", JSON.stringify({ worker: { cwd, command } }));
 	const harness = await createHarness({ extensionFactories: [acp] });
 	const { session } = harness;
 	try {

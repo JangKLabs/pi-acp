@@ -46,9 +46,9 @@ export async function createLoanFixture(options: {
 	const dir = mkdtempSync(join(tmpdir(), "pi-acp-loan-"));
 	vi.stubEnv(ENV_AGENT_DIR, dir);
 	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
-	vi.stubEnv("PI_LOAN_FIXTURE", peer);
-	vi.stubEnv("PI_LOAN_NODE", process.execPath);
-	if (options.synth) vi.stubEnv("PI_LOAN_SYNTH", "1");
+	vi.stubEnv("PI_ACP_LOAN_FIXTURE", peer);
+	vi.stubEnv("PI_ACP_LOAN_NODE", process.execPath);
+	if (options.synth) vi.stubEnv("PI_ACP_LOAN_SYNTH", "1");
 	writeFileSync(
 		join(dir, "roger.json"),
 		JSON.stringify({
@@ -72,7 +72,7 @@ export async function createLoanFixture(options: {
 D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') exec cat "$D/catalog" ;;
-  'acp open fixture/fixture') exec "$PI_LOAN_NODE" "$PI_LOAN_FIXTURE" "$D/wire" ;;
+  'acp open fixture/fixture') exec "$PI_ACP_LOAN_NODE" "$PI_ACP_LOAN_FIXTURE" "$D/wire" ;;
   *) exit 1 ;;
 esac
 `,

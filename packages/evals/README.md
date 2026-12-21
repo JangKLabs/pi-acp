@@ -21,10 +21,10 @@ Eval suites and their fixtures live under `evals/`. Image build files live in `d
 
 ## Run evals
 
-The host smoke eval, on-demand documentation audit, and documentation-lift evals need `PI_PROVIDER` and `PI_MODEL`.
+The host smoke eval, on-demand documentation audit, and documentation-lift evals need `PI_ACP_PROVIDER` and `PI_ACP_MODEL`.
 
 ```bash
-PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol npm run eval -w packages/evals
+PI_ACP_PROVIDER=openai-codex PI_ACP_MODEL=gpt-5.6-sol npm run eval -w packages/evals
 ```
 
 That runs the host smoke eval, then the documentation comparison. The documentation audit remains explicit because it scans every documentation page. Extra CLI flags after `--` go to `eval:docs` only.
@@ -32,13 +32,13 @@ That runs the host smoke eval, then the documentation comparison. The documentat
 Host smoke only:
 
 ```bash
-PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol npm run eval:host -w packages/evals
+PI_ACP_PROVIDER=openai-codex PI_ACP_MODEL=gpt-5.6-sol npm run eval:host -w packages/evals
 ```
 
 Documentation audit:
 
 ```bash
-PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol \
+PI_ACP_PROVIDER=openai-codex PI_ACP_MODEL=gpt-5.6-sol \
   npm run eval:audit -w packages/evals
 ```
 
@@ -47,7 +47,7 @@ PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol \
 `evals/codemode-tools.eval.ts` runs one task in two loadouts: codemode with `api()`, and `tool_search`. The task needs more than each tool's first sentence (invoices are paged, accounts are addressed by slug, amounts are integer cents) among eleven namespaces of tools that do not matter. Both loadouts get the same tools and a list of the namespaces. A third variant runs codemode with the paging and slug contract in the parameters' descriptions instead of the tool's. Each run reports correctness and the usage of the session; read them from Vitest's JSON report:
 
 ```bash
-PI_PROVIDER=anthropic PI_MODEL=claude-opus-5-5 npx vitest run --config vitest.evals.config.ts --project host \
+PI_ACP_PROVIDER=anthropic PI_ACP_MODEL=claude-opus-5-5 npx vitest run --config vitest.evals.config.ts --project host \
   evals/codemode-tools.eval.ts --reporter=json --outputFile=/tmp/loadouts.json
 ```
 
@@ -61,7 +61,7 @@ npm run eval:docs -w packages/evals -- \
   --model gpt-5.6-sol
 ```
 
-`PI_PROVIDER` and `PI_MODEL` provide the same defaults. Both values are required.
+`PI_ACP_PROVIDER` and `PI_ACP_MODEL` provide the same defaults. Both values are required.
 
 The default is one run per variant. Increase repetitions explicitly when measuring stability:
 
@@ -71,7 +71,7 @@ npm run eval:docs -w packages/evals -- \
   --runs-per-variant 5
 ```
 
-`PI_EVAL_RUNS_PER_VARIANT=5` is equivalent. Vitest filters are applied during discovery:
+`PI_ACP_EVAL_RUNS_PER_VARIANT=5` is equivalent. Vitest filters are applied during discovery:
 
 ```bash
 npm run eval:docs -w packages/evals -- -t "adds the model"

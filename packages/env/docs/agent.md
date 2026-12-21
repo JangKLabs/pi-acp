@@ -38,7 +38,7 @@ or stay in `~/.pi/env` on a machine enrolled there ("Files" below).
   (a note says so). If the enrollment fails, the previous service is started again.
   - The binary: the installed one is replaced only when there is none, when `agent.json` records no `version`, or
     when the running binary's version is newer: the release's dotted numbers compared, then, of one release, a build
-    of CI's (`1.10.0-build.202612181130`: `PI_ENV_BUILD` at build time, the commit's time in UTC to the minute; what
+    of CI's (`1.10.0-build.202612181130`: `PI_ACP_ENV_BUILD` at build time, the commit's time in UTC to the minute; what
     the Mac app and dl's pieces ship) after the release itself and the later build after the earlier one; any other
     suffix is ignored.
     An installed binary of the same or a newer version is kept, so two pi-envs on one machine (an app and a
@@ -274,7 +274,7 @@ pi-env sessions through it with `Connection` and a small bridge (`test/fixtures/
 
 ```sh
 npx vitest --run test/agent.test.ts
-PI_ENV_TEST_LAUNCHD=1 npx vitest --run test/agent-launchd.test.ts   # macOS: loads and removes a real LaunchAgent
+PI_ACP_ENV_TEST_LAUNCHD=1 npx vitest --run test/agent-launchd.test.ts   # macOS: loads and removes a real LaunchAgent
 ```
 
 The LaunchAgent test is opt-in because it registers a job in the user's launchd domain (macOS announces it as a new

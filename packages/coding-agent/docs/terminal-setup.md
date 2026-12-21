@@ -110,7 +110,7 @@ return config
 If CJK IME candidates do not follow Pi's text cursor in WSL, show the hardware cursor:
 
 ```bash
-export PI_HARDWARE_CURSOR=1
+export PI_ACP_HARDWARE_CURSOR=1
 pi
 ```
 
@@ -203,7 +203,7 @@ IntelliJ IDEA's built-in terminal cannot reliably distinguish `Shift+Enter` from
 If an IME candidate window does not follow the text cursor, show the hardware cursor:
 
 ```bash
-export PI_HARDWARE_CURSOR=1
+export PI_ACP_HARDWARE_CURSOR=1
 pi
 ```
 
@@ -213,13 +213,13 @@ Pi automatically detects OSC 8 hyperlinks, inline image protocols, and truecolor
 
 | Capability | Environment variable | Setting |
 |---|---|---|
-| Hyperlinks | `PI_HYPERLINKS=1\|0\|auto` | `terminal.hyperlinks: true\|false\|"auto"` |
-| Inline images | `PI_IMAGE_PROTOCOL=kitty\|iterm2\|none\|auto` | `terminal.images: "kitty"\|"iterm2"\|false\|"auto"` |
-| Truecolor | `PI_TRUE_COLOR=1\|0\|auto` | `terminal.trueColor: true\|false\|"auto"` |
+| Hyperlinks | `PI_ACP_HYPERLINKS=1\|0\|auto` | `terminal.hyperlinks: true\|false\|"auto"` |
+| Inline images | `PI_ACP_IMAGE_PROTOCOL=kitty\|iterm2\|none\|auto` | `terminal.images: "kitty"\|"iterm2"\|false\|"auto"` |
+| Truecolor | `PI_ACP_TRUE_COLOR=1\|0\|auto` | `terminal.trueColor: true\|false\|"auto"` |
 
 Settings take precedence over environment variables. An unset value or `auto` preserves automatic detection.
 
-GNU screen forwards truecolor only with `truecolor on` in `~/.screenrc` (screen 4.7 or later), so Pi uses 256 colors when `TERM` starts with `screen`. If you enabled it, set `PI_TRUE_COLOR=1`.
+GNU screen forwards truecolor only with `truecolor on` in `~/.screenrc` (screen 4.7 or later), so Pi uses 256 colors when `TERM` starts with `screen`. If you enabled it, set `PI_ACP_TRUE_COLOR=1`.
 
 Only force a capability supported by the complete terminal path. Unsupported escape sequences can corrupt rendering. See [Environment Variables](environment-variables.md#pi-process-configuration) and [Settings](settings.md) for the canonical value definitions.
 
@@ -259,7 +259,7 @@ Pi reports its state with the [Program Status Protocol (OSC 7501)](https://www.s
 | `error` | A run ended with an error that is not retried. The message is the first line of the error. |
 | `idle` | Pi started, or you cancelled the run. |
 
-Reports never contain prompts or model output. Pi sends them only after the terminal answers the protocol's support query; tmux and screen do not forward them. Set `PI_PROGRAM_STATUS=1` to send reports without asking, or `PI_PROGRAM_STATUS=0` to turn them off.
+Reports never contain prompts or model output. Pi sends them only after the terminal answers the protocol's support query; tmux and screen do not forward them. Set `PI_ACP_PROGRAM_STATUS=1` to send reports without asking, or `PI_ACP_PROGRAM_STATUS=0` to turn them off.
 
 ## Program resume
 
@@ -281,7 +281,7 @@ local id = rex.match.uuid
 trust_pi("plain", "--session", id)
 trust_pi("readonly", "--session", id, "-t", "read,grep,find,ls")
 trust_pi("readonly_noext", "--session", id, "-t", "read,grep,find,ls", "--no-extensions")
--- A separate profile set with PI_CODING_AGENT_DIR and PI_CODING_AGENT_SESSION_DIR: absolute paths, before --session
+-- A separate profile set with PI_ACP_CODING_AGENT_DIR and PI_ACP_CODING_AGENT_SESSION_DIR: absolute paths, before --session
 trust_pi("work", "--agent-dir", "/home/you/.pi/work/agent", "--session-dir", "/home/you/.pi/work/agent/sessions", "--session", id)
 ```
 

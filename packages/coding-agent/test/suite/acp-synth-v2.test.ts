@@ -20,7 +20,7 @@ import roger from "../../src/extensions/roger/index.ts";
 import { createHarness, createTestUiContext, getAssistantTexts } from "./harness.ts";
 
 // Cross-repo integration. Point this at an explicit Roger build; ordinary Pi unit tests need no Rust binary.
-const binary = process.env.PI_TEST_ROGER_SYNTH_BIN;
+const binary = process.env.PI_ACP_TEST_ROGER_SYNTH_BIN;
 const peer = fileURLToPath(new URL("../fixtures/acp-synth-v1-agent.mjs", import.meta.url));
 const provider = fileURLToPath(new URL("../fixtures/acp-mrtr-provider.mjs", import.meta.url));
 const answer = { action: "accept", content: { seat: "aisle", count: 2 } } as const;

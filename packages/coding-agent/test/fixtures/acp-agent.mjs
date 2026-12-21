@@ -62,7 +62,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		if (process.argv[2]) appendFileSync(process.argv[2], params.sessionId);
 		stop("cancelled");
 	} else if (method === "session/close") {
-		if (process.env.PI_TEST_ACP_CLOSE) appendFileSync(process.env.PI_TEST_ACP_CLOSE, params.sessionId);
+		if (process.env.PI_ACP_TEST_ACP_CLOSE) appendFileSync(process.env.PI_ACP_TEST_ACP_CLOSE, params.sessionId);
 		send({ id, result: {} });
 	}
 }

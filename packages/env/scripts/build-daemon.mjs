@@ -56,11 +56,11 @@ function listed(folder) {
 }
 
 /**
- * The user's cache folder for daemon builds: `PI_ENV_DAEMON_CACHE` (test.sh passes the real one into its isolated home),
+ * The user's cache folder for daemon builds: `PI_ACP_ENV_DAEMON_CACHE` (test.sh passes the real one into its isolated home),
  * else %LOCALAPPDATA% on Windows, ~/Library/Caches on macOS, ~/.cache elsewhere.
  */
 function cacheFolder() {
-	if (process.env.PI_ENV_DAEMON_CACHE) return process.env.PI_ENV_DAEMON_CACHE;
+	if (process.env.PI_ACP_ENV_DAEMON_CACHE) return process.env.PI_ACP_ENV_DAEMON_CACHE;
 	const base =
 		process.platform === "win32"
 			? (process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"))

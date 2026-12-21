@@ -70,7 +70,7 @@ describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 		vi.stubEnv(ENV_AGENT_DIR, dir);
 		vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
 		writeFileSync(join(dir, "closed"), "");
-		vi.stubEnv("PI_TEST_ACP_CLOSE", join(dir, "closed"));
+		vi.stubEnv("PI_ACP_TEST_ACP_CLOSE", join(dir, "closed"));
 		vi.stubEnv("FIXTURES", fileURLToPath(new URL("../fixtures/", import.meta.url)));
 		const direct = JSON.stringify({ direct: { cwd: dir, command: [process.execPath] } });
 		vi.stubEnv("PI_ACP_AGENTS", direct);
@@ -94,7 +94,7 @@ case "$*" in
   'acp list --json --no-probe') echo "$$ $*" >> "$D/log"; exec cat "$D/pinned" ;;
   'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;
   'acp open agy/gemini-4-neon') echo "$$ $*" >> "$D/log"; exec node "$D/loan-peer.mjs" "$D/wire" ;;
-  'acp agent --synthesize -- roger acp open remote/fixture') echo "$$ $*" >> "$D/log"; exec "$PI_TEST_ROGER_SYNTH_BIN" "$@" ;;
+  'acp agent --synthesize -- roger acp open remote/fixture') echo "$$ $*" >> "$D/log"; exec "$PI_ACP_TEST_ROGER_SYNTH_BIN" "$@" ;;
   'acp open remote/fixture') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-synth-v1-agent.mjs" "$D" ;;
   'acp open codex/gpt-6.3-astra')
     echo "$$ $*" >> "$D/log"
@@ -270,7 +270,7 @@ esac\n`,
 		expect(readFileSync(join(dir, "wire"), "utf8")).toContain('"setup":true,"loan":false');
 	});
 
-	it.skipIf(!process.env.PI_TEST_ROGER_SYNTH_BIN)(
+	it.skipIf(!process.env.PI_ACP_TEST_ROGER_SYNTH_BIN)(
 		"synthesizes a remote wire v1 catalog row on its bare route",
 		async () => {
 			const { session } = harness;

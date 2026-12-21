@@ -86,7 +86,7 @@ describe("the helper", () => {
 		assert.equal(helper?.file, "powershell.exe");
 		assert.deepEqual(helper?.args.slice(0, 3), ["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
 		assert.equal(Buffer.from(helper?.args[3] ?? "", "base64").toString("utf16le"), REGISTRY_WATCH_SCRIPT);
-		assert.equal(helper?.env.PI_SHELL_ENV_PARENT, "4242");
+		assert.equal(helper?.env.PI_ACP_SHELL_ENV_PARENT, "4242");
 		assert.equal(helper?.env.PATH, "C:\\Windows", "the server's environment besides");
 		assert.deepEqual(REGISTRY_WATCH_COMMAND.args, helper?.args);
 	});

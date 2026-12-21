@@ -12,11 +12,11 @@ build() {
 }
 
 test_the_feed_alone_fails() {
-	expect_failure "PI_FEED_URL and PI_SPARKLE_PUBLIC_KEY go together" build PI_FEED_URL="$feed" PI_SPARKLE_PUBLIC_KEY=
+	expect_failure "PI_ACP_FEED_URL and PI_ACP_SPARKLE_PUBLIC_KEY go together" build PI_ACP_FEED_URL="$feed" PI_ACP_SPARKLE_PUBLIC_KEY=
 }
 
 test_the_key_alone_fails() {
-	expect_failure "PI_FEED_URL and PI_SPARKLE_PUBLIC_KEY go together" build PI_FEED_URL= PI_SPARKLE_PUBLIC_KEY="$key"
+	expect_failure "PI_ACP_FEED_URL and PI_ACP_SPARKLE_PUBLIC_KEY go together" build PI_ACP_FEED_URL= PI_ACP_SPARKLE_PUBLIC_KEY="$key"
 }
 
 test_it_makes_the_app_at_build_pi_roam_app() {
@@ -27,7 +27,7 @@ test_it_makes_the_app_at_build_pi_roam_app() {
 	printf '#!/bin/bash\necho "a warning"\nmkdir -p "build/dd/Build/Products/Release/Pi Roam.app/Contents/MacOS"\n' \
 		>"$scratch/bin/xcodebuild"
 	chmod +x "$scratch/tree/scripts/build-version.sh" "$scratch/bin/xcodebuild"
-	expect_success env PATH="$scratch/bin:$PATH" PI_FEED_URL= PI_SPARKLE_PUBLIC_KEY= "$scratch/tree/scripts/build-app.sh" \
+	expect_success env PATH="$scratch/bin:$PATH" PI_ACP_FEED_URL= PI_ACP_SPARKLE_PUBLIC_KEY= "$scratch/tree/scripts/build-app.sh" \
 		>/dev/null
 	[ -d "$scratch/tree/build/Pi Roam.app/Contents/Resources/runtime" ] || fail "no app with its payload at its path"
 }

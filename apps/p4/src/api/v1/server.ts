@@ -389,8 +389,8 @@ export type ServerRuntime = {
 	/** The Pi's cache directory (a real path, private): what can be made again, such as Node's compile cache. */
 	readonly cacheDir: string;
 	/**
-	 * Where the server fetches live model catalogs (an origin: pi.dev unless `PI_ROAM_MODEL_CATALOG` names another);
-	 * `null`: it fetches none (a test's server, or a bad `PI_ROAM_MODEL_CATALOG`), its models the shipped ones and the
+	 * Where the server fetches live model catalogs (an origin: pi.dev unless `PI_ACP_ROAM_MODEL_CATALOG` names another);
+	 * `null`: it fetches none (a test's server, or a bad `PI_ACP_ROAM_MODEL_CATALOG`), its models the shipped ones and the
 	 * saved catalogs.
 	 */
 	readonly modelCatalogOrigin: string | null;

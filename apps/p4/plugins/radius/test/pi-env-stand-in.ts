@@ -1,5 +1,5 @@
 // A stand-in for this computer's pi-env daemon, for This device's agent (`agent-cli.ts`, `device-agent.ts`): a Node
-// script in a folder laid out as pi-env's `bin/` (`PI_ROAM_PI_ENV_DAEMONS`), answering `status`, `install`, `uninstall`
+// script in a folder laid out as pi-env's `bin/` (`PI_ACP_ROAM_PI_ENV_DAEMONS`), answering `status`, `install`, `uninstall`
 // and `--version` as pi-env does (`packages/env/docs/agent.md`), from a state file the case writes and changes freely:
 // the status it reports, the version it has, the notes an install answers, whether an uninstall fails (exit 1, words on
 // stderr, as an unregister that can't reach the gateway). Each command it ran is kept with its arguments and stdin.

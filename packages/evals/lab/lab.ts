@@ -416,7 +416,7 @@ async function evalPackage(args: string[]): Promise<void> {
 						"--reporter=json",
 						`--outputFile=${output}`,
 					],
-					{ cwd: evals, env: { ...process.env, PI_PROVIDER: provider, PI_MODEL: model.join("/") }, stdio: "ignore" },
+					{ cwd: evals, env: { ...process.env, PI_ACP_PROVIDER: provider, PI_ACP_MODEL: model.join("/") }, stdio: "ignore" },
 				);
 				child.on("close", () => done());
 			});

@@ -6,7 +6,7 @@
 // | `node`     | no daemon, not Windows | Node       | Node              | Node (a walk, its programs), no kept terminals |
 // | `listing`  | a daemon, not Windows  | Node       | Node              | the daemon                                   |
 // | `commands` | Windows                | Node       | the daemon        | the daemon                                   |
-// | `pi-env`   | `PI_ROAM_LOCAL_PI_ENV=1`    | the daemon | the daemon        | the daemon                                   |
+// | `pi-env`   | `PI_ACP_ROAM_LOCAL_PI_ENV=1`    | the daemon | the daemon        | the daemon                                   |
 //
 // Windows and the flag need a daemon. Files stay on Node: the daemon's file calls copy Node's, a round trip slower. Windows needs the daemon for everything
 // that starts a process: Node can't end what a command started there (`taskkill /T` misses a process whose parent
@@ -69,21 +69,21 @@ export type ThisDeviceEnvs = {
 
 /** How to get a daemon, for the refusals of a start that needs one. */
 const GET_ONE =
-	"set PI_ROAM_PI_ENV_DAEMONS to a directory laid out as pi-env's bin/, or run `npm run build:daemon` in packages/env";
+	"set PI_ACP_ROAM_PI_ENV_DAEMONS to a directory laid out as pi-env's bin/, or run `npm run build:daemon` in packages/env";
 
 /** Why the flag without a daemon refuses the start. */
-const FLAG_NEEDS_DAEMON = `environments: PI_ROAM_LOCAL_PI_ENV=1 needs a pi-env daemon: ${GET_ONE}`;
+const FLAG_NEEDS_DAEMON = `environments: PI_ACP_ROAM_LOCAL_PI_ENV=1 needs a pi-env daemon: ${GET_ONE}`;
 
 /** Why Windows without a daemon refuses the start. */
 const WINDOWS_NEEDS_DAEMON = `environments: This device on Windows needs a pi-env daemon to run commands and programs: ${GET_ONE}`;
 
 /**
- * The mode `PI_ROAM_LOCAL_PI_ENV`, this machine's daemon (`piEnvDaemons().local`) and its platform give; throws where the
+ * The mode `PI_ACP_ROAM_LOCAL_PI_ENV`, this machine's daemon (`piEnvDaemons().local`) and its platform give; throws where the
  * mode needs a daemon and there is none.
  */
 export function localMode(daemon: string | undefined, platform: NodeJS.Platform): LocalMode {
 	// A trust boundary: the process's environment, set where the Pi starts.
-	if (process.env.PI_ROAM_LOCAL_PI_ENV === "1") {
+	if (process.env.PI_ACP_ROAM_LOCAL_PI_ENV === "1") {
 		if (daemon === undefined) throw new Error(FLAG_NEEDS_DAEMON);
 		return { kind: "pi-env", daemon };
 	}

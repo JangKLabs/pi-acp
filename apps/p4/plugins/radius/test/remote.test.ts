@@ -443,14 +443,14 @@ describe("a reload of the Radius plugin", () => {
 
 	beforeEach(async () => {
 		relay = await startRelay();
-		process.env.PI_ROAM_RADIUS_GATEWAY = relay.gateway;
-		process.env.PI_ROAM_RADIUS_SHELL = SHELL;
+		process.env.PI_ACP_ROAM_RADIUS_GATEWAY = relay.gateway;
+		process.env.PI_ACP_ROAM_RADIUS_SHELL = SHELL;
 	});
 
 	afterEach(async () => {
 		await relay?.close();
-		delete process.env.PI_ROAM_RADIUS_GATEWAY;
-		delete process.env.PI_ROAM_RADIUS_SHELL;
+		delete process.env.PI_ACP_ROAM_RADIUS_GATEWAY;
+		delete process.env.PI_ACP_ROAM_RADIUS_SHELL;
 	});
 
 	it("keeps a lock from pi.json while the owner holds the account: in force again, remote access still refused", async () => {

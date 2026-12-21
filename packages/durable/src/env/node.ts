@@ -220,7 +220,7 @@ interface ShellConfig {
 	commandTransport?: "argv" | "stdin" | "env";
 }
 
-const SHELL_COMMAND_ENV_VAR = "PI_BASH_COMMAND";
+const SHELL_COMMAND_ENV_VAR = "PI_ACP_BASH_COMMAND";
 
 // Keep in sync with packages/coding-agent/src/utils/shell.ts.
 function isLegacyWslBashPath(path: string): boolean {

@@ -12,7 +12,7 @@ describe("shouldRunFirstTimeSetup in forked distributions", () => {
 	beforeEach(() => {
 		tempDir = mkdtempSync(join(tmpdir(), "pi-first-time-setup-fork-"));
 		settingsPath = join(tempDir, "settings.json");
-		vi.stubEnv("PI_EXPERIMENTAL", "1");
+		vi.stubEnv("PI_ACP_EXPERIMENTAL", "1");
 	});
 
 	afterEach(() => {

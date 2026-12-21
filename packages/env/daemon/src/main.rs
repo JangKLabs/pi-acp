@@ -52,7 +52,7 @@ const FEATURES: &[&str] = &[
     "keptPty",
 ];
 /// The npm package version this daemon ships with (build.rs).
-const VERSION: &str = env!("PI_ENV_VERSION");
+const VERSION: &str = env!("PI_ACP_ENV_VERSION");
 const SCAN_CHUNK: usize = 64 * 1024;
 /// Threads for file operations; commands run on their own threads.
 const WORKERS: usize = 16;

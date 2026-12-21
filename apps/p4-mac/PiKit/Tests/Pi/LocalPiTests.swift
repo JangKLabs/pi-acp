@@ -64,7 +64,7 @@ import Testing
 		// The app finds the default Pi under its home folder (`CFFIXED_USER_HOME` moves it), p4 under `HOME`.
 		let fixture = try StandInRuntime()
 		defer { fixture.done() }
-		let pi = fixture.localPi(environment: ["PATH": "/usr/bin:/bin", "PI_TEST_MARK": "login", "HOME": "/elsewhere"])
+		let pi = fixture.localPi(environment: ["PATH": "/usr/bin:/bin", "PI_ACP_TEST_MARK": "login", "HOME": "/elsewhere"])
 		pi.startAsked()
 		try await settled(pi)
 		#expect(pi.state == .started)
@@ -120,7 +120,7 @@ import Testing
 		// A login environment over `ARG_MAX` (the most for arguments and environment together), with a margin:
 		// `posix_spawn` of the start fails with E2BIG, while the warm, in the app's own environment, runs.
 		let size = Int(sysconf(_SC_ARG_MAX)) + 4096
-		let oversized = ["PATH": "/usr/bin:/bin", "PI_TEST_OVERSIZED": String(repeating: "x", count: size)]
+		let oversized = ["PATH": "/usr/bin:/bin", "PI_ACP_TEST_OVERSIZED": String(repeating: "x", count: size)]
 		let pi = fixture.localPi(environment: oversized)
 		pi.startAsked()
 		try await settled(pi)

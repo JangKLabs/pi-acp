@@ -138,9 +138,9 @@ return await api("mcp__radius"); // what Radius's tools are and how to call them
   { "kinds": { "pi.radius.account": { "value": { "remote": false }, "lock": true } } }
   ```
 
-- **`PI_ROAM_RADIUS_GATEWAY`**: the Radius gateway the Pi signs in to (its origin, `https:` or a loopback `http:`;
+- **`PI_ACP_ROAM_RADIUS_GATEWAY`**: the Radius gateway the Pi signs in to (its origin, `https:` or a loopback `http:`;
   Radius's own otherwise). A sign-in is bound to the gateway that issued it.
-- **`PI_ROAM_RADIUS_SHELL`**: the Radius shell's origin for a gateway other than Radius's own.
+- **`PI_ACP_ROAM_RADIUS_SHELL`**: the Radius shell's origin for a gateway other than Radius's own.
 
 ## Open
 

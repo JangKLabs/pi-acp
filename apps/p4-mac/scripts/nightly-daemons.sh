@@ -7,11 +7,11 @@
 #
 #   ./scripts/nightly-daemons.sh <pi-env folder>     (usually the checkout's packages/env)
 #
-# PI_INSTALLER_DL_BASE points it at another dl origin, as the installer's tests do.
+# PI_ACP_INSTALLER_DL_BASE points it at another download origin for tests.
 set -euo pipefail
 unset CDPATH
 target="${1:?usage: nightly-daemons.sh <pi-env folder>}"
-base="${PI_INSTALLER_DL_BASE:-https://dl.earendil.com}/pi-roam/nightly"
+base="${PI_ACP_INSTALLER_DL_BASE:-https://dl.earendil.com}/pi-roam/nightly"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 curl -fsSL --max-time 60 "$base/manifest.json" -o "$work/manifest.json"

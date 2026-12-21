@@ -36,9 +36,9 @@ import { holdWith, poll, startFixture, until } from "./helpers.ts";
 import { fakeRadius } from "./radius-fixture.ts";
 import { fakeMachine } from "./radius-machine.ts";
 
-/** The daemon the stand-in machine serves channels with: `PI_ENV_DAEMON`, else the debug build of packages/env. */
+/** The daemon the stand-in machine serves channels with: `PI_ACP_ENV_DAEMON`, else the debug build of packages/env. */
 const DAEMON =
-	process.env.PI_ENV_DAEMON ??
+	process.env.PI_ACP_ENV_DAEMON ??
 	fileURLToPath(new URL("../../../../packages/env/daemon/target/debug/pi-env", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("../fixtures/mcp-server.mjs", import.meta.url));
 const SERVER = "6f1c2a9e-3b4d-4e5f-8a7b-9c0d1e2f3a4b";

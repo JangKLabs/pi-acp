@@ -567,7 +567,7 @@ async function portOf(
 }
 
 /**
- * Where the server fetches live model catalogs: a bad `PI_ROAM_MODEL_CATALOG` turns them off, never stops the server.
+ * Where the server fetches live model catalogs: a bad `PI_ACP_ROAM_MODEL_CATALOG` turns them off, never stops the server.
  */
 function configuredCatalog(): string | null {
 	try {

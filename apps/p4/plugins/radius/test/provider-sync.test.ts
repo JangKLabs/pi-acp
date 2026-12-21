@@ -335,7 +335,7 @@ describe("Radius's models with a gateway this Pi can't use", () => {
 	it("say Global → Radius needs a sign-in and list no models, never loading pi-ai's provider", async (t) => {
 		await w.signIn();
 		await waitForModels();
-		process.env.PI_ROAM_RADIUS_GATEWAY = "not-a-url";
+		process.env.PI_ACP_ROAM_RADIUS_GATEWAY = "not-a-url";
 		// A read of pi-ai's provider here fails (the gateway): it would be reported on stderr.
 		const reported = t.mock.method(console, "error");
 		next = await w.t.restart(context);
@@ -428,7 +428,7 @@ describe("a store whose version 1 kept a provider over the sign-in", () => {
 		check: (t: TestServer, old: ThingId, made: ThingId) => Promise<void>,
 	) {
 		const radius = await startRadius();
-		process.env.PI_ROAM_RADIUS_GATEWAY = radius.gateway;
+		process.env.PI_ACP_ROAM_RADIUS_GATEWAY = radius.gateway;
 		try {
 			const first = await testServer({ plugins: [TEST_PLACES], leaveOut: [...leaveOut, "radius"] }, context);
 			let old: ThingId;
@@ -482,7 +482,7 @@ describe("a store whose version 1 kept a provider over the sign-in", () => {
 			}
 		} finally {
 			await radius.close();
-			delete process.env.PI_ROAM_RADIUS_GATEWAY;
+			delete process.env.PI_ACP_ROAM_RADIUS_GATEWAY;
 		}
 	}
 

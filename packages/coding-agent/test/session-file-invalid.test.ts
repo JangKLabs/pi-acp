@@ -31,7 +31,7 @@ async function runCli(args: string[], cwd: string, agentDir: string): Promise<{ 
 			env: {
 				...process.env,
 				[ENV_AGENT_DIR]: agentDir,
-				PI_OFFLINE: "1",
+				PI_ACP_OFFLINE: "1",
 			},
 			stdio: ["ignore", "ignore", "pipe"],
 		});

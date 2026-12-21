@@ -38,7 +38,7 @@ below.
 ```sh
 xcodebuild test -scheme Pi -testPlan UITests             # the UI tests (or ⌘U in Xcode: the scheme Pi's test plan)
 xcodebuild test -scheme Pi -testPlan UITests -only-testing:PiUITests/PiUITests/<test>
-xcodebuild test -scheme Pi -testPlan PackagedApp -derivedDataPath build/apptests   # the packaged app's start (build/Pi Roam.app, else TEST_RUNNER_PI_APP=<app>; package-app.sh runs it)
+xcodebuild test -scheme Pi -testPlan PackagedApp -derivedDataPath build/apptests   # the packaged app's start (build/Pi Roam.app, else TEST_RUNNER_PI_ACP_APP=<app>; package-app.sh runs it)
 scripts/test-pikit.sh                                    # the package's tests, no Xcode project (windows open briefly, no pointer; in Xcode: the scheme PiKit)
 scripts/test-scripts.sh                                  # the release scripts' tests (scripts/test/)
 shellcheck scripts/*.sh scripts/test/*.sh && shfmt -d scripts   # the scripts' lint and format
@@ -137,10 +137,10 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the Windows app fol
 ## Performance
 
 ```sh
-xcodebuild test -scheme Pi -testPlan Performance -derivedDataPath build/apptests   # launch time and memory of build/Pi Roam.app (else TEST_RUNNER_PI_APP=<app>)
+xcodebuild test -scheme Pi -testPlan Performance -derivedDataPath build/apptests   # launch time and memory of build/Pi Roam.app (else TEST_RUNNER_PI_ACP_APP=<app>)
 ```
 
-It needs `build/Pi Roam.app` (`scripts/package-app.sh`) or the app `TEST_RUNNER_PI_APP` names, and an idle Mac. The plan
+It needs `build/Pi Roam.app` (`scripts/package-app.sh`) or the app `TEST_RUNNER_PI_ACP_APP` names, and an idle Mac. The plan
 runs only `testLaunchPerformance()` of `AppTests/LaunchTests.swift`, which says how it runs; the `PackagedApp` plan
 runs the two start tests beside it. XCTest prints each metric's average, relative standard deviation and values over 5
 launches that attach to a running Pi: `Duration (ApplicationFirstFramePresentationResponsive)` ends when the app
@@ -185,7 +185,7 @@ release; Xcode's own builds stay ad hoc without the hardened runtime (ERNDL-1326
 events, contacts, calendars (and reminders), photos and location, for the programs the agents run in the Pi's shell, which
 the system attributes to the app (their usage strings are in `Config/App.xcconfig`); Node's
 (`scripts/pins/node.entitlements`) are V8's JIT. Notarizing and stapling are CI's (ERNDL-1089). A release also needs the
-update channel in the environment, `PI_FEED_URL` and `PI_SPARKLE_PUBLIC_KEY`, for the build, which puts them into the
+update channel in the environment, `PI_ACP_FEED_URL` and `PI_ACP_SPARKLE_PUBLIC_KEY`, for the build, which puts them into the
 app, and for the signature, which checks them ("Updates").
 
 The app carries its own Node and this commit's Pi Roam (ERNDL-1375) in `Contents/Resources/runtime/`. `package-app.sh`
@@ -200,8 +200,8 @@ test plan ("Starting the Pi", below):
   v26.15.1 of the darwin-arm64 Node piece (the official build, checked against `scripts/pins/pins.env`); the Pi Roam
   piece's `node_modules` (Pi Roam, its dependencies, esbuild) with its links replaced by what they name, every pi-env
   piece's daemon and the Node piece's esbuild; and `build.json`, which build this is.
-- `scripts/build-app.sh` makes the Release app without signing it and puts the payload in. `PI_FEED_URL` and
-  `PI_SPARKLE_PUBLIC_KEY` in the environment, the update channel's appcast and EdDSA public key, go into its
+- `scripts/build-app.sh` makes the Release app without signing it and puts the payload in. `PI_ACP_FEED_URL` and
+  `PI_ACP_SPARKLE_PUBLIC_KEY` in the environment, the update channel's appcast and EdDSA public key, go into its
   `Info.plist`: both, or neither for an app with no updater; one alone fails the build. Its version is the commit's
   (`scripts/build-version.sh`): `CFBundleVersion` the committer time in UTC to the minute (`202612100214`), which
   Sparkle orders builds by, the short version that day (`2026.12.10`).
@@ -317,7 +317,7 @@ own commit, and on main signs and publishes it. Its jobs, in order, each on a fr
 - `build-app` makes the unsigned app (`pi-roam-mac-build.yml`): `scripts/unpack-build.sh` checks the tar by its sha256
   and its names, `payload.sh` assembles the payload from it, then `build-app.sh`, the contents report, and the app as
   `scripts/app-zip.sh`'s zip. When the run publishes, the app carries the channel's feed and public Sparkle key
-  (`PI_FEED_URL`, `PI_SPARKLE_PUBLIC_KEY`: the nightly's `nightly`, a dispatch's `channel`, `nightly` or `test`) and
+  (`PI_ACP_FEED_URL`, `PI_ACP_SPARKLE_PUBLIC_KEY`: the nightly's `nightly`, a dispatch's `channel`, `nightly` or `test`) and
   has an updater; otherwise it has none.
 - `sign`, when the run publishes and `test`, `build-app` and `test-pi-roam` passed: signs the app (`sign-app.sh`),
   notarizes and staples it (`notarize.sh`), and packs it into a DMG that is signed (`dmg.sh`), notarized and stapled in
@@ -424,8 +424,8 @@ where Sparkle cannot replace the app, yet a failed check counts as its last).
   menu bar name and its alerts say Pi Roam all the same; the Finder shows the file's name. Moving the new DMG's app to
   Applications puts `Pi Roam.app` there and the old `Pi.app` in the Trash, unless it runs ("Starting the Pi", "Where
   the app runs").
-- **Settings:** Sparkle's keys in `App/Info.plist`. The feed and the key come from the build (`PI_FEED_URL` and
-  `PI_SPARKLE_PUBLIC_KEY`, Xcode build settings), so a Debug build, or a package built without them, has no updater and
+- **Settings:** Sparkle's keys in `App/Info.plist`. The feed and the key come from the build (`PI_ACP_FEED_URL` and
+  `PI_ACP_SPARKLE_PUBLIC_KEY`, Xcode build settings), so a Debug build, or a package built without them, has no updater and
   no such menu items; a feed that is no http(s) URL with a host, or a key Sparkle refuses, leaves the updater
   `unavailable`. The feed is always the build's, never one in the user defaults. A release is signed only with the
   channel's feed and key, and these keys as they are (`scripts/sign-app.sh`).

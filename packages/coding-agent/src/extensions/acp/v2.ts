@@ -34,7 +34,7 @@ export const acpV2: AcpFamily = {
 	provider: "ACPx",
 	name: "ACPx",
 	env: "PI_ACP_AGENTS",
-	envAliases: ["PI_ACP2_AGENTS", "PI_ACPX_AGENTS"],
+	envAliases: ["PI_ACP_V2_AGENTS", "PI_ACP_X_AGENTS"],
 	legacyProviders: ["acp", "acpx"],
 	allowLoan: true,
 	connect(stream, elicitation, loan, nativePermissions) {

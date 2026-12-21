@@ -26,7 +26,7 @@ import { type ScriptedAgent, serveAgent } from "./pi-env-agent.ts";
 /** Why the channel cases can't run here: no pi-env daemon for this machine; `false`: they run. */
 export const DAEMON_SKIP: string | false =
 	piEnvDaemons().local === undefined
-		? "no pi-env daemon for this machine (npm run build:daemon in packages/env, or PI_ROAM_PI_ENV_DAEMONS)"
+		? "no pi-env daemon for this machine (npm run build:daemon in packages/env, or PI_ACP_ROAM_PI_ENV_DAEMONS)"
 		: false;
 
 export { ORGANIZATION };

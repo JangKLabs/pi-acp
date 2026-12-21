@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Developer wrapper that runs pi-acp from this checkout's latest `npm run build`.
-# Development invocations use PI_EXPERIMENTAL=1 by default. Pass --stable to use
+# Development invocations use PI_ACP_EXPERIMENTAL=1 by default. Pass --stable to use
 # the next pi-acp executable on PATH; `pi-acp update` also uses stable.
 #
 # From the repository root, install with:
@@ -70,5 +70,5 @@ if [[ ! -x "$dev_pi" ]]; then
 	exit 1
 fi
 
-export PI_EXPERIMENTAL="${PI_EXPERIMENTAL:-1}"
+export PI_ACP_EXPERIMENTAL="${PI_ACP_EXPERIMENTAL:-1}"
 exec "$dev_pi" ${args[@]+"${args[@]}"}

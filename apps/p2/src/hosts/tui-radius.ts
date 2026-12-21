@@ -39,7 +39,7 @@ export async function radiusClient(
 	let login = readLogin(path);
 	if (!login) {
 		const gateway = secureRadiusGateway(
-			normalizeRadiusGatewayUrl(process.env.PI_RADIUS_GATEWAY ?? DEFAULT_RADIUS_GATEWAY),
+			normalizeRadiusGatewayUrl(process.env.PI_ACP_RADIUS_GATEWAY ?? DEFAULT_RADIUS_GATEWAY),
 		);
 		print(`Signing in to Radius at ${gateway}`);
 		const credential = await radiusOAuth(gateway).login({

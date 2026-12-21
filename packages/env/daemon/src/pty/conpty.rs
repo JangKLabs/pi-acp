@@ -66,7 +66,7 @@ pub fn console_host() -> Result<&'static ConsoleHost, Failure> {
 /// `conpty-<hash>` in the Tools folder (`%LOCALAPPDATA%\Pi\tools`).
 fn folder() -> PathBuf {
     PathBuf::from(crate::paths::this_machine().tools)
-        .join(concat!("conpty-", env!("PI_ENV_CONPTY_ID")))
+        .join(concat!("conpty-", env!("PI_ACP_ENV_CONPTY_ID")))
 }
 
 /// Make `folder\name` hold `bytes`, unless it already does: written under a draft name and renamed into place, so a

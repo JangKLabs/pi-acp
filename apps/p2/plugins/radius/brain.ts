@@ -275,9 +275,9 @@ export function currentShellPage(saved: string): string {
 	return saved.replace(/^(https?:\/\/[^/]+)\/pi\/brains\//, "$1/pi/");
 }
 
-/** Gateway for new logins: `PI_RADIUS_GATEWAY`, as in the coding agent, else production. */
+/** Gateway for new logins: `PI_ACP_RADIUS_GATEWAY`, as in the coding agent, else production. */
 export function radiusGatewayFromEnv(): string {
-	return secureRadiusGateway(normalizeRadiusGatewayUrl(process.env.PI_RADIUS_GATEWAY ?? DEFAULT_RADIUS_GATEWAY));
+	return secureRadiusGateway(normalizeRadiusGatewayUrl(process.env.PI_ACP_RADIUS_GATEWAY ?? DEFAULT_RADIUS_GATEWAY));
 }
 
 export function newServerId(): string {

@@ -1,5 +1,5 @@
 // Files on the server (`files-object.ts`, `files-admission.ts`, `download.ts`, `places.ts`), on p4's real server with
-// This device in the mode the process's `PI_ROAM_LOCAL_PI_ENV` picks (the gates run this file in both). Pins: what a
+// This device in the mode the process's `PI_ACP_ROAM_LOCAL_PI_ENV` picks (the gates run this file in both). Pins: what a
 // person reaches on every member and on the route (a person with Use is let in anywhere; one with Read alone is let in
 // with none of Pi's folders and makes no folder; one let in on nothing is refused with the rule's message; their access
 // taken away while held ends the hold, Use taken back to Read a running download); a participant of a session, Read

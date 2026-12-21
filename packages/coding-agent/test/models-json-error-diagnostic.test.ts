@@ -47,7 +47,7 @@ async function runWithInvalidModelsJson(args: string[], input = ""): Promise<{ s
 	const { agentDir, projectDir } = createDirsWithInvalidModelsJson();
 	const child = spawn(process.execPath, ["--import", sourceResolverUrl, cliPath, ...args], {
 		cwd: projectDir,
-		env: { ...process.env, [ENV_AGENT_DIR]: agentDir, PI_OFFLINE: "1" },
+		env: { ...process.env, [ENV_AGENT_DIR]: agentDir, PI_ACP_OFFLINE: "1" },
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	let stdout = "";

@@ -67,7 +67,7 @@ test_env=(
 	"NPM_CONFIG_USERCONFIG=$test_root/npm-userconfig"
 	"NPM_CONFIG_GLOBALCONFIG=$test_root/npm-globalconfig"
 	"NPM_CONFIG_CACHE=$test_root/cache/npm"
-	"PI_NO_LOCAL_LLM=1"
+	"PI_ACP_NO_LOCAL_LLM=1"
 	"AWS_EC2_METADATA_DISABLED=true"
 )
 
@@ -85,7 +85,7 @@ value="${NODE_EXTRA_CA_CERTS-}"
 # The pi-env tests build their daemon with cargo, whose toolchains live under the real home.
 test_env+=("RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}")
 # Their daemon build reuses a build of the same sources from the real home's cache (packages/env/scripts/build-daemon.mjs).
-test_env+=("PI_ENV_DAEMON_CACHE=${PI_ENV_DAEMON_CACHE:-$HOME/.cache/pi-env-daemon}")
+test_env+=("PI_ACP_ENV_DAEMON_CACHE=${PI_ACP_ENV_DAEMON_CACHE:-$HOME/.cache/pi-env-daemon}")
 
 # Node's compile cache for this run, removed with it: the hundreds of processes the suites start (test workers, the
 # servers and workers tests fork) load the same thousands of source files, compiled again by each without it. A cache

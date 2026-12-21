@@ -134,7 +134,7 @@ async function main() {
 			env: {
 				...process.env,
 				PI_ACP_CODING_AGENT_DIR: tempDir,
-				PI_OFFLINE: "1",
+				PI_ACP_OFFLINE: "1",
 			},
 			stdio: ["ignore", "pipe", "pipe"],
 		});

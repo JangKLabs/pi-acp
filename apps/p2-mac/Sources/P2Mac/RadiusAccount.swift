@@ -48,10 +48,10 @@ final class RadiusAccount {
 	/// Development against a fake gateway (P2MAC_SIGN_IN=headless): the app fetches the authorization page itself
 	/// instead of opening the browser, and signs in at launch.
 	let headless = ProcessInfo.processInfo.environment["P2MAC_SIGN_IN"] == "headless"
-	/// The gateway new sign-ins use: `PI_RADIUS_GATEWAY` as for the CLIs, else production. A signed-in credential
+	/// The gateway new sign-ins use: `PI_ACP_RADIUS_GATEWAY` as for the CLIs, else production. A signed-in credential
 	/// names its own.
 	private let defaultGateway: URL = {
-		let configured = ProcessInfo.processInfo.environment["PI_RADIUS_GATEWAY"] ?? "https://radius.pi.dev"
+		let configured = ProcessInfo.processInfo.environment["PI_ACP_RADIUS_GATEWAY"] ?? "https://radius.pi.dev"
 		return URL(string: configured.hasSuffix("/") ? String(configured.dropLast()) : configured)!
 	}()
 

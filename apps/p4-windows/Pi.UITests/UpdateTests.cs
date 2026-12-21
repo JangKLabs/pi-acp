@@ -1,4 +1,4 @@
-// The app's updates end to end (ERNDL-1388), on the packages `tools/vm update-test` makes in `PI_UPDATE` (test-signed,
+// The app's updates end to end (ERNDL-1388), on the packages `tools/vm update-test` makes in `PI_ACP_UPDATE` (test-signed,
 // this PC's architecture, their feed `https://localhost:8765/Pi.appinstaller`): `old.msixbundle` (N-1),
 // `new.msixbundle` (N, whose only changed file is Pi.exe), `Pi.appinstaller` (the channel's file naming N) and
 // `other.msixbundle` (signed with another certificate). FeedServer plays dl.earendil.com (ERNDL-1608). The suite runs
@@ -62,8 +62,8 @@ public sealed class UpdateTests
 	public static void Start(TestContext context)
 	{
 		// A trust boundary: the environment `tools/vm update-test` sets.
-		folder = Environment.GetEnvironmentVariable("PI_UPDATE")
-			?? throw new InvalidOperationException("PI_UPDATE names no folder: run tools/vm update-test");
+		folder = Environment.GetEnvironmentVariable("PI_ACP_UPDATE")
+			?? throw new InvalidOperationException("PI_ACP_UPDATE names no folder: run tools/vm update-test");
 		var bundle = XDocument.Load(Path.Combine(folder, "Pi.appinstaller")).Root!.Elements()
 			.Single(element => element.Name.LocalName == "MainBundle");
 		newVersion = PackageVersion.Parse((string)bundle.Attribute("Version")!)!.Value;

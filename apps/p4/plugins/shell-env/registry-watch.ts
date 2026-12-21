@@ -43,7 +43,7 @@ export const READY_TIMEOUT_MS = 60_000;
  * `REG_NOTIFY_CHANGE_LAST_SET`: a value set or removed; `watchSubtree` false); a user with no `Environment` key yet is
  * watched on `HKEY_CURRENT_USER` itself for a subkey made (filter 1, `REG_NOTIFY_CHANGE_NAME`), the key opened and
  * watched once it is there (a change then: read); prints "ready", then waits for either
- * key or the server's process (`PI_SHELL_ENV_PARENT`); a key's change re-arms it and prints "changed", the server's end
+ * key or the server's process (`PI_ACP_SHELL_ENV_PARENT`); a key's change re-arms it and prints "changed", the server's end
  * ends it. A key that can't be opened or armed ends it with an error. It reads no value and prints nothing else.
  */
 export const REGISTRY_WATCH_SCRIPT = `$ErrorActionPreference = 'Stop'
@@ -56,7 +56,7 @@ $keys = @(
 $awaitingUser = $null -eq $keys[0]
 if ($awaitingUser) { $keys[0] = $user }
 $changed = @($keys | ForEach-Object { New-Object System.Threading.AutoResetEvent -ArgumentList $false })
-$server = [System.Diagnostics.Process]::GetProcessById([int]$env:PI_SHELL_ENV_PARENT)
+$server = [System.Diagnostics.Process]::GetProcessById([int]$env:PI_ACP_SHELL_ENV_PARENT)
 $serverEnded = New-Object System.Threading.ManualResetEvent -ArgumentList $false
 $serverEnded.SafeWaitHandle = New-Object Microsoft.Win32.SafeHandles.SafeWaitHandle -ArgumentList $server.Handle, $false
 function Arm([int]$at) {
@@ -116,7 +116,7 @@ export function startRegistryWatch(
 	const helper = run(
 		REGISTRY_WATCH_COMMAND.file,
 		REGISTRY_WATCH_COMMAND.args,
-		{ ...env, PI_SHELL_ENV_PARENT: String(parent) },
+		{ ...env, PI_ACP_SHELL_ENV_PARENT: String(parent) },
 		{
 			output: (chunk) => {
 				if (stopped) return;

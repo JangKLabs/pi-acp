@@ -1,5 +1,5 @@
 // A real LaunchAgent install and uninstall of `pi-env agent` on macOS, against the fake Radius. It loads a job with a
-// label of its own into the user's launchd domain, so it runs only when PI_ENV_TEST_LAUNCHD=1; HOME points at a
+// label of its own into the user's launchd domain, so it runs only when PI_ACP_ENV_TEST_LAUNCHD=1; HOME points at a
 // temporary directory, so the plist lands there and nothing of the real LaunchAgents changes.
 
 import { execFileSync, spawn } from "node:child_process";
@@ -45,7 +45,7 @@ function lastJson(stdout: string): Record<string, unknown> {
 	return JSON.parse(lines[lines.length - 1] as string) as Record<string, unknown>;
 }
 
-describe.runIf(process.platform === "darwin" && process.env.PI_ENV_TEST_LAUNCHD === "1")(
+describe.runIf(process.platform === "darwin" && process.env.PI_ACP_ENV_TEST_LAUNCHD === "1")(
 	"pi-env install (launchd)",
 	() => {
 		it("installs a LaunchAgent that connects, and uninstalls it", async () => {

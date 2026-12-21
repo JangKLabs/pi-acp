@@ -2590,7 +2590,7 @@ contract, checked in the types and again at runtime, in the declaration and in e
   search, programs and kept terminals through this machine's pi-env daemon where `piEnvDaemons` finds one, else
   `NodeExecutionEnv` without it. On Windows its commands go through the daemon too (`DaemonCommandsExecutionEnv`: a job object per
   command ends all it started, which Node can't there), so Windows needs a daemon. With
-  `PI_ROAM_LOCAL_PI_ENV=1` it runs wholly through the daemon (`RemoteExecutionEnv`, on the server and on the worker, so
+  `PI_ACP_ROAM_LOCAL_PI_ENV=1` it runs wholly through the daemon (`RemoteExecutionEnv`, on the server and on the worker, so
   tests run the remote machines' path anywhere). A mode that needs a daemon and has none throws in the environments
   plugin's setup, so the server refuses to start (`local-mode.ts` has the modes' table). The providers plugin
   similarly has per-kind sign-in and model code. Secrets resolves Pi's primary `VaultV1` thing through its kind's
@@ -6120,8 +6120,8 @@ and clears the returned buffer in `finally`; a caller that uses `get` directly c
   Server code uses `RadiusAccess` (`/v1/server/radius`, section 19). Concurrent callers share one request for a fresh
   bearer. Each new bearer (compared by hash) must match both the principal and organization at `/v1/context` before
   use. A changed identity, an ended session or another gateway asks for a fresh sign-in (`account`, `AccountState`,
-  `SignInAgainWhy`). The plugin and pi-ai share `radiusGateway` (`/v1/server`: `PI_ROAM_RADIUS_GATEWAY`'s origin,
-  `https:` or a loopback `http:`, else Radius's own). `PI_ROAM_MODEL_CATALOG` names, by the same rule, where the server
+  `SignInAgainWhy`). The plugin and pi-ai share `radiusGateway` (`/v1/server`: `PI_ACP_ROAM_RADIUS_GATEWAY`'s origin,
+  `https:` or a loopback `http:`, else Radius's own). `PI_ACP_ROAM_MODEL_CATALOG` names, by the same rule, where the server
   fetches live model catalogs (`ServerRuntime.modelCatalogOrigin`, pi.dev otherwise; a bad value is reported, naming the
   variable, and turns them off instead of stopping the server). A credential is bound to the gateway that issued it:
   pi-ai refuses a different one before request auth, credential refresh or catalog refresh. A non-default gateway lists
@@ -6219,7 +6219,7 @@ and clears the returned buffer in `finally`; a caller that uses `get` directly c
   gateway signs in (the sign-in's verified principal and organization, `RadiusAccess`; Radius derives the Pi's origin
   from them). Channels go to the Pi on loopback, marked as relayed by the plugin's `HttpRelay` (a per-process secret,
   the public origin, the shell from cortex's `x-radius-shell-origin` when it is the gateway's own:
-  `PI_ROAM_RADIUS_SHELL` for another gateway): HTTP ones on the host socket with credit, WebSocket ones on a socket of
+  `PI_ACP_ROAM_RADIUS_SHELL` for another gateway): HTTP ones on the host socket with credit, WebSocket ones on a socket of
   their own. Only the owner's channels (principal id and organization), Radius users' (of any organization), guests' (an
   admission) and anonymous joiners' and join grants' under the join prefix (a joiner or a join grant elsewhere, service
   accounts, streams and Pi clients' channels are refused, 1008) to the Pi's own page are opened, each marked with its
@@ -7483,7 +7483,7 @@ their folders' paths; no registration checks whose name it declares: section 2, 
 | any | an app's own registries | `<plugin>Plugin.registry` in the app's contract: what other plugins contribute to the app, used as the app decides. The coding app's (section 20; in its web contract, `/v1/web/coding`, with their entry types, so any plugin contributes): `CodingRailSections` (`pi.coding.rail-sections`, version 2: the rail's header controls and groups, `{ slot, part, order, component }`, by order within their slot, each holding what it draws), `CodingRailRows` (`pi.coding.rail-rows`: a kind's rows' icon, line and menu items, the first in plugin order winning a kind), `CodingRailActions` (`pi.coding.rail-actions`: menu items on rows of any kind); each facet one array, a repeated part or id reported and the first kept; the session frame's parts are not the coding app's own but the transcript plugin's `SessionParts` (section 18); a contribution to an app's registry needs that app's plugin installed: without it, it is reported (`registry_undeclared`) and ignored | |
 
 The base's own registries for plugins (`/v1/server`, `/v1/worker`): `pi.server-runtime` (`ServerRuntime`, version 17; its
-`modelCatalogOrigin` is where the server fetches live model catalogs: `PI_ROAM_MODEL_CATALOG`'s origin, else pi.dev;
+`modelCatalogOrigin` is where the server fetches live model catalogs: `PI_ACP_ROAM_MODEL_CATALOG`'s origin, else pi.dev;
 `null` fetches none, `testServer`'s by default, its option `modelCatalogOrigin` a test's stand-in; `startCheck`,
 `failedStarts` and `log` are the restart's, section 21 "Plugins"; version 6 adds `config`, the config reader, section
 28; version 7 adds `plugins.change` and `plugins.owed`, the ordering point for what runs, section 21 "On and off";

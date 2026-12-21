@@ -90,10 +90,10 @@ await tools.pi__sessions__session__configure({ location: { machine: box.thing, f
 
 ## Configuration
 
-- `PI_ROAM_LOCAL_PI_ENV=1`: This device runs wholly through pi-env's daemon, as remote machines do (for tests). Without
+- `PI_ACP_ROAM_LOCAL_PI_ENV=1`: This device runs wholly through pi-env's daemon, as remote machines do (for tests). Without
   a daemon the server refuses to start. Without the flag This device runs on Node, using the daemon only to list files
   where one is found.
-- `PI_ROAM_PI_ENV_DAEMONS`: a folder laid out as pi-env's `bin/`, the only place the daemons are found when set
+- `PI_ACP_ROAM_PI_ENV_DAEMONS`: a folder laid out as pi-env's `bin/`, the only place the daemons are found when set
   (`pi:testing`).
 
 ## More

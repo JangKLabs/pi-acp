@@ -59,8 +59,8 @@ public sealed class PiChoiceTests
 	[TestMethod]
 	public void APathsEnvironmentVariablesAreExpanded()
 	{
-		Environment.SetEnvironmentVariable("PI_CHOICE_TEST", @"C:\Pis");
-		Assert.AreEqual(new PiChoice.InDirectory(@"C:\Pis\dev"), Of("--dir", @"%PI_CHOICE_TEST%\dev"));
+		Environment.SetEnvironmentVariable("PI_ACP_CHOICE_TEST", @"C:\Pis");
+		Assert.AreEqual(new PiChoice.InDirectory(@"C:\Pis\dev"), Of("--dir", @"%PI_ACP_CHOICE_TEST%\dev"));
 	}
 
 	[TestMethod]

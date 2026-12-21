@@ -1,5 +1,5 @@
-//! Exposes the npm package version as `PI_ENV_VERSION`, so `hello` reports the release the daemon shipped with; a build
-//! of CI's for dl (the Mac app and the command-line install, apps/p4/docs/install.md) gives `PI_ENV_BUILD`, its commit's
+//! Exposes the npm package version as `PI_ACP_ENV_VERSION`, so `hello` reports the release the daemon shipped with; a build
+//! of CI's for dl (the Mac app and the command-line install, apps/p4/docs/install.md) gives `PI_ACP_ENV_BUILD`, its commit's
 //! time in UTC to the minute, and is `<version>-build.<build>`, which pi-env orders after that release. For a
 //! Windows daemon, also provides Microsoft's console host for pseudo-terminals (`src/pty/conpty.rs`): `conpty.dll` and
 //! `OpenConsole.exe` from the pinned NuGet package `Microsoft.Windows.Console.ConPTY`, checked against its SHA-256 and
@@ -17,18 +17,18 @@ fn main() {
         .nth(1)
         .and_then(|rest| rest.split('"').nth(1))
         .expect("version in ../package.json");
-    println!("cargo:rerun-if-env-changed=PI_ENV_BUILD");
-    let version = match std::env::var("PI_ENV_BUILD") {
+    println!("cargo:rerun-if-env-changed=PI_ACP_ENV_BUILD");
+    let version = match std::env::var("PI_ACP_ENV_BUILD") {
         Ok(build) if !build.is_empty() => {
             assert!(
                 build.len() == 12 && build.bytes().all(|byte| byte.is_ascii_digit()),
-                "PI_ENV_BUILD is a commit time in UTC to the minute (YYYYMMDDhhmm), not {build:?}"
+                "PI_ACP_ENV_BUILD is a commit time in UTC to the minute (YYYYMMDDhhmm), not {build:?}"
             );
             format!("{version}-build.{build}")
         }
         _ => version.to_string(),
     };
-    println!("cargo:rustc-env=PI_ENV_VERSION={version}");
+    println!("cargo:rustc-env=PI_ACP_ENV_VERSION={version}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         console_host();
     }
@@ -40,7 +40,7 @@ const CONPTY_VERSION: &str = "1.25.261109001";
 const CONPTY_SHA256: &str = "3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09";
 
 /// A local copy of the package instead of the download, for builds without network access. It is checked all the same.
-const CONPTY_PACKAGE_VARIABLE: &str = "PI_ENV_CONPTY_PACKAGE";
+const CONPTY_PACKAGE_VARIABLE: &str = "PI_ACP_ENV_CONPTY_PACKAGE";
 
 /// Put the target's `conpty.dll` and `OpenConsole.exe` into `OUT_DIR`.
 fn console_host() {
@@ -80,7 +80,7 @@ fn console_host() {
         std::fs::write(out.join(name), bytes).expect("write the console host into OUT_DIR");
     }
     println!(
-        "cargo:rustc-env=PI_ENV_CONPTY_ID={}",
+        "cargo:rustc-env=PI_ACP_ENV_CONPTY_ID={}",
         &hex(&both.finalize())[..16]
     );
 }

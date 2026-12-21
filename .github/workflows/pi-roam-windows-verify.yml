@@ -202,9 +202,9 @@ jobs:
       # runs as an administrator with UAC off (GitHub's runner reference).
       - name: The package's tests
         env:
-          PI_FEED: ${{ inputs.channel-url }}
+          PI_ACP_FEED: ${{ inputs.channel-url }}
         run: |
-          $env:PI_BUNDLE = "$env:RUNNER_TEMP\in\$env:BUNDLE"
+          $env:PI_ACP_BUNDLE = "$env:RUNNER_TEMP\in\$env:BUNDLE"
           dotnet test Pi.UITests -v:minimal --logger 'console;verbosity=normal' `
             --filter 'TestCategory=Package&Name!=TheBundleInstallsForThePersonWithoutAdminRightsAsPiByEarendil'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

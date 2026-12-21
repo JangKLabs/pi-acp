@@ -78,7 +78,7 @@ release() {
 	SECURITY
 	chmod +x "$scratch/bin/security"
 	PATH="$scratch/bin:$PATH" DEVELOPMENT_TEAM=ABCDE12345 CODE_SIGN_IDENTITY="Developer ID Application" \
-		PI_FEED_URL="$1" PI_SPARKLE_PUBLIC_KEY="$2" sign "${@:3}"
+		PI_ACP_FEED_URL="$1" PI_ACP_SPARKLE_PUBLIC_KEY="$2" sign "${@:3}"
 }
 
 test_a_release_with_the_channel_reaches_the_payload_check() {
@@ -86,11 +86,11 @@ test_a_release_with_the_channel_reaches_the_payload_check() {
 }
 
 test_a_release_without_the_channel_fails() {
-	expect_failure "PI_FEED_URL is no https URL with a host" release "" "" true
+	expect_failure "PI_ACP_FEED_URL is no https URL with a host" release "" "" true
 }
 
 test_a_release_of_another_channel_fails() {
-	expect_failure "the app's feed is not PI_FEED_URL" \
+	expect_failure "the app's feed is not PI_ACP_FEED_URL" \
 		release https://dl.earendil.com/pi-mac-dev/stable/appcast.xml "$key" true
 }
 
@@ -98,21 +98,21 @@ test_a_release_whose_feed_is_not_https_with_a_host_fails() {
 	local url
 	for url in http://dl.earendil.com/pi-mac-dev/nightly/appcast.xml https://:443/appcast.xml; do
 		rm -rf "$scratch/Pi Roam.app"
-		expect_failure "PI_FEED_URL is no https URL with a host" release "$url" "$key" true
+		expect_failure "PI_ACP_FEED_URL is no https URL with a host" release "$url" "$key" true
 	done
 }
 
 test_a_release_whose_key_is_no_key_fails() {
-	expect_failure "PI_SPARKLE_PUBLIC_KEY is no 32-byte key in base64" release "$feed" "$(echo short | base64)" true
+	expect_failure "PI_ACP_SPARKLE_PUBLIC_KEY is no 32-byte key in base64" release "$feed" "$(echo short | base64)" true
 }
 
 test_a_release_whose_key_is_no_string_fails() {
-	expect_failure "the app's key is not PI_SPARKLE_PUBLIC_KEY, as a string" \
+	expect_failure "the app's key is not PI_ACP_SPARKLE_PUBLIC_KEY, as a string" \
 		release "$feed" "$key" plutil -replace SUPublicEDKey -data "$key" Contents/Info.plist
 }
 
 test_a_release_whose_feed_ends_in_a_newline_fails() {
-	expect_failure "the app's feed is not PI_FEED_URL, as a string" \
+	expect_failure "the app's feed is not PI_ACP_FEED_URL, as a string" \
 		release "$feed" "$key" plutil -replace SUFeedURL -string "$feed"$'\n' Contents/Info.plist
 }
 
@@ -132,7 +132,7 @@ test_a_release_with_a_sparkle_setting_changed_fails() {
 }
 
 test_a_release_with_another_key_fails() {
-	expect_failure "the app's key is not PI_SPARKLE_PUBLIC_KEY" \
+	expect_failure "the app's key is not PI_ACP_SPARKLE_PUBLIC_KEY" \
 		release "$feed" "$(head -c 32 /dev/zero | tr '\0' '\10' | base64)" true
 }
 

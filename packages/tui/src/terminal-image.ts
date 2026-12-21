@@ -83,7 +83,7 @@ function detectCapabilitiesFromEnvironment(tmuxForwardsHyperlink: () => boolean)
 	}
 
 	// screen does not forward OSC 8 hyperlinks, so keep them off there. It also drops 24-bit color
-	// unless its `truecolor` option is on, which an inherited COLORTERM cannot tell. PI_TRUE_COLOR=1
+	// unless its `truecolor` option is on, which an inherited COLORTERM cannot tell. PI_ACP_TRUE_COLOR=1
 	// or the terminal.trueColor setting opts in.
 	if (term.startsWith("screen")) {
 		return { images: null, trueColor: term.endsWith("-direct"), hyperlinks: false };
@@ -161,18 +161,18 @@ function parseBooleanCapabilityOverride(value: string | undefined): boolean | un
 }
 
 export function detectCapabilities(tmuxForwardsHyperlink: () => boolean = probeTmuxHyperlinks): TerminalCapabilities {
-	const hyperlinks = parseBooleanCapabilityOverride(process.env.PI_HYPERLINKS);
+	const hyperlinks = parseBooleanCapabilityOverride(process.env.PI_ACP_HYPERLINKS);
 	const detected = detectCapabilitiesFromEnvironment(
 		hyperlinks === undefined ? tmuxForwardsHyperlink : () => hyperlinks,
 	);
-	const imageProtocol = process.env.PI_IMAGE_PROTOCOL?.toLowerCase();
+	const imageProtocol = process.env.PI_ACP_IMAGE_PROTOCOL?.toLowerCase();
 	const images =
 		imageProtocol === "kitty" || imageProtocol === "iterm2"
 			? imageProtocol
 			: imageProtocol === "none" || imageProtocol === "0"
 				? null
 				: undefined;
-	const trueColor = parseBooleanCapabilityOverride(process.env.PI_TRUE_COLOR);
+	const trueColor = parseBooleanCapabilityOverride(process.env.PI_ACP_TRUE_COLOR);
 	return {
 		...detected,
 		...(images !== undefined ? { images } : {}),

@@ -636,7 +636,7 @@ describe("This device's own agent", { skip: process.platform === "win32" ? "no a
 			enrollAs: null,
 		});
 		// This computer's daemon is the stand-in for the server started now (the device agent finds it at its start).
-		process.env.PI_ROAM_PI_ENV_DAEMONS = standIn.bin;
+		process.env.PI_ACP_ROAM_PI_ENV_DAEMONS = standIn.bin;
 		w = await radiusWorld({ leaveOut });
 	});
 	afterEach(async () => {
@@ -644,7 +644,7 @@ describe("This device's own agent", { skip: process.platform === "win32" ? "no a
 		try {
 			await w?.close();
 		} finally {
-			delete process.env.PI_ROAM_PI_ENV_DAEMONS;
+			delete process.env.PI_ACP_ROAM_PI_ENV_DAEMONS;
 			await standIn.close();
 		}
 		assert.deepEqual(errors, []);
@@ -730,12 +730,12 @@ describe("a reload of the Radius plugin", () => {
 
 	beforeEach(async () => {
 		radius = await startRadius();
-		process.env.PI_ROAM_RADIUS_GATEWAY = radius.gateway;
+		process.env.PI_ACP_ROAM_RADIUS_GATEWAY = radius.gateway;
 	});
 
 	afterEach(async () => {
 		await radius?.close();
-		delete process.env.PI_ROAM_RADIUS_GATEWAY;
+		delete process.env.PI_ACP_ROAM_RADIUS_GATEWAY;
 	});
 
 	it("keeps what the sync knows: a machine deleted by hand stays deleted, a new one is made", async () => {

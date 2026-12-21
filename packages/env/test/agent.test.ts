@@ -31,7 +31,7 @@ function stateDir(): string {
 }
 
 /** The agent's waits (retries, heartbeat tick, local connect timeout, close wait) at a tenth of their real time. */
-const AGENT_ENV = { ...process.env, PI_ENV_AGENT_TIME_SCALE: "0.1" };
+const AGENT_ENV = { ...process.env, PI_ACP_ENV_AGENT_TIME_SCALE: "0.1" };
 
 /** Run a setup command of the daemon; resolves with its output and exit code. */
 function cli(args: string[], input = ""): Promise<{ code: number; stdout: string; stderr: string }> {

@@ -3,7 +3,7 @@ import { DEFAULT_RADIUS_GATEWAY, normalizeRadiusGatewayUrl } from "@earendil-wor
 import type { AgentSession } from "./agent-session.ts";
 
 export const RADIUS_PROVIDER_ID = "radius";
-export const ENV_RADIUS_GATEWAY = "PI_RADIUS_GATEWAY";
+export const ENV_RADIUS_GATEWAY = "PI_ACP_RADIUS_GATEWAY";
 /** MCP endpoint of the gateway the built-in Radius provider signs in to. */
 export const RADIUS_MCP_URL = `${normalizeRadiusGatewayUrl(DEFAULT_RADIUS_GATEWAY)}/mcp`;
 
@@ -39,7 +39,7 @@ export function getRadiusCreditPool(session: AgentSession, model: Model<Api>): C
 	return last?.provider === model.provider && last.modelId === model.id ? last.pool : undefined;
 }
 
-/** Radius gateway origin, honoring the `PI_RADIUS_GATEWAY` override. */
+/** Radius gateway origin, honoring the `PI_ACP_RADIUS_GATEWAY` override. */
 export function getRadiusGatewayUrl(): string {
 	return normalizeRadiusGatewayUrl(process.env[ENV_RADIUS_GATEWAY] ?? DEFAULT_RADIUS_GATEWAY);
 }

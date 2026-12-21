@@ -1,4 +1,4 @@
-// The app as an MSIX package (ERNDL-1387): the bundle `PI_BUNDLE` names, packed with the channel feed `PI_FEED` (a
+// The app as an MSIX package (ERNDL-1387): the bundle `PI_ACP_BUNDLE` names, packed with the channel feed `PI_ACP_FEED` (a
 // directory address; `tools/vm package-test`, test-signed). The bundle holds a package for x64 and one for ARM64, and
 // Windows installs this PC's. It installs for the person signed in, without admin rights (the tests run with the
 // desktop session's limited token), as "Pi Roam" by "Earendil Inc."; the package carries its channel's App Installer
@@ -57,10 +57,10 @@ public sealed class PackageTests
 	public static async Task Install(TestContext context)
 	{
 		// Trust boundaries: the environment `tools/vm package-test` sets, and the bundle it names.
-		var bundle = Environment.GetEnvironmentVariable("PI_BUNDLE")
-			?? throw new InvalidOperationException("PI_BUNDLE names no bundle: run tools/vm package-test");
-		feed = Environment.GetEnvironmentVariable("PI_FEED")
-			?? throw new InvalidOperationException("PI_FEED names no feed: run tools/vm package-test");
+		var bundle = Environment.GetEnvironmentVariable("PI_ACP_BUNDLE")
+			?? throw new InvalidOperationException("PI_ACP_BUNDLE names no bundle: run tools/vm package-test");
+		feed = Environment.GetEnvironmentVariable("PI_ACP_FEED")
+			?? throw new InvalidOperationException("PI_ACP_FEED names no feed: run tools/vm package-test");
 		using (var zip = ZipFile.OpenRead(bundle))
 		using (var stream = zip.GetEntry("AppxMetadata/AppxBundleManifest.xml")!.Open())
 			bundleManifest = XDocument.Load(stream).Root!;

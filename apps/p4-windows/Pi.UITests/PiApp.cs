@@ -1,4 +1,4 @@
-// The app under test, driven as a person would: launched from `PI_APP` (or, installed as a package, from its AUMID),
+// The app under test, driven as a person would: launched from `PI_ACP_APP` (or, installed as a package, from its AUMID),
 // read through UI Automation (FlaUI: the cover's `loading`, and the stand-in page's control, which WebView2 gives UI
 // Automation; what the page shows: StandIn.cs), and moved with real input (SendInput through FlaUI) and Windows' own
 // hit test (WM_NCHITTEST). Points are the client area's DIPs; the test process is per-monitor DPI aware, so what it
@@ -102,18 +102,18 @@ sealed partial class PiApp : IDisposable
 	}
 
 	/// <summary>
-	/// The app at <c>PI_APP</c>, launched with a WebView2 user data folder of its own; its window found.
+	/// The app at <c>PI_ACP_APP</c>, launched with a WebView2 user data folder of its own; its window found.
 	/// </summary>
 	public static PiApp Launch() => LaunchFresh(null);
 
 	/// <summary>
-	/// The app at <c>PI_APP</c>, launched as <see cref="Launch"/> with WebView2's DevTools on a free port
+	/// The app at <c>PI_ACP_APP</c>, launched as <see cref="Launch"/> with WebView2's DevTools on a free port
 	/// (<see cref="DevTools"/>).
 	/// </summary>
 	public static PiApp LaunchWithDevTools() => LaunchFresh(FreePort());
 
 	/// <summary>
-	/// The app at <c>PI_APP</c>, launched with a WebView2 user data folder of its own, owned from its creation (Astra,
+	/// The app at <c>PI_ACP_APP</c>, launched with a WebView2 user data folder of its own, owned from its creation (Astra,
 	/// the Polish re-review), and with DevTools on <paramref name="devToolsPort"/> if given.
 	/// </summary>
 	static PiApp LaunchFresh(int? devToolsPort)
@@ -135,7 +135,7 @@ sealed partial class PiApp : IDisposable
 	}
 
 	/// <summary>
-	/// The app at <c>PI_APP</c>, launched with WebView2's user data in <paramref name="folder"/>, which the test owns;
+	/// The app at <c>PI_ACP_APP</c>, launched with WebView2's user data in <paramref name="folder"/>, which the test owns;
 	/// its window found.
 	/// </summary>
 	public static PiApp LaunchWithWebViewData(string folder) =>
@@ -158,7 +158,7 @@ sealed partial class PiApp : IDisposable
 	/// </summary>
 	public static PiApp LaunchPackaged(string aumid) => new(() => Application.LaunchStoreApp(aumid), null, null);
 
-	/// <summary>How the app at <c>PI_APP</c> starts with WebView2's user data in <paramref name="folder"/>.</summary>
+	/// <summary>How the app at <c>PI_ACP_APP</c> starts with WebView2's user data in <paramref name="folder"/>.</summary>
 	public static ProcessStartInfo StartInfo(string folder)
 	{
 		var start = new ProcessStartInfo(Executable) { UseShellExecute = false };
@@ -184,11 +184,11 @@ sealed partial class PiApp : IDisposable
 		UITests.DevTools.Connect(DevToolsPort ?? throw new InvalidOperationException("launched without DevTools"));
 
 	/// <summary>
-	/// The app's executable: <c>PI_APP</c> (a trust boundary: the environment `tools/vm ui-test` sets).
+	/// The app's executable: <c>PI_ACP_APP</c> (a trust boundary: the environment `tools/vm ui-test` sets).
 	/// </summary>
 	public static string Executable =>
-		Environment.GetEnvironmentVariable("PI_APP")
-			?? throw new InvalidOperationException("PI_APP names no app: run tools/vm ui-test");
+		Environment.GetEnvironmentVariable("PI_ACP_APP")
+			?? throw new InvalidOperationException("PI_ACP_APP names no app: run tools/vm ui-test");
 
 	/// <summary>Waits until the cover went and the page's control is there, both in one look.</summary>
 	public void WaitForPage() => Until(() => $"the page shown (the cover says {CoverSays})", () => Shown);

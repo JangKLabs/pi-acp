@@ -646,10 +646,10 @@ describe("NodeExecutionEnv shell", () => {
 
 	it.each([
 		["a missing override preserves the base value", undefined, "x:/stale/parent.jsonl"],
-		["an empty override shadows the base value", { PI_SESSION_FILE: "" }, "x:"],
+		["an empty override shadows the base value", { PI_ACP_SESSION_FILE: "" }, "x:"],
 		[
 			"a string override replaces the base value",
-			{ PI_SESSION_FILE: "/sessions/current.jsonl" },
+			{ PI_ACP_SESSION_FILE: "/sessions/current.jsonl" },
 			"x:/sessions/current.jsonl",
 		],
 	] as const)(
@@ -659,14 +659,14 @@ describe("NodeExecutionEnv shell", () => {
 			const env = new NodeExecutionEnv({
 				cwd: root,
 				shellEnv: {
-					PI_SESSION_FILE: "/stale/parent.jsonl",
-					PI_CODING_AGENT: "true",
-					PI_NODE_ENV_PRESERVED_TEST: "preserved",
+					PI_ACP_SESSION_FILE: "/stale/parent.jsonl",
+					PI_ACP_CODING_AGENT: "true",
+					PI_ACP_NODE_ENV_PRESERVED_TEST: "preserved",
 				},
 			});
 			const collected = await collectShellOutput(
 				env,
-				`printf '%s:%s|%s|%s' "\${PI_SESSION_FILE+x}" "\${PI_SESSION_FILE-}" "$PI_CODING_AGENT" "$PI_NODE_ENV_PRESERVED_TEST"`,
+				`printf '%s:%s|%s|%s' "\${PI_ACP_SESSION_FILE+x}" "\${PI_ACP_SESSION_FILE-}" "$PI_ACP_CODING_AGENT" "$PI_ACP_NODE_ENV_PRESERVED_TEST"`,
 				{ env: overrides },
 				BACKGROUND_CONTEXT,
 			);
@@ -677,9 +677,9 @@ describe("NodeExecutionEnv shell", () => {
 
 	it("can replace rather than inherit the default shell environment", async () => {
 		const root = createTempDir();
-		const inheritedKey = "PI_NODE_ENV_INHERITED_TEST";
-		const configuredKey = "PI_NODE_ENV_CONFIGURED_TEST";
-		const explicitKey = "PI_NODE_ENV_EXPLICIT_TEST";
+		const inheritedKey = "PI_ACP_NODE_ENV_INHERITED_TEST";
+		const configuredKey = "PI_ACP_NODE_ENV_CONFIGURED_TEST";
+		const explicitKey = "PI_ACP_NODE_ENV_EXPLICIT_TEST";
 		const previousInherited = process.env[inheritedKey];
 		process.env[inheritedKey] = "host";
 		try {
@@ -773,7 +773,7 @@ describe("NodeExecutionEnv shell", () => {
 			}
 			try {
 				const bashEnv = new NodeExecutionEnv({ cwd: root, shellPath });
-				const command = `printf 'START\\n'; # ${"a ".repeat(10_000)}\ntrue\nprintf '%s\\n' "\${PI_BASH_COMMAND-unset}" DONE`;
+				const command = `printf 'START\\n'; # ${"a ".repeat(10_000)}\ntrue\nprintf '%s\\n' "\${PI_ACP_BASH_COMMAND-unset}" DONE`;
 				const collected = await collectShellOutput(bashEnv, command, { inheritEnv: false }, BACKGROUND_CONTEXT);
 				const result = getOrThrow(collected.result);
 				expect(collected.output.replace(/^args:.*\n/m, "")).toBe("START\nunset\nDONE\n");

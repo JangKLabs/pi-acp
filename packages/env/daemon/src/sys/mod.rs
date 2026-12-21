@@ -44,7 +44,7 @@ pub enum CommandTransport {
 }
 
 /// The environment variable that carries the command under `CommandTransport::Env`.
-pub const SHELL_COMMAND_ENV_VAR: &str = "PI_BASH_COMMAND";
+pub const SHELL_COMMAND_ENV_VAR: &str = "PI_ACP_BASH_COMMAND";
 
 /// How Node opens files: `r`, `writeFile` (`w`), `appendFile` (`a`), and `r+` for truncate and fsync.
 #[derive(Clone, Copy)]

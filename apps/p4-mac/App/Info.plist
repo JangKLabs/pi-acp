@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The keys of the app's Info.plist the build cannot generate, merged with the generated ones (Config/App.xcconfig):
-     Sparkle's, the URL scheme and the app's own. The feed and the key come from App.xcconfig's PI_FEED_URL and
-     PI_SPARKLE_PUBLIC_KEY, empty unless the build is given them (scripts/build-app.sh); with no feed the app has no
+     Sparkle's, the URL scheme and the app's own. The feed and the key come from App.xcconfig's PI_ACP_FEED_URL and
+     PI_ACP_SPARKLE_PUBLIC_KEY, empty unless the build is given them (scripts/build-app.sh); with no feed the app has no
      updater (Updater.swift). -->
 <plist version="1.0">
 <dict>
 	<!-- The channel's appcast and its EdDSA public key: the channel is fixed per build (ERNDL-1218). -->
 	<key>SUFeedURL</key>
-	<string>$(PI_FEED_URL)</string>
+	<string>$(PI_ACP_FEED_URL)</string>
 	<key>SUPublicEDKey</key>
-	<string>$(PI_SPARKLE_PUBLIC_KEY)</string>
+	<string>$(PI_ACP_SPARKLE_PUBLIC_KEY)</string>
 	<!-- Checks every 4 hours, and at launch when the last check is older (ERNDL-1197); downloads in the background and
 	     installs on Quit or Restart to Update. -->
 	<key>SUEnableAutomaticChecks</key>
@@ -43,9 +43,9 @@
 			</array>
 		</dict>
 	</array>
-	<!-- The checkout a Debug build runs p4 from, to list this Mac's Pis (Config/App.xcconfig's PI_CHECKOUT); empty in
+	<!-- The checkout a Debug build runs p4 from, to list this Mac's Pis (Config/App.xcconfig's PI_ACP_CHECKOUT); empty in
 	     a Release build. -->
 	<key>PiCheckout</key>
-	<string>$(PI_CHECKOUT)</string>
+	<string>$(PI_ACP_CHECKOUT)</string>
 </dict>
 </plist>

@@ -24,12 +24,12 @@ let radius: StandInRadius;
 before(async () => {
 	if (BROWSER_SKIP !== false) return;
 	radius = await startRadius();
-	process.env.PI_ROAM_RADIUS_GATEWAY = radius.gateway;
+	process.env.PI_ACP_ROAM_RADIUS_GATEWAY = radius.gateway;
 });
 
 after(async () => {
 	await radius?.close();
-	delete process.env.PI_ROAM_RADIUS_GATEWAY;
+	delete process.env.PI_ACP_ROAM_RADIUS_GATEWAY;
 });
 
 describe("the Radius account's lock line, across a reload of the Radius page facet", { skip: BROWSER_SKIP }, () => {

@@ -730,7 +730,7 @@ mod tests {
         };
 
         /// The environment variable naming the file `grandchild_process` writes its pid to.
-        const PID_FILE: &str = "PI_ENV_TEST_GRANDCHILD_PID";
+        const PID_FILE: &str = "PI_ACP_ENV_TEST_GRANDCHILD_PID";
 
         /// Not a test: the grandchild the commands below start, this test binary run again. It writes its pid to the
         /// file `PID_FILE` names, then sleeps for a minute. A script interpreter would be slower to start: Windows

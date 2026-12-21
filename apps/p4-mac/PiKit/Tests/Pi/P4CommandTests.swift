@@ -36,7 +36,7 @@ import Testing
 		let reads = Counter()
 		let p4 = P4Command(.runtime(payload: fixture.payload, copies: RuntimeCopies(root: fixture.root))) {
 			reads.add()
-			return ["PATH": "/usr/bin:/bin", "PI_TEST_MARK": "login"]
+			return ["PATH": "/usr/bin:/bin", "PI_ACP_TEST_MARK": "login"]
 		}
 		let outcome = try await p4.run(["list", "--json"], deadline: .seconds(30))
 		#expect(outcome.end == .exited(0))
@@ -57,7 +57,7 @@ import Testing
 		let path = "/nowhere:\(fixture.payload.appending(path: "node/bin").path(percentEncoded: false)):/usr/bin:/bin"
 		let p4 = P4Command(.checkout(checkout)) {
 			reads.add()
-			return ["PATH": path, "PI_TEST_MARK": "login"]
+			return ["PATH": path, "PI_ACP_TEST_MARK": "login"]
 		}
 		for _ in 0..<2 {
 			let outcome = try await p4.run(["list", "--json"], deadline: .seconds(30))

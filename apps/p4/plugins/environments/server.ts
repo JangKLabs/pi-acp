@@ -1,5 +1,5 @@
 // The environments plugin on the server: the machine interface's owner, This device, the picker and the keeper.
-// This device's mode is decided in the setup (`local-mode.ts`): where it needs a daemon (Windows, `PI_ROAM_LOCAL_PI_ENV=1`)
+// This device's mode is decided in the setup (`local-mode.ts`): where it needs a daemon (Windows, `PI_ACP_ROAM_LOCAL_PI_ENV=1`)
 // and there is none, it throws there, and the server refuses to start.
 
 import { contribute, defineFacet } from "@earendil-works/p4/v1";

@@ -17,7 +17,7 @@
 // conversation keeps: a value with a control character is refused before any request code sees it, and every value is
 // taken out of an error's message (a transport or a server may echo one).
 // A request asks for the thing's prompt cache retention unless it asked for its own (a compaction's none), so the
-// setting rules and pi-ai's `PI_CACHE_RETENTION` fallback never applies in a session; each request is told to `sent`
+// setting rules and pi-ai's `PI_ACP_CACHE_RETENTION` fallback never applies in a session; each request is told to `sent`
 // for cache warming, a bound one with where it went.
 //
 // Image generation and classification (`generateImages`, `classify`) take the same way for a model of those types the

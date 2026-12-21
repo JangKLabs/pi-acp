@@ -13,7 +13,7 @@ on:
         required: false
         type: string
       stamp:
-        description: Give the daemons the build's version, `<version>-build.<commit time>` (PI_ENV_BUILD)
+        description: Give the daemons the build's version, `<version>-build.<commit time>` (PI_ACP_ENV_BUILD)
         required: false
         type: boolean
         default: false
@@ -90,8 +90,8 @@ jobs:
         run: |
           if [ "$STAMP" = true ]; then
             # The commit's time, as the Mac app and dl's manifest name the build (apps/p4-mac/scripts/build-version.sh).
-            PI_ENV_BUILD="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)"
-            export PI_ENV_BUILD
+            PI_ACP_ENV_BUILD="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)"
+            export PI_ACP_ENV_BUILD
           fi
           cargo build --release --locked --target ${{ matrix.target }}
 

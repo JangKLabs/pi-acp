@@ -2,7 +2,7 @@
 # Builds, runs and tests the Windows app (apps/p4-windows) in a Windows 11 VM on this Mac, QEMU or Parallels, over SSH.
 # You edit on the Mac; the app builds and runs in Windows (WinUI 3 builds only there).
 #
-# Target: $PI_WIN_TARGET (qemu or parallels), else the one that is running.
+# Target: $PI_ACP_WIN_TARGET (qemu or parallels), else the one that is running.
 #   tools/vm setup [--native-aot]  once per VM: SSH key, OpenSSH in Windows (automatic on Parallels), tools in C:\Tools;
 #                               --native-aot adds the MSVC Build Tools that `publish` needs
 #   tools/vm status             target, address, user, tools, desktop session, app
@@ -53,20 +53,20 @@
 # run, also when the command was cut off (tools/lock.ps1); one that finds it held by another refuses (the error names
 # the lock's file, to remove by hand when its holder was killed outright).
 #
-# Settings: PI_WIN_TARGET; PI_WIN_STATE (SSH key and known hosts, default ~/.config/pi-windows);
-# PI_WIN_QEMU_DIR (default ~/Developer/VMs/win11), PI_WIN_QEMU_USER (default: your user name on the Mac);
-# PI_WIN_PARALLELS_VM (default: the running Parallels VM).
+# Settings: PI_ACP_WIN_TARGET; PI_ACP_WIN_STATE (SSH key and known hosts, default ~/.config/pi-windows);
+# PI_ACP_WIN_QEMU_DIR (default ~/Developer/VMs/win11), PI_ACP_WIN_QEMU_USER (default: your user name on the Mac);
+# PI_ACP_WIN_PARALLELS_VM (default: the running Parallels VM).
 #
-# The VMs: a Windows 11 VM signed in to its desktop. Under QEMU (aarch64) it is started from $PI_WIN_QEMU_DIR with the
+# The VMs: a Windows 11 VM signed in to its desktop. Under QEMU (aarch64) it is started from $PI_ACP_WIN_QEMU_DIR with the
 # name `win11`, its monitor on `monitor.sock` in that folder and its SSH port forwarded to 127.0.0.1:2222 (the
 # `run.sh` of ~/Developer/VMs/win11 does all three); under Parallels, Parallels Tools installed. On the Mac: ssh, tar,
 # node (the DevTools client), python3 and nc. Run `tools/vm setup` once per VM before anything else.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 APP=$(cd "$HERE/.." && pwd)
-STATE=${PI_WIN_STATE:-$HOME/.config/pi-windows}
+STATE=${PI_ACP_WIN_STATE:-$HOME/.config/pi-windows}
 KEY=$STATE/id_ed25519
-QEMU_DIR=${PI_WIN_QEMU_DIR:-$HOME/Developer/VMs/win11}
+QEMU_DIR=${PI_ACP_WIN_QEMU_DIR:-$HOME/Developer/VMs/win11}
 REMOTE='C:\dev\p4-windows'
 # The host bridge's shared fixture (ERNDL-1474, section 8), which the app's stand-in serves and its unit tests run: in
 # the VM where the projects find it, beside the app's folder as in the repo.
@@ -80,20 +80,20 @@ DEVTOOLS_PORT=9222
 
 qemu_running() { [ -S "$QEMU_DIR/monitor.sock" ] && pgrep -qf "qemu-system-aarch64 -name win11"; }
 
-# The Parallels VM to use: $PI_WIN_PARALLELS_VM, else the first running one.
+# The Parallels VM to use: $PI_ACP_WIN_PARALLELS_VM, else the first running one.
 parallels_vm() {
 	command -v prlctl >/dev/null || return 0
 	prlctl list -a -f -j | python3 -c '
 import json, os, sys
-want = os.environ.get("PI_WIN_PARALLELS_VM")
+want = os.environ.get("PI_ACP_WIN_PARALLELS_VM")
 for vm in json.load(sys.stdin):
     if (want and vm["name"] == want) or (not want and vm["status"] == "running"):
         print(vm["name"]); break'
 }
 
 resolve_target() {
-	if [ -n "${PI_WIN_TARGET:-}" ]; then
-		TARGET=$PI_WIN_TARGET
+	if [ -n "${PI_ACP_WIN_TARGET:-}" ]; then
+		TARGET=$PI_ACP_WIN_TARGET
 	else
 		local found=()
 		qemu_running && found+=(qemu)
@@ -101,19 +101,19 @@ resolve_target() {
 		case ${#found[@]} in
 			1) TARGET=${found[0]} ;;
 			0) echo "No Windows VM is running: start $QEMU_DIR/run.sh or the Parallels VM." >&2; exit 1 ;;
-			*) echo "Both QEMU and Parallels are running: set PI_WIN_TARGET=qemu or PI_WIN_TARGET=parallels." >&2; exit 1 ;;
+			*) echo "Both QEMU and Parallels are running: set PI_ACP_WIN_TARGET=qemu or PI_ACP_WIN_TARGET=parallels." >&2; exit 1 ;;
 		esac
 	fi
 	case $TARGET in
 		qemu)
-			HOST=127.0.0.1 PORT=2222 USER_NAME=${PI_WIN_QEMU_USER:-$USER} ;;
+			HOST=127.0.0.1 PORT=2222 USER_NAME=${PI_ACP_WIN_QEMU_USER:-$USER} ;;
 		parallels)
 			PRL_VM=$(parallels_vm)
-			[ -n "$PRL_VM" ] || { echo "No Parallels VM found (PI_WIN_PARALLELS_VM=${PI_WIN_PARALLELS_VM:-})." >&2; exit 1; }
+			[ -n "$PRL_VM" ] || { echo "No Parallels VM found (PI_ACP_WIN_PARALLELS_VM=${PI_ACP_WIN_PARALLELS_VM:-})." >&2; exit 1; }
 			HOST=$(prlctl list -a -f -j | python3 -c "import json,sys; print(next(v['ip_configured'] for v in json.load(sys.stdin) if v['name'] == sys.argv[1]))" "$PRL_VM")
 			PORT=22
 			USER_NAME=$(cat "$STATE/parallels-user" 2>/dev/null || true) ;;
-		*) echo "Unknown PI_WIN_TARGET=$TARGET (qemu or parallels)." >&2; exit 1 ;;
+		*) echo "Unknown PI_ACP_WIN_TARGET=$TARGET (qemu or parallels)." >&2; exit 1 ;;
 	esac
 	SSH_OPTS=(-i "$KEY" -o IdentitiesOnly=yes -o UserKnownHostsFile="$STATE/known_hosts" -o StrictHostKeyChecking=accept-new
 		-o ConnectTimeout=5 -o ServerAliveInterval=15 -o LogLevel=ERROR)
@@ -332,17 +332,17 @@ C:\\Tools\\desktop-run.ps1 -Exe \$exe -Env 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENT
 Start-Sleep 2; Get-Process Pi | Select-Object Id, SessionId | Format-Table -AutoSize | Out-String"
 }
 
-# The UI tests launch the app themselves (PI_APP), in the desktop session, where windows and input exist; the package's
+# The UI tests launch the app themselves (PI_ACP_APP), in the desktop session, where windows and input exist; the package's
 # tests are package-test's.
 ui_test() {
 	build
-	run_ui_tests "TestCategory!=Package&TestCategory!=Update${1:+&($1)}" "('PI_APP=' + $EXE)"
+	run_ui_tests "TestCategory!=Package&TestCategory!=Update${1:+&($1)}" "('PI_ACP_APP=' + $EXE)"
 }
 
 # Builds the UI tests and runs those the filter $1 selects in the desktop session, with the environment $2 (a
 # comma-separated list of PowerShell expressions, each a NAME=value of desktop-run.ps1's -Env, after $ARCH; one with an
 # operator in parentheses), cut off after $3 seconds (default 900). The filter goes as data (Base64,
-# PI_TEST_FILTER_BASE64), never as PowerShell source. The tests take the lock over from this run when they start and
+# PI_ACP_TEST_FILTER_BASE64), never as PowerShell source. The tests take the lock over from this run when they start and
 # release it when they end (tools/lock.ps1), also when this command was cut off meanwhile; if they never start, this
 # run's exit releases it.
 run_ui_tests() {
@@ -351,7 +351,7 @@ run_ui_tests() {
 if (\$LASTEXITCODE) { exit \$LASTEXITCODE }"
 	ps "Set-Location '$REMOTE'; $ARCH
 \$run = '-NoProfile -ExecutionPolicy Bypass -File \"$REMOTE\\tools\\ui-test.ps1\" -DotNet \"$DOTNET\" -Platform ' + \$platform + ' -Lock \"$LOCK\" -RunId $LOCK_ID'
-\$environment = @('PI_TEST_FILTER_BASE64=$(printf '%s' "$1" | base64 | tr -d '\n')', $2)
+\$environment = @('PI_ACP_TEST_FILTER_BASE64=$(printf '%s' "$1" | base64 | tr -d '\n')', $2)
 C:\\Tools\\desktop-run.ps1 -Exe powershell.exe -Arguments \$run -WorkingDirectory '$REMOTE' -Env \$environment -Wait -TimeoutSec ${3:-900}
 exit \$LASTEXITCODE"
 }
@@ -550,7 +550,7 @@ package_test() {
 	[[ " $* " == *" --feed "* ]] || feed=(--feed "$TEST_FEED")
 	stop
 	package ${feed[@]+"${feed[@]}"} "$@"
-	run_ui_tests "TestCategory=Package" "'PI_BUNDLE=$BUNDLE', 'PI_FEED=$FEED'"
+	run_ui_tests "TestCategory=Package" "'PI_ACP_BUNDLE=$BUNDLE', 'PI_ACP_FEED=$FEED'"
 }
 
 # The update tests' packages (ERNDL-1388) in $UPDATE, of this VM's architecture: N-1 and N, whose feed is the tests'
@@ -762,13 +762,13 @@ case "$cmd" in
 	publish) check_rid "${1:-}"; lock publish; publish "${1:-}"; unlock ;;
 	package) lock package; package "$@"; install_package; unlock ;;
 	package-test) lock package-test; package_test "$@" ;;
-	update-test) lock update-test; update_packages; run_ui_tests "TestCategory=Update${1:+&($1)}" "'PI_UPDATE=$UPDATE'" 3600 ;;
+	update-test) lock update-test; update_packages; run_ui_tests "TestCategory=Update${1:+&($1)}" "'PI_ACP_UPDATE=$UPDATE'" 3600 ;;
 	measure) measure "${1:-}" "${2:-}" ;;
 	shot) shot "${1:-}" ;;
 	page-shot) tunnel; node "$HERE/cdp.mjs" "$DEVTOOLS_MAC" screenshot "${1:-/tmp/win11-page.png}" ;;
 	eval) [ -n "${1:-}" ] || { echo "usage: tools/vm eval '<js>'" >&2; exit 2; }; tunnel; node "$HERE/cdp.mjs" "$DEVTOOLS_MAC" eval "$1" ;;
 	input) sync; ps "$ARCH; \$exe = $EXE
-C:\\Tools\\desktop-run.ps1 -Exe powershell.exe -Arguments '-NoProfile -ExecutionPolicy Bypass -File $REMOTE\\tools\\input.ps1 $*' -Env ('PI_APP=' + \$exe) -Wait -TimeoutSec 60; exit \$LASTEXITCODE" ;;
+C:\\Tools\\desktop-run.ps1 -Exe powershell.exe -Arguments '-NoProfile -ExecutionPolicy Bypass -File $REMOTE\\tools\\input.ps1 $*' -Env ('PI_ACP_APP=' + \$exe) -Wait -TimeoutSec 60; exit \$LASTEXITCODE" ;;
 	trace) trace "${1:-10}" ;;
 	ps) ps "$1" ;;
 	ssh) exec "${SSH[@]}" ;;

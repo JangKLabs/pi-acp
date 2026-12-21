@@ -8,7 +8,7 @@ import { registerAgent } from "../src/extensions/acp/index.ts";
 import { acpV2 } from "../src/extensions/acp/v2.ts";
 import { createHarness, getAssistantTexts } from "./suite/harness.ts";
 
-const binary = process.env.PI_TEST_ROGER_SYNTH_BIN;
+const binary = process.env.PI_ACP_TEST_ROGER_SYNTH_BIN;
 const peer = fileURLToPath(new URL("./fixtures/acp-synth-v1-agent.mjs", import.meta.url));
 
 interface Trace {
@@ -56,7 +56,7 @@ describe.skipIf(!binary)("Pi and Roger's hook-attributed ACP1 HTTP-MCP bridge", 
 									{ wire_event: "PreToolUse", kind: "tool_before" },
 								],
 								overlay: {
-									env_key: "PI_HOOK_FIXTURE_HOME",
+									env_key: "PI_ACP_HOOK_FIXTURE_HOME",
 									base_dir: base,
 									config_rel_path: "hooks.json",
 									preserve_subdirs: [],

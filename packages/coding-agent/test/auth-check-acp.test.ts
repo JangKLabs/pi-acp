@@ -17,7 +17,7 @@ describe("auth check for keyless ACP routes", () => {
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 	it("recognizes a direct agent without opening it or returning stale credentials", async () => {
-		vi.stubEnv("PI_ACPX_AGENTS", JSON.stringify({ direct: { cwd: dir, command: ["not-a-program"] } }));
+		vi.stubEnv("PI_ACP_X_AGENTS", JSON.stringify({ direct: { cwd: dir, command: ["not-a-program"] } }));
 		const credentials = AuthStorage.inMemory({
 			ACPx: { type: "oauth", access: "old-token", refresh: "old-refresh", expires: 0 },
 		});

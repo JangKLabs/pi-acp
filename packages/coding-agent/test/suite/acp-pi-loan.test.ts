@@ -537,7 +537,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		const loanPeer = fileURLToPath(new URL("../fixtures/acp-pi-loan-agent.mjs", import.meta.url));
 		it.each([
 			{ variable: "PI_ACP_AGENTS", form: "stdio" },
-			{ variable: "PI_ACP2_AGENTS", form: "roger" },
+			{ variable: "PI_ACP_V2_AGENTS", form: "roger" },
 		])("lends tools from a $form endpoint named in $variable", async ({ variable, form }) => {
 			// The fixture writes its wire file next to the path it is given; read it back by the same name.
 			const dir = mkdtempSync(join(tmpdir(), "pi-acp-env-loan-"));
@@ -551,12 +551,12 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 							: { cwd: dir, peer: "local", piTools: ["write"] },
 				}),
 			);
-			vi.stubEnv("PI_LOAN_FIXTURE", loanPeer);
-			vi.stubEnv("PI_LOAN_NODE", process.execPath);
+			vi.stubEnv("PI_ACP_LOAN_FIXTURE", loanPeer);
+			vi.stubEnv("PI_ACP_LOAN_NODE", process.execPath);
 			writeFileSync(
 				join(dir, "roger"),
 				`#!/bin/sh
-[ "$1 $2 $3" = "acp connect --local" ] && exec "$PI_LOAN_NODE" "$PI_LOAN_FIXTURE" "${wire}"
+[ "$1 $2 $3" = "acp connect --local" ] && exec "$PI_ACP_LOAN_NODE" "$PI_ACP_LOAN_FIXTURE" "${wire}"
 exit 1
 `,
 				{ mode: 0o755 },
@@ -591,7 +591,7 @@ exit 1
 			const dir = mkdtempSync(join(tmpdir(), "pi-acp-env-loan-"));
 			const wire = join(dir, "wire");
 			vi.stubEnv(
-				"PI_ACP2_AGENTS",
+				"PI_ACP_V2_AGENTS",
 				JSON.stringify({ plain: { cwd: dir, command: [process.execPath, loanPeer, wire], ...options } }),
 			);
 			const harness = await createHarness({
@@ -613,7 +613,7 @@ exit 1
 		});
 
 		it.each(["ACPx", "acpx", "acp"])(
-			"lets PI_ACPX_AGENTS win for the %s launch and keeps other agents",
+			"lets PI_ACP_X_AGENTS win for the %s launch and keeps other agents",
 			async (provider) => {
 				const dir = mkdtempSync(join(tmpdir(), "pi-acp-env-alias-"));
 				vi.stubEnv(
@@ -624,14 +624,14 @@ exit 1
 					}),
 				);
 				vi.stubEnv(
-					"PI_ACP2_AGENTS",
+					"PI_ACP_V2_AGENTS",
 					JSON.stringify({
 						second: { cwd: dir, command: [process.execPath, loanPeer, join(dir, "second.wire")] },
 						shared: { cwd: dir, command: [join(dir, "wrong-acp2-launch")] },
 					}),
 				);
 				vi.stubEnv(
-					"PI_ACPX_AGENTS",
+					"PI_ACP_X_AGENTS",
 					JSON.stringify({
 						shared: {
 							cwd: dir,
