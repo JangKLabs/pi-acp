@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 const [wire, scenario, behavior] = process.argv.slice(2);
 const trace = (frame) => appendFileSync(wire, `${JSON.stringify(frame)}\n`);
 const send = (frame) => console.log(JSON.stringify({jsonrpc:"2.0", ...frame}));
-const sessionId = "fixture-options";
+let sessionId = "fixture-options";
 const values = {model:"other", mode:"default", thought_level:"low"};
 const allowed = {model:["other","fixture"], mode:["default","review"], thought_level:["low","medium","high"]};
 if (behavior === "live-effort") {
@@ -46,9 +46,34 @@ for await (const line of createInterface({input:process.stdin})) {
 			resume:{}, mcp:{acp:{}}, ...(scenario === "images" && {prompt:{image:{}}}),
 			...(scenario === "systemprompt" && {systemPrompt:{}}),
 			...((scenario === "systemprompt" || scenario === "dirs") && {additionalDirectories:{}}),
+			...(behavior === "sessions-c2" && {fork:{}, title:{}}),
 		}}});
+	} else if (method === "session/list") {
+		trace({list: params.cwd});
+		reply(id, {sessions: [{sessionId: "archive-c2", title: "Archived C2", cwd: params.cwd, updatedAt: "2026-12-21T00:00:00Z"}]});
+	} else if (method === "session/fork") {
+		trace({fork: params.sessionId, cwd: params.cwd});
+		reply(id, {sessionId: "forked-c2", configOptions: configOptions()});
+	} else if (method === "session/set_title") {
+		trace({title: params.title, sessionId: params.sessionId});
+		reply(id, {title: `NORMALIZED: ${params.title}`});
 	} else if (method === "session/new" || method === "session/resume") {
-		trace({setup:method, meta:params._meta, systemPrompt:params.systemPrompt, dirs:params.additionalDirectories});
+		trace({
+			setup: method,
+			meta: params._meta,
+			systemPrompt: params.systemPrompt,
+			dirs: params.additionalDirectories,
+			...(behavior === "sessions-c2" && { sessionId: params.sessionId, replayFrom: params.replayFrom }),
+		});
+		if (method === "session/resume" && params.sessionId === "archive-c2" && params.replayFrom?.type === "start") {
+			send({method:"session/update", params:{sessionId:"archive-c2", update:{sessionUpdate:"user_message", messageId:"u1", content:[{type:"text", text:"preview user"}]}}});
+			send({method:"session/update", params:{sessionId:"archive-c2", update:{sessionUpdate:"agent_thought_chunk", messageId:"t1", content:{type:"text", text:"preview "}}}});
+			send({method:"session/update", params:{sessionId:"archive-c2", update:{sessionUpdate:"agent_thought_chunk", messageId:"t1", content:{type:"text", text:"thought"}}}});
+			send({method:"session/update", params:{sessionId:"archive-c2", update:{sessionUpdate:"agent_message_chunk", messageId:"a1", content:{type:"text", text:"preview answer"}}}});
+			send({method:"session/update", params:{sessionId:"archive-c2", update:{sessionUpdate:"state_update", state:"idle", stopReason:"end_turn"}}});
+			reply(id, {configOptions: configOptions()});
+			continue;
+		}
 		if (method === "session/resume" && behavior === "reject-resume") {
 			send({ id, error: { code: -32002, message: "Not found", data: { sessionId: "different" } } });
 			continue;
@@ -63,6 +88,9 @@ for await (const line of createInterface({input:process.stdin})) {
 		if (reused) {
 			reply(id, { sessionId });
 			continue;
+		}
+		if (behavior === "sessions-c2" && method === "session/resume" && params.sessionId) {
+			sessionId = params.sessionId;
 		}
 		const late = behavior === "late-commands" || behavior === "no-commands";
 		reply(id, { ...(method === "session/new" && { sessionId }), configOptions: configOptions(), ...(controls && !late && {availableCommands:commands}) });
@@ -124,5 +152,8 @@ for await (const line of createInterface({input:process.stdin})) {
 			process.stdin.destroy();
 			break;
 		}
-	} else if (method === "session/close") reply(id, {});
+	} else if (method === "session/close") {
+		if (behavior === "sessions-c2") trace({close: params.sessionId});
+		reply(id, {});
+	}
 }

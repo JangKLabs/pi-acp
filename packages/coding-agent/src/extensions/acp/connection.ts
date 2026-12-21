@@ -90,11 +90,32 @@ export interface AcpTarget extends Pick<Launch, "cwd" | "mcp" | "mcpOverAcp" | "
 	ephemeral?: boolean;
 }
 
+export interface DonorSessionSummary {
+	sessionId: string;
+	title?: string | null;
+	cwd?: string | null;
+	updatedAt?: string | null;
+}
+
+export interface PreviewBlock {
+	role: "User" | "Thought" | "Agent";
+	id?: string;
+	text: string;
+}
+
+export interface DonorCaps {
+	list: boolean;
+	fork: boolean;
+	title: boolean;
+}
+
 interface AcpClient {
 	readonly signal: AbortSignal;
 	readonly closed: Promise<void>;
 	close(error?: unknown): void;
 	start(target: AcpTarget, options: SendRequestOptions): Promise<AcpSession>;
+	listSessions?(cwd: string, options: SendRequestOptions): Promise<DonorSessionSummary[]>;
+	previewSession?(sessionId: string, cwd: string, options: SendRequestOptions): Promise<PreviewBlock[]>;
 }
 
 interface AcpSession {
@@ -104,8 +125,11 @@ interface AcpSession {
 	readonly selectors?: AcpSessionSelectors;
 	readonly commands?: readonly AvailableCommand[];
 	readonly firstCommands?: Promise<void>;
+	readonly donorCaps?: DonorCaps;
 	steer?(text: string, record: () => Promise<void>): Promise<void>;
 	cancelTool?(key: string): Promise<void>;
+	forkSession?(cwd: string, options: SendRequestOptions): Promise<{ sessionId: string }>;
+	setDonorTitle?(title: string, options: SendRequestOptions): Promise<string | undefined>;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
 	configure?(options: SendRequestOptions, thinkingLevel?: ModelThinkingLevel): Promise<void>;
 	prompt(
@@ -171,6 +195,7 @@ export class AcpConnection {
 	private readonly loan?: PiToolLoan;
 	private session?: AcpSession;
 	private pending?: Promise<unknown>;
+	private titleSync?: Promise<void>;
 	private selectedModel?: string;
 	private closed = false;
 	readonly ready: Promise<AcpSession>;
@@ -220,8 +245,48 @@ export class AcpConnection {
 		return this.closed || this.client.signal.aborted;
 	}
 
+	get isBusy(): boolean {
+		return this.pending !== undefined;
+	}
+
 	get resumableId(): string | undefined {
 		return this.session?.resumableId;
+	}
+
+	async forkSession(cwd: string, signal?: AbortSignal): Promise<{ sessionId: string }> {
+		if (this.disconnected) throw new Error("No active ACPx session");
+		const session = await raceWithAbortSignal(this.ready, signal);
+		if (this.pending) throw new Error("The previous ACP request is still settling");
+		if (!session.donorCaps?.fork || !session.forkSession) {
+			throw new Error("ACPv2 agent does not support session/fork");
+		}
+		const forking = session.forkSession(cwd, setupOptions(signal));
+		this.pending = forking;
+		try {
+			return await forking;
+		} finally {
+			if (this.pending === forking) this.pending = undefined;
+		}
+	}
+
+	async setDonorTitle(title: string, signal?: AbortSignal): Promise<string | undefined> {
+		if (this.disconnected) return undefined;
+		const session = await raceWithAbortSignal(this.ready, signal);
+		if (this.disconnected || !session.donorCaps?.title || !session.setDonorTitle) return undefined;
+		const previous = this.titleSync;
+		let stored: string | undefined;
+		const run = (async () => {
+			await previous?.catch(() => {});
+			if (this.disconnected) return;
+			stored = await session.setDonorTitle!(title, setupOptions(signal));
+		})();
+		this.titleSync = run;
+		try {
+			await run;
+			return stored;
+		} finally {
+			if (this.titleSync === run) this.titleSync = undefined;
+		}
 	}
 
 	async selectModel(id?: string, signal?: AbortSignal): Promise<void> {
@@ -259,6 +324,7 @@ export class AcpConnection {
 	): Promise<void> {
 		this.checkpoint = undefined;
 		const session = await raceWithAbortSignal(this.ready, signal);
+		await this.titleSync?.catch(() => {});
 		signal?.throwIfAborted();
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
 		if (!session.imagePrompts && prompt.some((block) => block.type === "image"))
@@ -377,8 +443,35 @@ export class AcpConnection {
 		}
 	}
 
+	/** Browse and preview donor sessions on an independent, unmanaged connection without closing or claiming them. */
+	static async inspectDonorSessions<T>(
+		family: AcpFamily,
+		launch: Launch,
+		fn: (inspector: {
+			listSessions: (cwd: string, signal?: AbortSignal) => Promise<DonorSessionSummary[]>;
+			previewSession: (sessionId: string, cwd: string, signal?: AbortSignal) => Promise<PreviewBlock[]>;
+		}) => Promise<T>,
+	): Promise<T> {
+		const temporary = connect(family, launch);
+		try {
+			const { client } = temporary;
+			if (!client.listSessions || !client.previewSession) {
+				throw new Error("Session listing is not supported on this ACP route");
+			}
+			const listFn = client.listSessions.bind(client);
+			const previewFn = client.previewSession.bind(client);
+			return await fn({
+				listSessions: (cwd, signal) => listFn(cwd, setupOptions(signal)),
+				previewSession: (sessionId, cwd, signal) => previewFn(sessionId, cwd, setupOptions(signal)),
+			});
+		} finally {
+			await temporary.close();
+		}
+	}
+
 	async close(): Promise<void> {
 		if (this.closed) return;
+		await this.titleSync?.catch(() => {});
 		this.closed = true;
 		this.elicitation?.close();
 		try {

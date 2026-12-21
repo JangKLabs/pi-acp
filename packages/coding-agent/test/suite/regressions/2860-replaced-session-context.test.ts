@@ -221,6 +221,7 @@ describe("regression #2860: replaced session callbacks", () => {
 						await ctx.fork(leafId, {
 							position: "at",
 							withSession: async (replacedCtx) => {
+								replacedCtx.appendEntry("fork-marker", { forked: true });
 								await replacedCtx.sendUserMessage("fork callback message");
 							},
 						});
@@ -232,6 +233,12 @@ describe("regression #2860: replaced session callbacks", () => {
 
 		await runtime.session.prompt("seed");
 		await runtime.session.prompt("/fork-it");
+
+		expect(
+			runtime.session.sessionManager
+				.getEntries()
+				.some((entry) => entry.type === "custom" && entry.customType === "fork-marker"),
+		).toBe(true);
 
 		expect(
 			runtime.session.messages

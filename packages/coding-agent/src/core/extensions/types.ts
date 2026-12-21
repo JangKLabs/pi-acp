@@ -485,6 +485,8 @@ export interface ReplacedSessionContext extends ExtensionCommandContext {
 		content: string | (TextContent | ImageContent)[],
 		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
 	): Promise<void>;
+
+	appendEntry<T = unknown>(customType: string, data?: T): void;
 }
 
 // ============================================================================

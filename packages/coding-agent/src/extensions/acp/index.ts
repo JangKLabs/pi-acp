@@ -16,7 +16,7 @@ import type { ReadonlySessionManager } from "../../core/session-manager.ts";
 import type { VirtualModelDefinition } from "../../core/virtual-models.ts";
 import { AcpConnection, type AcpFamily, type AcpPrompt, type Launch, type ModelCapabilities } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
-import { type ActiveRoute, registerLiveControls, syncEffort } from "./live-controls.ts";
+import { type ActiveRoute, type DonorRouteControl, registerLiveControls, syncEffort } from "./live-controls.ts";
 import { AcpNativePermissions } from "./native-permissions.ts";
 import { DEFAULT_LENT_TOOLS, PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
@@ -38,6 +38,11 @@ export default function acp(pi: ExtensionAPI): void {
 			if (model && (!live?.active || live.connection.disconnected) && ctx.isIdle() && !ctx.hasPendingMessages()) {
 				await selectedRoutes.get(ctx.sessionManager)?.get(`${model.provider}/${model.id}`)?.(ctx);
 			}
+		},
+		(ctx) => {
+			const model = ctx.model;
+			if (!model) return undefined;
+			return selectedControls.get(ctx.sessionManager)?.get(`${model.provider}/${model.id}`);
 		},
 	);
 	const cancel = {
@@ -140,8 +145,11 @@ const endpoints = new WeakMap<ReadonlySessionManager, LiveEndpoint>();
 // A picker refresh can replace a registration without a model_select event.
 // Resolve by ID in the selecting extension's current registrations, not a stale closure.
 type Routes = Map<string, (ctx: ExtensionContext) => Promise<void>>;
+type Controls = Map<string, DonorRouteControl>;
 const registrations = new WeakMap<ExtensionAPI, Routes>();
+const controlRegistrations = new WeakMap<ExtensionAPI, Controls>();
 const selectedRoutes = new WeakMap<ReadonlySessionManager, Routes>();
+const selectedControls = new WeakMap<ReadonlySessionManager, Controls>();
 const navigated = new WeakSet<ReadonlySessionManager>();
 // A selector can appear only after choosing a model. Keep deliberate choices across
 // that first setup, a picker refresh and transport replacement, not across Pi sessions.
@@ -322,6 +330,29 @@ export function registerAgent(
 			navigated.add(manager);
 			return close();
 		});
+		const offInfo = pi.on("session_info_changed", async ({ name: title }, infoCtx) => {
+			if (infoCtx.sessionManager !== manager || !title) return;
+			if (infoCtx.model?.provider !== family.provider || infoCtx.model.id !== id) return;
+			if (endpoints.get(manager) !== live || live.connection.disconnected) return;
+			try {
+				const stored = await live.connection.setDonorTitle(title);
+				if (stored !== undefined && stored !== title && endpoints.get(manager) === live && infoCtx.hasUI) {
+					infoCtx.ui.notify(
+						replaceControlCharacters(`ACPx agent normalized session title to "${stored}"`),
+						"warning",
+					);
+				}
+			} catch (error) {
+				if (endpoints.get(manager) === live && infoCtx.hasUI) {
+					infoCtx.ui.notify(
+						replaceControlCharacters(
+							`ACPx title sync failed: ${error instanceof Error ? error.message : String(error)}`,
+						),
+						"warning",
+					);
+				}
+			}
+		});
 		const offCleanup = registerSessionResourceCleanup((disposed) => {
 			if (disposed === undefined || disposed === local) void close();
 		});
@@ -336,6 +367,7 @@ export function registerAgent(
 			offAgentEnd?.();
 			offModel?.();
 			offTree();
+			offInfo();
 			offCleanup();
 			return connection.close();
 		}
@@ -363,10 +395,75 @@ export function registerAgent(
 		return selectors;
 	}
 	const routes = registrations.get(pi) ?? new Map<string, typeof connectSelected>();
+	const controls = controlRegistrations.get(pi) ?? new Map<string, DonorRouteControl>();
 	const routeId = `${family.provider}/${id}`;
+	const routeControl: DonorRouteControl = {
+		async browseSessions(ctx, requestedSessionId) {
+			const plainLaunch: Launch = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+			await AcpConnection.inspectDonorSessions(family, plainLaunch, async ({ listSessions, previewSession }) => {
+				let targetId = requestedSessionId;
+				if (!targetId) {
+					const listed = await listSessions(plainLaunch.cwd);
+					if (!listed.length) {
+						ctx.ui.notify("No ACPx sessions found for this workspace", "info");
+						return;
+					}
+					const rows = listed.map((entry) => {
+						const title = entry.title ? replaceControlCharacters(entry.title) : undefined;
+						const sid = replaceControlCharacters(entry.sessionId);
+						const head = title && title !== sid ? `${title} (${sid})` : sid;
+						const when = entry.updatedAt ? ` · ${replaceControlCharacters(String(entry.updatedAt))}` : "";
+						return `${head}${when}`;
+					});
+					const selected = await ctx.ui.select("ACPx sessions", rows);
+					if (selected === undefined || !ctx.isIdle() || ctx.hasPendingMessages()) return;
+					const index = rows.indexOf(selected);
+					if (index < 0 || index !== rows.lastIndexOf(selected)) return;
+					targetId = listed[index]!.sessionId;
+				}
+				const blocks = await previewSession(targetId, plainLaunch.cwd);
+				const formatted = blocks.length
+					? blocks.map((block) => `[${block.role}]\n${replaceControlCharacters(block.text)}`).join("\n\n")
+					: "(empty session transcript)";
+				ctx.ui.notify(formatted, "info");
+			});
+		},
+		async bindFork(ctx, leafId, forkedRemoteId) {
+			await ctx.fork(leafId, {
+				position: "at",
+				withSession: async (nextCtx) => {
+					const primary = primaryLaunch(nextCtx);
+					const route = routeKey(family, id, primary);
+					const endpoint = endpointKey(family, id, primary);
+					const newLocal = nextCtx.sessionManager.getSessionId();
+					nextCtx.appendEntry(ACP_SESSION, {
+						local: newLocal,
+						route,
+						endpoint,
+						remote: forkedRemoteId,
+					});
+					new AcpSessionLedger().record(
+						{
+							localSessionId: newLocal,
+							sessionFile: nextCtx.sessionManager.getSessionFile() ?? null,
+							provider: family.provider,
+							modelId: id,
+							route,
+							endpoint,
+							remoteSessionId: forkedRemoteId,
+							cwd: primary.cwd,
+						},
+						"settled",
+					);
+				},
+			});
+		},
+	};
 	if (family.connect === acpV2.connect) {
 		registrations.set(pi, routes);
 		routes.set(routeId, connectSelected);
+		controlRegistrations.set(pi, controls);
+		controls.set(routeId, routeControl);
 	}
 	async function connectSelected(ctx: ExtensionContext) {
 		if (ctx.model?.provider !== family.provider || ctx.model.id !== id) return;
@@ -389,12 +486,17 @@ export function registerAgent(
 		}
 	}
 	const offStart = pi.on("session_start", (_event, ctx) => {
-		if (family.connect === acpV2.connect && ctx.model?.provider === family.provider && ctx.model.id === id)
+		if (family.connect === acpV2.connect && ctx.model?.provider === family.provider && ctx.model.id === id) {
 			selectedRoutes.set(ctx.sessionManager, routes);
+			selectedControls.set(ctx.sessionManager, controls);
+		}
 	});
 	const offSelect = pi.on("model_select", async ({ model, source }, ctx) => {
 		if (model.provider !== family.provider || model.id !== id) return;
-		if (family.connect === acpV2.connect) selectedRoutes.set(ctx.sessionManager, routes);
+		if (family.connect === acpV2.connect) {
+			selectedRoutes.set(ctx.sessionManager, routes);
+			selectedControls.set(ctx.sessionManager, controls);
+		}
 		if (source === "restore" || (launch.start !== "select" && !endpoints.has(ctx.sessionManager))) return;
 		await connectSelected(ctx);
 	});
@@ -671,6 +773,7 @@ export function registerAgent(
 	});
 	return () => {
 		if (routes.get(routeId) === connectSelected) routes.delete(routeId);
+		if (controls.get(routeId) === routeControl) controls.delete(routeId);
 		offStart();
 		offSelect();
 		pi.unregisterVirtualModel(family.provider, id);

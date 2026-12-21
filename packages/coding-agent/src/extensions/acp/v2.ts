@@ -20,7 +20,7 @@ import {
 
 import { VERSION } from "../../config.ts";
 import type { ExtensionUIContext } from "../../core/extensions/types.ts";
-import type { AcpFamily, AcpPrompt, AcpTarget, LateAnswer } from "./connection.ts";
+import type { AcpFamily, AcpPrompt, AcpTarget, DonorSessionSummary, LateAnswer, PreviewBlock } from "./connection.ts";
 import { sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpNativePermissions } from "./native-permissions.ts";
@@ -45,6 +45,7 @@ export const acpV2: AcpFamily = {
 		let initialized: InitializeResponse | undefined;
 		let summary: SessionReader | undefined;
 		let summarizing = false;
+		let preview: { sessionId: string; receive: (event: SessionUpdate) => void } | undefined;
 		const provider = new McpOverAcpProvider();
 		let reader: SessionReader | undefined;
 		let notify: ((message: string) => void) | undefined;
@@ -65,7 +66,8 @@ export const acpV2: AcpFamily = {
 				return reader?.reviewPermission(params, signal) ?? { outcome: { outcome: "cancelled" } };
 			})
 			.onNotification("session/update", ({ params }) => {
-				if (summary?.sessionId === params.sessionId) summary.receive(params.update);
+				if (preview?.sessionId === params.sessionId) preview.receive(params.update);
+				else if (summary?.sessionId === params.sessionId) summary.receive(params.update);
 				else if (reader?.sessionId === params.sessionId) reader.receive(params.update);
 				else if (reader) reader.receiveChild(params);
 				else if (SessionUpdate.isUsageUpdate(params.update)) {
@@ -102,6 +104,7 @@ export const acpV2: AcpFamily = {
 			// The prompt receipt may have arrived before EOF, leaving no pending RPC to reject.
 			reader?.stop();
 			summary?.stop();
+			preview = undefined;
 			primary = undefined;
 			opening = undefined;
 			setupUsage.clear();
@@ -110,12 +113,77 @@ export const acpV2: AcpFamily = {
 		};
 		void connection.closed.then(stop);
 		const { agent } = connection;
+		const ensureInitialized = async (options: Parameters<ReturnType<AcpFamily["connect"]>["start"]>[1]) => {
+			initialized ??= await agent.request(
+				"initialize",
+				{
+					protocolVersion: PROTOCOL_VERSION,
+					info: { name: "pi", version: VERSION },
+					capabilities: {
+						...elicitation?.capabilities,
+						_meta: { [STEERING]: STEERING_VERSION },
+					},
+				},
+				options,
+			);
+			if (initialized.protocolVersion !== PROTOCOL_VERSION) {
+				throw new Error("The peer does not support ACPv2");
+			}
+			return initialized;
+		};
 		return {
 			signal: connection.signal,
 			closed: connection.closed,
 			close: (error) => {
 				stop();
 				connection.close(error);
+			},
+			async listSessions(cwd, options) {
+				const init = await ensureInitialized(options);
+				if (init.capabilities?._meta?.["roger.managed"]) {
+					throw new Error("ACP session listing requires an independent, unmanaged Roger launch");
+				}
+				const sessions: DonorSessionSummary[] = [];
+				let cursor: string | undefined;
+				for (let page = 0; page < 10; page++) {
+					const reply = await agent.request("session/list", { cwd, ...(cursor ? { cursor } : {}) }, options);
+					for (const item of reply.sessions ?? []) {
+						sessions.push({
+							sessionId: item.sessionId,
+							title: item.title,
+							cwd: item.cwd,
+							updatedAt: item.updatedAt,
+						});
+					}
+					if (!reply.nextCursor) break;
+					cursor = reply.nextCursor;
+				}
+				return sessions;
+			},
+			async previewSession(targetSessionId, cwd, options) {
+				const init = await ensureInitialized(options);
+				if (init.capabilities?._meta?.["roger.managed"]) {
+					throw new Error("ACP session preview requires an independent, unmanaged Roger launch");
+				}
+				const collector = createPreviewCollector();
+				preview = { sessionId: targetSessionId, receive: collector.receive };
+				summarizing = true;
+				try {
+					await agent.request(
+						"session/resume",
+						{
+							sessionId: targetSessionId,
+							cwd,
+							mcpServers: [],
+							replayFrom: { type: "start" },
+						},
+						options,
+					);
+					return collector.finish();
+				} finally {
+					preview = undefined;
+					summarizing = false;
+				}
 			},
 			async start(target, options) {
 				const { cwd, resumeId } = target;
@@ -124,20 +192,7 @@ export const acpV2: AcpFamily = {
 					notify = target.notify;
 					statuses = new ConnectionProjections(target.ui, notify);
 				}
-				initialized ??= await agent.request(
-					"initialize",
-					{
-						protocolVersion: PROTOCOL_VERSION,
-						info: { name: "pi", version: VERSION },
-						capabilities: {
-							...elicitation?.capabilities,
-							_meta: { [STEERING]: STEERING_VERSION },
-						},
-					},
-					options,
-				);
-				const result = initialized;
-				if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error("The peer does not support ACPv2");
+				const result = await ensureInitialized(options);
 				// A manual managed command may attach to an existing binding, where session/new
 				// means reattach. Only an independent launch may receive summary input.
 				if (target.ephemeral && result.capabilities?._meta?.["roger.managed"])
@@ -249,11 +304,37 @@ export const acpV2: AcpFamily = {
 						if (session.availableCommands) active.setCommands(session.availableCommands);
 						opening = undefined;
 					}
+					const donorCaps = {
+						list: true,
+						fork: !!sessionCaps.fork,
+						title: !!sessionCaps.title,
+					};
 					return {
 						resumed: session.resumed,
 						resumableId: id,
 						selectors,
+						donorCaps,
 						firstCommands: active.firstCommands.promise,
+						forkSession: donorCaps.fork
+							? async (forkCwd, forkOptions) => {
+									const forked = await agent.request(
+										"session/fork",
+										{ sessionId: active.sessionId, cwd: forkCwd, mcpServers: [] },
+										forkOptions,
+									);
+									return { sessionId: forked.sessionId };
+								}
+							: undefined,
+						setDonorTitle: donorCaps.title
+							? async (title, titleOptions) => {
+									const reply = await agent.request(
+										"session/set_title",
+										{ sessionId: active.sessionId, title },
+										titleOptions,
+									);
+									return reply.title ?? title;
+								}
+							: undefined,
 						steer:
 							!target.ephemeral && !lending && sessionCaps._meta?.[STEERING] === STEERING_VERSION
 								? (text, record) => active.steer(text, record)
@@ -609,4 +690,90 @@ function update(response: AcpResponse, event: SessionUpdate): void {
 				.join("") ?? "";
 		response.write(event.messageId, kind, value, "replace");
 	}
+}
+
+const MAX_PREVIEW_BLOCKS = 512;
+const MAX_PREVIEW_CHARS = 256 * 1024;
+
+function createPreviewCollector() {
+	const blocks: PreviewBlock[] = [];
+	let totalChars = 0;
+	let truncated = false;
+
+	const record = (role: PreviewBlock["role"], id: string | undefined, text: string, mode: "append" | "replace") => {
+		if (!text || truncated) return;
+		const last = blocks.at(-1);
+		const sameBlock =
+			last && last.role === role && ((id !== undefined && last.id === id) || (!id && mode === "append"));
+		if (sameBlock) {
+			if (mode === "replace") {
+				totalChars += text.length - last.text.length;
+				last.text = text;
+			} else {
+				const room = MAX_PREVIEW_CHARS - totalChars;
+				if (room <= 0) {
+					truncated = true;
+					last.text += "\n…[preview truncated]";
+					return;
+				}
+				const slice = text.slice(0, room);
+				last.text += slice;
+				totalChars += slice.length;
+				if (slice.length < text.length) {
+					truncated = true;
+					last.text += "\n…[preview truncated]";
+				}
+			}
+			return;
+		}
+		if (blocks.length >= MAX_PREVIEW_BLOCKS || totalChars >= MAX_PREVIEW_CHARS) {
+			truncated = true;
+			if (last) last.text += "\n…[preview truncated]";
+			return;
+		}
+		const slice = text.slice(0, MAX_PREVIEW_CHARS - totalChars);
+		totalChars += slice.length;
+		blocks.push({
+			role,
+			id,
+			text: slice.length < text.length ? `${slice}\n…[preview truncated]` : slice,
+		});
+		if (slice.length < text.length) truncated = true;
+	};
+
+	return {
+		receive(event: SessionUpdate) {
+			if (SessionUpdate.isUserMessage(event)) {
+				const value =
+					event.content
+						?.filter(ContentBlock.isText)
+						.map((c) => c.text)
+						.join("") ?? "";
+				record("User", event.messageId, value, "replace");
+			} else if (SessionUpdate.isUserMessageChunk(event)) {
+				if (ContentBlock.isText(event.content)) record("User", event.messageId, event.content.text, "append");
+			} else if (SessionUpdate.isAgentThought(event)) {
+				const value =
+					event.content
+						?.filter(ContentBlock.isText)
+						.map((c) => c.text)
+						.join("") ?? "";
+				record("Thought", event.messageId, value, "replace");
+			} else if (SessionUpdate.isAgentThoughtChunk(event)) {
+				if (ContentBlock.isText(event.content)) record("Thought", event.messageId, event.content.text, "append");
+			} else if (SessionUpdate.isAgentMessage(event)) {
+				const value =
+					event.content
+						?.filter(ContentBlock.isText)
+						.map((c) => c.text)
+						.join("") ?? "";
+				record("Agent", event.messageId, value, "replace");
+			} else if (SessionUpdate.isAgentMessageChunk(event)) {
+				if (ContentBlock.isText(event.content)) record("Agent", event.messageId, event.content.text, "append");
+			}
+		},
+		finish() {
+			return blocks;
+		},
+	};
 }

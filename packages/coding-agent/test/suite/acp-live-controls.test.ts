@@ -3,6 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { createAgentSessionRuntime } from "../../src/core/agent-session-runtime.ts";
+import { createAgentSessionFromServices, createAgentSessionServices } from "../../src/core/agent-session-services.ts";
+import { SessionManager } from "../../src/core/session-manager.ts";
 import acp, { registerAgent } from "../../src/extensions/acp/index.ts";
 import { acpV2 } from "../../src/extensions/acp/v2.ts";
 import { createHarness, createTestUiContext, getAssistantTexts } from "./harness.ts";
@@ -43,7 +46,7 @@ async function start(pinned = false, lazy = false, behavior = "") {
 			setStatus: (key, text) => statuses.set(key, text),
 			select: async (_title, rows) => {
 				menus.push(rows);
-				return rows.find((row) => row.includes("review"));
+				return rows.find((row) => row.includes("review") || row.includes("archive-c2"));
 			},
 			setEditorText: (text) => drafts.push(text),
 		}),
@@ -376,6 +379,115 @@ describe("Live ACPx controls", () => {
 			expect(f.trace().slice(2)).toEqual([{ prompt: "/review release notes" }, { prompt: "/compact" }]);
 		} finally {
 			await f.close();
+		}
+	});
+
+	it("previews donor sessions without closing them and syncs normalized titles to the active session", async () => {
+		const f = await start(false, false, "sessions-c2");
+		try {
+			await f.session.prompt("seed");
+			const messageCount = f.session.messages.length;
+			await f.session.prompt("/acpx-sessions");
+			expect(f.menus.at(-1)?.[0]).toContain("Archived C2 (archive-c2)");
+			expect(f.notices.at(-1)).toBe("[User]\npreview user\n\n[Thought]\npreview thought\n\n[Agent]\npreview answer");
+			expect(f.session.messages).toHaveLength(messageCount);
+			expect(f.trace().some((frame) => frame.close === "archive-c2")).toBe(false);
+
+			f.session.setSessionName("My Feature");
+			await vi.waitFor(() =>
+				expect(f.notices.at(-1)).toBe('ACPx agent normalized session title to "NORMALIZED: My Feature"'),
+			);
+			expect(f.session.sessionManager.getSessionName()).toBe("My Feature");
+			expect(f.trace().filter((frame) => frame.title)).toEqual([
+				{ title: "My Feature", sessionId: "fixture-options" },
+			]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("binds native /acpx-fork across real session replacement without replaying prior history", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "acp-fork-"));
+		const wire = join(dir, "wire");
+		const createRuntime: Parameters<typeof createAgentSessionRuntime>[0] = async ({
+			cwd,
+			agentDir,
+			sessionManager,
+			sessionStartEvent,
+		}) => {
+			const services = await createAgentSessionServices({
+				cwd,
+				agentDir,
+				resourceLoaderOptions: {
+					extensionFactories: [
+						acp,
+						(pi) =>
+							registerAgent(pi, acpV2, "guest", {
+								command: process.execPath,
+								args: [peer, wire, "controls", "sessions-c2"],
+								cwd: dir,
+								start: "prompt",
+								modelId: "fixture",
+								piTools: [],
+							}),
+					],
+					noSkills: true,
+					noPromptTemplates: true,
+					noThemes: true,
+				},
+			});
+			return {
+				...(await createAgentSessionFromServices({
+					services,
+					sessionManager,
+					sessionStartEvent,
+				})),
+				services,
+				diagnostics: services.diagnostics,
+			};
+		};
+		const runtime = await createAgentSessionRuntime(createRuntime, {
+			cwd: dir,
+			agentDir: dir,
+			sessionManager: SessionManager.create(dir, dir),
+		});
+		const rebind = async () => {
+			const s = runtime.session;
+			await s.bindExtensions({
+				mode: "rpc",
+				uiContext: createTestUiContext(),
+				commandContextActions: {
+					waitForIdle: () => s.waitForIdle(),
+					newSession: (opts) => runtime.newSession(opts),
+					fork: async (entryId, opts) => ({ cancelled: (await runtime.fork(entryId, opts)).cancelled }),
+					navigateTree: async (id, opts) => ({ cancelled: (await s.navigateTree(id, opts)).cancelled }),
+					switchSession: (path, opts) => runtime.switchSession(path, opts),
+					reload: () => s.reload(),
+				},
+			});
+		};
+		runtime.setRebindSession(rebind);
+		await rebind();
+		try {
+			await runtime.session.setModel(runtime.session.modelRuntime.getModel("ACPx", "guest")!);
+			await runtime.session.prompt("seed");
+			const originalSessionId = runtime.session.sessionId;
+			await runtime.session.prompt("/acpx-fork");
+			expect(runtime.session.sessionId).not.toBe(originalSessionId);
+			await runtime.session.prompt("fresh");
+			const frames = readFileSync(wire, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			expect(frames.filter((f) => f.fork)).toEqual([{ fork: "fixture-options", cwd: dir }]);
+			expect(frames.filter((f) => f.setup)).toEqual([
+				{ setup: "session/new", sessionId: undefined, replayFrom: undefined },
+				{ setup: "session/resume", sessionId: "forked-c2", replayFrom: undefined },
+			]);
+			expect(frames.filter((f) => f.prompt)).toEqual([{ prompt: "seed" }, { prompt: "fresh" }]);
+		} finally {
+			await runtime.dispose();
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });

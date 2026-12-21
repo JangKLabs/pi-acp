@@ -2,7 +2,7 @@
 import { AvailableCommand, AvailableCommandInput } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { replaceControlCharacters } from "@earendil-works/pi-tui";
-import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "../../core/extensions/types.ts";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
 import type { AcpConnection, AcpSessionOptions } from "./connection.ts";
 import { unseenHistory, unsentUserCount } from "./resume.ts";
@@ -17,6 +17,11 @@ export interface ActiveRoute {
 	selectors?: AcpSessionSelectors;
 }
 
+export interface DonorRouteControl {
+	browseSessions(ctx: ExtensionCommandContext, requestedSessionId: string): Promise<void>;
+	bindFork(ctx: ExtensionCommandContext, leafId: string, forkedRemoteId: string): Promise<void>;
+}
+
 /** Reflect confirmed, representable choices without changing any sibling model's catalog. */
 export function syncEffort(pi: ExtensionAPI, selectors: AcpSessionSelectors) {
 	const chosen = selectors.liveThinking?.levels.find((level) => level === selectors.chosenEffort);
@@ -29,6 +34,7 @@ export function registerLiveControls(
 	pi: ExtensionAPI,
 	lookup: (ctx: ExtensionContext) => Live | undefined,
 	prepare: (ctx: ExtensionContext) => Promise<void>,
+	lookupControl?: (ctx: ExtensionContext) => DonorRouteControl | undefined,
 ) {
 	function current(ctx: ExtensionContext) {
 		const live = lookup(ctx);
@@ -40,6 +46,11 @@ export function registerLiveControls(
 		)
 			return;
 		return live;
+	}
+
+	function isBusy(ctx: ExtensionContext): boolean {
+		const live = lookup(ctx);
+		return !ctx.isIdle() || ctx.hasPendingMessages() || !!live?.connection.isBusy;
 	}
 
 	pi.registerCommand("acpx-options", {
@@ -159,6 +170,56 @@ export function registerLiveControls(
 			)
 				return ctx.ui.notify("Finish the conversation handoff with a normal prompt first", "warning");
 			pi.sendUserMessage(`/${text}`, { expandPromptTemplates: false });
+		},
+	});
+
+	pi.registerCommand("acpx-sessions", {
+		description: "List ACPx donor sessions and preview a read-only transcript without taking the active writer",
+		handler: async (args, ctx) => {
+			if (isBusy(ctx)) {
+				return ctx.ui.notify("ACPx session is busy; finish the active turn first", "warning");
+			}
+			const control = lookupControl?.(ctx);
+			if (!control) return ctx.ui.notify("Select an ACPx v2 route first", "warning");
+			try {
+				await control.browseSessions(ctx, args.trim());
+			} catch (error) {
+				ctx.ui.notify(replaceControlCharacters(error instanceof Error ? error.message : String(error)), "error");
+			}
+		},
+	});
+
+	pi.registerCommand("acpx-fork", {
+		description: "Fork the ACPx conversation natively when supported, or create a labelled local fork",
+		handler: async (_args, ctx) => {
+			if (isBusy(ctx)) {
+				return ctx.ui.notify("ACPx session is busy; finish the active turn first", "warning");
+			}
+			const control = lookupControl?.(ctx);
+			if (!control) return ctx.ui.notify("Select an ACPx v2 route first", "warning");
+			const leafId = ctx.sessionManager.getLeafId();
+			if (!leafId) return ctx.ui.notify("No conversation entries to fork", "warning");
+			const live = current(ctx);
+			const session = live && !live.connection.disconnected ? await live.connection.ready : undefined;
+			if (live && session?.donorCaps?.fork && session.forkSession) {
+				let forkedRemote: string;
+				try {
+					({ sessionId: forkedRemote } = await live.connection.forkSession(ctx.cwd));
+				} catch (error) {
+					ctx.ui.notify(replaceControlCharacters(error instanceof Error ? error.message : String(error)), "error");
+					return;
+				}
+				if (isBusy(ctx)) {
+					return ctx.ui.notify("ACPx session changed while forking; fork aborted", "warning");
+				}
+				await control.bindFork(ctx, leafId, forkedRemote);
+				return;
+			}
+			ctx.ui.notify(
+				"ACPx agent does not advertise session/fork; creating a local fork that starts a fresh donor session with retained history.",
+				"info",
+			);
+			await ctx.fork(leafId, { position: "at" });
 		},
 	});
 }

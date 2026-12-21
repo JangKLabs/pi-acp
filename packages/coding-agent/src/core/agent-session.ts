@@ -4820,6 +4820,13 @@ export class AgentSession {
 		) as ReplacedSessionContext;
 		context.sendMessage = (message, options) => this.sendCustomMessage(message, options);
 		context.sendUserMessage = (content, options) => this.sendUserMessage(content, options);
+		context.appendEntry = (customType, data) => {
+			const entryId = this.sessionManager.appendCustomEntry(customType, data);
+			const entry = this.sessionManager.getEntry(entryId);
+			if (entry) {
+				this._emit({ type: "entry_appended", entry });
+			}
+		};
 		return context;
 	}
 
