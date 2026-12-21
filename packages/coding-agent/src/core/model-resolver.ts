@@ -13,6 +13,7 @@ import {
 import { minimatch } from "minimatch";
 import { isValidThinkingLevel } from "../cli/args.ts";
 import { DEFAULT_THINKING_LEVEL } from "./defaults.ts";
+import { getModelProviderLabel } from "./model-display.ts";
 import type { ModelRuntime } from "./model-runtime.ts";
 
 /** Default chat model IDs for providers with built-in chat models. */
@@ -631,6 +632,8 @@ export interface InitialModelResult {
 	model: Model<Api> | undefined;
 	thinkingLevel: ThinkingLevel;
 	fallbackMessage: string | undefined;
+	/** A missing ACPx destination blocks dispatch until the user chooses a replacement. */
+	unavailableRoute?: true;
 }
 
 /** A recommendation may name a model the credential doesn't allow. Try the built-in default next. */
@@ -654,12 +657,13 @@ export function findProviderDefault(
 /**
  * Preserve a saved ACPx destination even if unavailable. Otherwise, in priority order:
  * 1. First model from scoped models (if not continuing/resuming)
- * 2. Saved default from settings
- * 3. First available model with valid API key
+ * 2. Resumed session, then saved default from settings
+ * 3. Provider recommendation or built-in default, then first available model
  */
 export async function findInitialModel(options: {
 	scopedModels: ScopedModel[];
 	isContinuing: boolean;
+	sessionModel?: { provider: string; modelId: string };
 	defaultProvider?: string;
 	defaultModelId?: string;
 	defaultThinkingLevel?: ThinkingLevel;
@@ -677,10 +681,11 @@ export async function findInitialModel(options: {
 	} = options;
 
 	let model: Model<Api> | undefined;
-	let thinkingLevel: ThinkingLevel = DEFAULT_THINKING_LEVEL;
 
 	// A saved ACPx destination takes precedence over an implicit cycle list.
-	const route = acpxRoute(defaultProvider, defaultModelId);
+	const previous = options.sessionModel;
+	const previousRoute = acpxRoute(previous?.provider, previous?.modelId);
+	const route = previousRoute ?? acpxRoute(defaultProvider, defaultModelId);
 	if (!route && scopedModels.length > 0 && !isContinuing) {
 		const scopedModel = scopedModels[0];
 		const perModel = modelThinkingLevels?.[`${scopedModel.model.provider}/${scopedModel.model.id}`];
@@ -691,40 +696,76 @@ export async function findInitialModel(options: {
 		};
 	}
 
-	// 2. Try saved default from settings if auth is configured.
-	const provider = route?.provider ?? defaultProvider;
-	const id = route?.id ?? defaultModelId;
-	if (provider && id) {
-		const found = modelRuntime.getModel(provider, id);
-		if (found && modelRuntime.hasConfiguredAuth(found.provider)) {
-			model = found;
-			const perModel = modelThinkingLevels?.[`${found.provider}/${found.id}`];
-			if (perModel) {
-				thinkingLevel = perModel;
-			} else if (defaultThinkingLevel) {
-				thinkingLevel = defaultThinkingLevel;
+	// Only dynamic recommendations need an authenticated catalog, possibly before the
+	// provider has any cached models. Share one deadline and one attempt per provider
+	// across restoration, saved preferences and automatic selection.
+	const pending = new Map<string, string>();
+	if (process.env.PI_ACP_OFFLINE === undefined) {
+		for (const provider of modelRuntime.getProviders()) {
+			if (provider.getDefaultModelId && provider.refreshModels && modelRuntime.hasConfiguredAuth(provider.id)) {
+				pending.set(provider.id, provider.name);
 			}
-			return { model, thinkingLevel, fallbackMessage: undefined };
 		}
 	}
-
-	if (route) {
-		return {
-			model: undefined,
-			thinkingLevel,
-			fallbackMessage: `Saved ACPx route "${route.id}" is unavailable. Select another with /model or --model.`,
-		};
+	const warnings: string[] = [];
+	let signal: AbortSignal | undefined;
+	async function discover(id: string) {
+		const name = pending.get(id);
+		if (name === undefined || signal?.aborted) return;
+		pending.delete(id);
+		signal ??= AbortSignal.timeout(5000);
+		const { aborted, errors } = await modelRuntime.refresh({ providers: [id], signal });
+		if (aborted) warnings.push(`The ${name} model catalog refresh timed out.`);
+		else if (errors.has(id)) warnings.push(`Could not refresh the ${name} model catalog.`);
 	}
 
-	// Preserve built-in priority, then consider custom providers in catalog order.
-	const available = modelRuntime.getAvailableSnapshot("fallback");
-	const byProvider = Map.groupBy(available, (entry) => entry.provider);
-	const providers = new Set([...Object.keys(defaultModelPerProvider), ...byProvider.keys()]);
-	for (const id of providers) {
-		const models = byProvider.get(id);
-		if (!models) continue;
-		model = findProviderDefault(modelRuntime, id, models);
-		if (model) break;
+	async function restore(provider: string, id: string) {
+		if (!modelRuntime.hasConfiguredAuth(provider)) return undefined;
+		const cached = modelRuntime.getModel(provider, id);
+		if (cached || !pending.has(provider)) return cached;
+		await discover(provider);
+		return modelRuntime.getAvailableSnapshot().find((entry) => entry.provider === provider && entry.id === id);
 	}
-	return { model: model ?? available[0], thinkingLevel, fallbackMessage: undefined };
+
+	if (previous && !previousRoute) {
+		model = await restore(previous.provider, previous.modelId);
+		if (!model)
+			warnings.push(`Could not restore model ${getModelProviderLabel(previous.provider)}/${previous.modelId}.`);
+	}
+	if (!model && route) {
+		// A saved destination is an exact lookup, not permission to probe or pick another agent.
+		if (modelRuntime.hasConfiguredAuth(route.provider)) model = modelRuntime.getModel(route.provider, route.id);
+		if (!model) {
+			warnings.push(`Saved ACPx route "${route.id}" is unavailable. Select another with /model or --model.`);
+			return {
+				model,
+				thinkingLevel: DEFAULT_THINKING_LEVEL,
+				fallbackMessage: warnings.join(" "),
+				unavailableRoute: true,
+			};
+		}
+	}
+	if (!model && defaultProvider && defaultModelId) model = await restore(defaultProvider, defaultModelId);
+
+	if (!model) {
+		const byProvider = Map.groupBy(modelRuntime.getAvailableSnapshot("fallback"), (entry) => entry.provider);
+		const providers = new Set([...Object.keys(defaultModelPerProvider), ...byProvider.keys(), ...pending.keys()]);
+		for (const id of providers) {
+			let models = byProvider.get(id);
+			if (pending.has(id)) {
+				await discover(id);
+				models = modelRuntime.getAvailableSnapshot("fallback").filter((entry) => entry.provider === id);
+			}
+			if (!models?.length) continue;
+			model = findProviderDefault(modelRuntime, id, models);
+			if (model) break;
+		}
+		model ??= modelRuntime.getAvailableSnapshot("fallback")[0];
+	}
+	const perModel = model && modelThinkingLevels?.[`${model.provider}/${model.id}`];
+	return {
+		model,
+		thinkingLevel: perModel ?? defaultThinkingLevel ?? DEFAULT_THINKING_LEVEL,
+		fallbackMessage: warnings.join(" ") || undefined,
+	};
 }

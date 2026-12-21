@@ -14,7 +14,7 @@ import type { ExtensionRunner, LoadExtensionsResult, SessionStartEvent, ToolDefi
 import { createToolNameMatcher } from "./mcp-servers.ts";
 import { convertToLlm } from "./messages.ts";
 import { getModelProviderLabel } from "./model-display.ts";
-import { acpxRoute, findInitialModel } from "./model-resolver.ts";
+import { findInitialModel } from "./model-resolver.ts";
 import { ModelRuntime } from "./model-runtime.ts";
 import type { ResourceLoader } from "./resource-loader.ts";
 import { DefaultResourceLoader } from "./resource-loader.ts";
@@ -115,7 +115,7 @@ export interface CreateAgentSessionResult {
 	session: AgentSession;
 	/** Extensions result (for UI context setup in interactive mode) */
 	extensionsResult: LoadExtensionsResult;
-	/** Warning if session was restored with a different model than saved */
+	/** Model discovery or restoration warning, or login guidance if no model is available. */
 	modelFallbackMessage?: string;
 }
 
@@ -225,40 +225,30 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		modelRuntime.getModel(provider, modelId),
 	);
 
-	// A recorded ACPx destination outranks a different settings default. Use the
-	// same exact lookup as a saved default, without probing during restore.
-	const savedRoute =
-		hasExistingSession && sessionModel ? acpxRoute(sessionModel.provider, sessionModel.modelId) : undefined;
-	if (!model && !unavailableModelMessage && hasExistingSession && sessionModel && !savedRoute) {
-		const restoredModel = modelRuntime.getModel(sessionModel.provider, sessionModel.modelId);
-		if (restoredModel && modelRuntime.hasConfiguredAuth(restoredModel.provider)) {
-			model = restoredModel;
-		}
-		if (!model) {
-			modelFallbackMessage = `Could not restore model ${getModelProviderLabel(sessionModel.provider)}/${sessionModel.modelId}`;
-		}
-	}
-
 	if (!model && !unavailableModelMessage) {
 		const result = await findInitialModel({
 			scopedModels: [],
 			isContinuing: hasExistingSession,
-			defaultProvider: savedRoute?.provider ?? settingsManager.getDefaultProvider(),
-			defaultModelId: savedRoute?.id ?? settingsManager.getDefaultModel(),
+			sessionModel: hasExistingSession ? sessionModel : undefined,
+			defaultProvider: settingsManager.getDefaultProvider(),
+			defaultModelId: settingsManager.getDefaultModel(),
 			defaultThinkingLevel: settingsManager.getDefaultThinkingLevel(),
 			modelThinkingLevels: settingsManager.getAllModelThinkingLevels(),
 			modelRuntime,
 		});
 		model = result.model;
+		modelFallbackMessage = result.fallbackMessage;
 		if (!model) {
-			unavailableModelMessage = result.fallbackMessage;
-			modelFallbackMessage =
-				result.fallbackMessage ??
-				(modelRuntime.getAvailableSnapshot().length
+			if (result.unavailableRoute) {
+				unavailableModelMessage = modelFallbackMessage;
+			} else {
+				const guidance = modelRuntime.getAvailableSnapshot().length
 					? "No model selected. Use /model to choose one."
-					: formatNoModelsAvailableMessage());
+					: formatNoModelsAvailableMessage();
+				modelFallbackMessage = [modelFallbackMessage, guidance].filter(Boolean).join(" ");
+			}
 		} else if (modelFallbackMessage) {
-			modelFallbackMessage += `. Using ${getModelProviderLabel(model.provider)}/${model.id}`;
+			modelFallbackMessage += ` Using ${getModelProviderLabel(model.provider)}/${model.id}`;
 		}
 	}
 
