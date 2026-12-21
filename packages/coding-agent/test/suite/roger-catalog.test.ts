@@ -89,7 +89,7 @@ describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 		writeFileSync(
 			join(dir, "roger"),
 			`#!/bin/sh
-D="$PI_CODING_AGENT_DIR"
+D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') echo "$$ $*" >> "$D/log"; exec cat "$D/pinned" ;;
   'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;

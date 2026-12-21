@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { shouldRunFirstTimeSetup } from "../src/cli/startup-ui.ts";
+import type * as Config from "../src/config.ts";
 import { ENV_AGENT_DIR } from "../src/config.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
@@ -13,6 +14,13 @@ import {
 } from "../src/modes/interactive/components/first-time-setup.ts";
 import { piLogoLines, piWordmark, supportsPiLogo } from "../src/modes/interactive/components/pi-logo.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
+
+// Keep coverage of the upstream wizard without treating Pi-ACP as an official distribution.
+vi.mock("../src/config.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof Config>()),
+	APP_NAME: "pi",
+	CONFIG_DIR_NAME: ".pi",
+}));
 
 describe("shouldRunFirstTimeSetup", () => {
 	const originalPiExperimental = process.env.PI_EXPERIMENTAL;

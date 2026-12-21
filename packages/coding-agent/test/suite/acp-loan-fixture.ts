@@ -69,7 +69,7 @@ export async function createLoanFixture(options: {
 	writeFileSync(
 		join(dir, "roger"),
 		`#!/bin/sh
-D="$PI_CODING_AGENT_DIR"
+D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') exec cat "$D/catalog" ;;
   'acp open fixture/fixture') exec "$PI_LOAN_NODE" "$PI_LOAN_FIXTURE" "$D/wire" ;;

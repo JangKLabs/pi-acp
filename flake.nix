@@ -35,20 +35,20 @@
     {
       packages = forAllSystems (system: {
         default = packageFor system;
-        pi = packageFor system;
+        pi-acp = packageFor system;
       });
 
       apps = forAllSystems (system: {
         default = {
           type = "app";
-          program = "${self.packages.${system}.default}/bin/pi";
+          program = "${self.packages.${system}.default}/bin/pi-acp";
           meta.description = "Pi coding agent";
         };
-        pi = self.apps.${system}.default;
+        pi-acp = self.apps.${system}.default;
       });
 
       overlays.default = final: _previous: {
-        pi = final.callPackage ./nix/package.nix { source = self; };
+        pi-acp = final.callPackage ./nix/package.nix { source = self; };
       };
     };
 }

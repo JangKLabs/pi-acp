@@ -34,8 +34,8 @@ describe("ACP MCP-over-ACP MRTR passthrough", () => {
 		dir = mkdtempSync(join(tmpdir(), "pi-acp-auth-"));
 		const agentDir = join(dir, "agent");
 		mkdirSync(agentDir);
-		mkdirSync(join(dir, ".pi"));
-		vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+		mkdirSync(join(dir, ".pi-acp"));
+		vi.stubEnv("PI_ACP_CODING_AGENT_DIR", agentDir);
 		const seen: string[] = [];
 		const server = createServer(async (req, res) => {
 			if (req.method !== "POST") {
@@ -68,7 +68,10 @@ describe("ACP MCP-over-ACP MRTR passthrough", () => {
 			if (!bound || typeof bound === "string") throw Error("Missing port");
 			const config = { url: `http://127.0.0.1:${bound.port}/mcp`, auth: { provider: "fixture" } };
 			writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { checks: config } }));
-			writeFileSync(join(dir, ".pi", "mcp.json"), JSON.stringify({ mcpServers: { checks: { enabled: false } } }));
+			writeFileSync(
+				join(dir, ".pi-acp", "mcp.json"),
+				JSON.stringify({ mcpServers: { checks: { enabled: false } } }),
+			);
 			const access = {
 				providerToken: async (name: string) => (name === "fixture" ? "private-fixture-token" : undefined),
 				projectTrusted: true,
@@ -100,7 +103,7 @@ describe("ACP MCP-over-ACP MRTR passthrough", () => {
 			join(agentDir, "mcp.json"),
 			JSON.stringify({ mcpServers: { checks: { command: process.execPath, args: [provider, dir, mode] } } }),
 		);
-		vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+		vi.stubEnv("PI_ACP_CODING_AGENT_DIR", agentDir);
 		backend = await buildAcpMcpBackend(["checks"], dir);
 		return secret;
 	}

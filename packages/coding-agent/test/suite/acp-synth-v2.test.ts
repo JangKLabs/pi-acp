@@ -65,7 +65,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 		);
 		vi.stubEnv("ROGER_ACP_CONFIG", config);
 		vi.stubEnv("ROGER_ACP_CACHE", join(dir, "cache"));
-		vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+		vi.stubEnv("PI_ACP_CODING_AGENT_DIR", dir);
 	});
 
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));

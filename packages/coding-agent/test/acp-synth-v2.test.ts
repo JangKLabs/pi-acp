@@ -33,7 +33,7 @@ describe.skipIf(!binary)("Pi and Roger's hook-attributed ACP1 HTTP-MCP bridge", 
 			mkdirSync(base);
 			vi.stubEnv("XDG_RUNTIME_DIR", dir);
 			vi.stubEnv("XDG_STATE_HOME", dir);
-			vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+			vi.stubEnv("PI_ACP_CODING_AGENT_DIR", dir);
 			writeFileSync(path, marker);
 			writeFileSync(
 				config,

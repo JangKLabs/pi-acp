@@ -20,7 +20,7 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), "pi-acp-resume-"));
 		file = undefined;
-		vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+		vi.stubEnv("PI_ACP_CODING_AGENT_DIR", dir);
 		writeFileSync(
 			join(dir, "mcp.json"),
 			JSON.stringify({

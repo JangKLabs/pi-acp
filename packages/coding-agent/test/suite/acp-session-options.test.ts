@@ -54,7 +54,7 @@ function fixture(scenario = "normal", remote = false) {
 	writeFileSync(
 		join(dir, "roger"),
 		`#!/bin/sh
-D="$PI_CODING_AGENT_DIR"
+D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') exec cat "$D/catalog" ;;
   'acp open fixture/'*) exec "$PI_OPTIONS_NODE" "$PI_OPTIONS_FIXTURE" "$D/wire" "$PI_OPTIONS_SCENARIO" ;;

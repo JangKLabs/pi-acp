@@ -48,7 +48,7 @@ describe("auth check for keyless ACP routes", () => {
 			writeFileSync(
 				join(dir, "roger"),
 				`#!/bin/sh
-echo "$*" >> "$PI_CODING_AGENT_DIR/log"
+echo "$*" >> "$PI_ACP_CODING_AGENT_DIR/log"
 echo '${JSON.stringify({ version: 1, models: [model] })}'
 `,
 				{ mode: 0o755 },
