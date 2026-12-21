@@ -12,10 +12,10 @@ setupCli();
 console.log(JSON.stringify({
 	shareUrl: getShareViewerUrl("test"),
 	forkMarker: process.env.PI_ACP_CODING_AGENT,
-	stockMarker: process.env.PI_ACP_CODING_AGENT,
+	stockMarker: process.env.PI_CODING_AGENT,
 }));`;
 	const childEnv = { ...process.env, ...env };
-	delete childEnv.PI_ACP_CODING_AGENT;
+	delete childEnv.PI_CODING_AGENT;
 	delete childEnv.PI_ACP_CODING_AGENT;
 	return JSON.parse(
 		execFileSync(process.execPath, ["--import", sourceResolver, "--input-type=module", "-e", script], {
@@ -27,7 +27,8 @@ console.log(JSON.stringify({
 }
 
 test("CLI setup publishes only the fork marker and ignores the stock share-viewer override", () => {
-	const stock = { PI_ACP_SHARE_VIEWER_URL: "https://stock.example/" };
+	// This legacy name is intentional: the fork must ignore it.
+	const stock = { PI_SHARE_VIEWER_URL: "https://stock.example/" };
 	expect(probe({ ...stock, PI_ACP_SHARE_VIEWER_URL: undefined })).toEqual({
 		shareUrl: "https://pi.dev/session/#test",
 		forkMarker: "true",

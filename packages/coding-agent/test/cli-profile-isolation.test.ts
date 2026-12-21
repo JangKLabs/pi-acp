@@ -55,7 +55,8 @@ test("the ACP CLI ignores the stock profile and honors its own profile overrides
 						XDG_CONFIG_HOME: home,
 						XDG_CACHE_HOME: home,
 						PI_ACP_OFFLINE: "1",
-						PI_ACP_CODING_AGENT_DIR: stock,
+						// Inherited from stock Pi; it must not select this profile in Pi-ACP.
+						PI_CODING_AGENT_DIR: stock,
 						...envOverride,
 					},
 					stdio: ["ignore", "pipe", "pipe"],
