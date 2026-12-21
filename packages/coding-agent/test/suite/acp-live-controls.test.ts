@@ -243,6 +243,19 @@ describe("Live ACPx controls", () => {
 		}
 	});
 
+	it("rejects an invalid live choice before mutating an earlier valid selection", async () => {
+		const f = await start(false, false, "cold-effort");
+		try {
+			f.session.setThinkingLevel("xhigh");
+			expect(() => f.session.setThinkingLevel("low")).toThrow(/low.*high, xhigh/);
+			expect(f.session.thinkingLevel).toBe("xhigh");
+			await f.session.prompt("first");
+			expect(f.trace().at(-1)).toEqual({ effort: "xhigh" });
+		} finally {
+			await f.close();
+		}
+	});
+
 	it("keeps a live-only choice on reconnect without borrowing levels from the catalog", async () => {
 		const f = await start(false, false, "cold-effort");
 		try {

@@ -1638,7 +1638,7 @@ export class AgentSession {
 		const model = this.agent.state.model;
 		if (model === this._unavailableModel?.placeholder) return undefined;
 		const levels = this._liveThinking()?.levels;
-		if (!levels?.length) return model;
+		if (!levels) return model;
 		// A catalog refresh may replace the selected row without changing the live
 		// conversation. Keep the shared row untouched and the projected identity stable.
 		if (this._liveModel?.catalog !== model || this._liveModel.levels !== levels) {
@@ -2997,7 +2997,7 @@ export class AgentSession {
 		// An explicit re-selection can replace a rejected choice even when the clamped value hasn't changed.
 		const model = this.model;
 		if (model && isVirtualModel(model))
-			this._modelRuntime.virtualThinkingFor(model)?.selectThinking?.(this.sessionManager, level);
+			this._modelRuntime.virtualThinkingFor(model)?.selectThinking?.(this.sessionManager, level, model);
 		this._applyThinkingLevel(level, options);
 	}
 

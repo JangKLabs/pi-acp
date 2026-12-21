@@ -128,6 +128,15 @@ function applyExtensionFlagValues(
 	return diagnostics;
 }
 
+/** Load the profile's offline catalog before registering built-in extensions. */
+export function createSessionModelRuntime(agentDir: string, signal?: AbortSignal): Promise<ModelRuntime> {
+	return ModelRuntime.create({
+		authPath: join(agentDir, "auth.json"),
+		modelsPath: join(agentDir, "models.json"),
+		signal,
+	});
+}
+
 /**
  * Create cwd-bound runtime services.
  *
@@ -138,13 +147,7 @@ export async function createAgentSessionServices(
 ): Promise<AgentSessionServices> {
 	const cwd = resolvePath(options.cwd);
 	const agentDir = options.agentDir ? resolvePath(options.agentDir) : getAgentDir();
-	const modelRuntime =
-		options.modelRuntime ??
-		(await ModelRuntime.create({
-			authPath: join(agentDir, "auth.json"),
-			modelsPath: join(agentDir, "models.json"),
-			signal: options.modelRuntimeSignal,
-		}));
+	const modelRuntime = options.modelRuntime ?? (await createSessionModelRuntime(agentDir, options.modelRuntimeSignal));
 	const settingsManager = options.settingsManager ?? SettingsManager.create(cwd, agentDir);
 	const resourceLoader = new DefaultResourceLoader({
 		...(options.resourceLoaderOptions ?? {}),

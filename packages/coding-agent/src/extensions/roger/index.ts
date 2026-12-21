@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
+import type { ModelRuntime } from "../../core/model-runtime.ts";
 import { registerCatalog, registerRogerAgent, synthesizeLegacy } from "./catalog.ts";
 import { capabilitiesOf, Discovery, readSettings, type Server } from "./discovery.ts";
 
@@ -43,9 +44,13 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 	return live;
 }
 
-export default async function roger(pi: ExtensionAPI, cliRoute?: string) {
+export default async function roger(
+	pi: ExtensionAPI,
+	cliRoute?: string,
+	runtime?: Pick<ModelRuntime, "getPhysicalModel">,
+) {
 	const config = readSettings();
-	await registerCatalog(pi, config, cliRoute);
+	await registerCatalog(pi, config, cliRoute, runtime);
 	let discovery: Discovery | undefined;
 	let session: string | undefined;
 	let pending: Promise<void> | undefined;

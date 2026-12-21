@@ -16,6 +16,7 @@
 
 ### Changed
 
+- ACPx uses Pi’s provider catalog for missing reasoning levels, input types and token limits. A known local model selected by exact CLI ID can skip the separate discovery session. Pi rejects unavailable levels at selection and checks again against live controls
 - ACP virtual models launch through `roger acp` instead of `roger-acp`
 - ACPx now tries to open a text session when a v2 agent omits `capabilities.session`. Optional tools and extra directories still require advertised support
 - Updated `marked` to 18.3.0 (test dependency and the vendored copy used by HTML export), the version every other workspace in this repo uses, so npm hoists a single copy

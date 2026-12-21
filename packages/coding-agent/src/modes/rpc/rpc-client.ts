@@ -285,7 +285,7 @@ export class RpcClient {
 	 * Set thinking level.
 	 */
 	async setThinkingLevel(level: ThinkingLevel): Promise<void> {
-		await this.send({ type: "set_thinking_level", level });
+		this.getData(await this.send({ type: "set_thinking_level", level }));
 	}
 
 	/**

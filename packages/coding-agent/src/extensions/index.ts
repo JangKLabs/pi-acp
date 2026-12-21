@@ -1,4 +1,5 @@
 import type { InlineExtension } from "../core/extensions/types.ts";
+import type { ModelRuntime } from "../core/model-runtime.ts";
 import acpExtension from "./acp/index.ts";
 import codemodeExtension from "./codemode/index.ts";
 import llamaExtension from "./llama/index.ts";
@@ -6,9 +7,12 @@ import mcpExtension from "./mcp/index.ts";
 import rogerExtension from "./roger/index.ts";
 import toolSearchExtension from "./tool-search/index.ts";
 
-export const builtInExtensions = (cliRoute?: string): InlineExtension[] => [
+export const builtInExtensions = (
+	cliRoute?: string,
+	models?: Pick<ModelRuntime, "getPhysicalModel">,
+): InlineExtension[] => [
 	{ name: "acp", factory: acpExtension, builtin: true },
-	{ name: "roger", factory: (pi) => rogerExtension(pi, cliRoute), builtin: true },
+	{ name: "roger", factory: (pi) => rogerExtension(pi, cliRoute, models), builtin: true },
 	{ name: "llama.cpp", factory: llamaExtension, builtin: true },
 	// Replaceable: an extension that registers `codemode`, `tool_search`, or `/mcp` (such as a third-party
 	// MCP extension) takes over instead of running alongside the built-in one.

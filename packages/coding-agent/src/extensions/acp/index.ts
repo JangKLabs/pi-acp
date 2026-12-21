@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
 	contentText,
+	getSupportedThinkingLevels,
 	type ModelThinkingLevel,
 	registerSessionResourceCleanup,
 	type UserMessage,
@@ -12,6 +13,7 @@ import * as z from "zod/v4";
 import { THINKING_LEVEL_OPTIONS } from "../../core/defaults.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
+import type { VirtualModelDefinition } from "../../core/virtual-models.ts";
 import { AcpConnection, type AcpFamily, type AcpPrompt, type Launch, type ModelCapabilities } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
 import { type ActiveRoute, registerLiveControls, syncEffort } from "./live-controls.ts";
@@ -180,7 +182,12 @@ export function registerAgent(
 	pi: ExtensionAPI,
 	family: AcpFamily,
 	id: string,
-	launch: Omit<Launch, "cwd"> & { cwd?: string; start?: "select" | "prompt"; managedRoger?: boolean },
+	launch: Omit<Launch, "cwd"> & {
+		cwd?: string;
+		start?: "select" | "prompt";
+		managedRoger?: boolean;
+		catalogModel?: VirtualModelDefinition["catalogModel"];
+	},
 	name = id,
 	label?: string,
 ): () => void {
@@ -401,8 +408,9 @@ export function registerAgent(
 	}
 	const levels =
 		thinkingLevels ?? (config?.thought_level === undefined ? advertisedLevels(launch.capabilities) : undefined);
-	const imageCapable = (advertised?: ModelCapabilities): boolean =>
-		images ?? advertised?.supportsImages ?? advertised?.inputModalities?.includes("image") ?? false;
+	const imageCapable =
+		images ?? launch.capabilities?.supportsImages ?? launch.capabilities?.inputModalities?.includes("image");
+	const noEffort = { levels: [], level: "off" as const };
 	pi.registerVirtualModel({
 		provider: family.provider,
 		id,
@@ -410,20 +418,32 @@ export function registerAgent(
 		label,
 		// Catalogue models take part in fallback and cycling like any other model.
 		explicitOnly: family.explicitOnly ?? false,
-		input: imageCapable(launch.capabilities) ? ["text", "image"] : ["text"],
-		thinkingLevels: levels,
-		selectThinking(manager, level) {
-			if (!liveEffort) return;
+		catalogModel: launch.catalogModel,
+		input: imageCapable
+			? ["text", "image"]
+			: imageCapable === undefined && launch.catalogModel
+				? undefined
+				: ["text"],
+		thinkingLevels:
+			levels ?? (config?.thought_level !== undefined || launch.capabilities?.thinkingLevels ? ["off"] : undefined),
+		selectThinking(manager, level, model) {
 			const selectors = activeSelectors(manager);
+			const offered = selectors
+				? (selectors.liveThinking?.levels ?? [])
+				: (levels ?? (model.reasoning ? getSupportedThinkingLevels(model) : undefined));
+			if (offered && !offered.includes(level)) {
+				throw new Error(`ACPx ${id}: ${level} is not offered. Available levels: ${offered.join(", ") || "none"}.`);
+			}
+			if (!liveEffort) return;
 			if (selectors) selectors.chosenEffort = level;
 			else routeEfforts(manager).pending = level;
 		},
 		liveThinking(manager) {
 			const selectors = activeSelectors(manager);
 			const choices = selectors?.liveThinking;
-			if (!selectors || !choices) return;
-			const wanted =
-				selectors.chosenEffort ?? (!levels ? selectors.selector("thought_level")?.currentValue : undefined);
+			if (!selectors) return;
+			if (!choices) return noEffort;
+			const wanted = selectors.chosenEffort ?? selectors.selector("thought_level")?.currentValue;
 			const level = choices.levels.find((candidate) => candidate === wanted);
 			return { ...choices, level };
 		},
@@ -562,7 +582,7 @@ export function registerAgent(
 						},
 						signal,
 						onLate,
-						levels && thinkingLevel,
+						thinkingLevels && thinkingLevel,
 					);
 					// An errored turn keeps the last status: the remote state is unknown, not settled.
 					const outcome = live.connection.checkpoint?.outcome;

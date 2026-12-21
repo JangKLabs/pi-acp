@@ -99,6 +99,7 @@ case "$*" in
   'acp list --json --no-probe') echo "$$ $*" >> "$D/log"; exec cat "$D/pinned" ;;
   'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;
   'acp list --json --target muse') echo "$$ $*" >> "$D/log"; exec cat "$D/target" ;;
+  'acp list --json --target agy --candidate gemini-4-carbon') echo "$$ $*" >> "$D/log"; exec cat "$D/candidate" ;;
   'acp open --agent-default agy/default') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-session-options-agent.mjs" "$D/wire" mode-only ;;
   'acp open agy/gemini-4-neon') echo "$$ $*" >> "$D/log"; exec node "$D/loan-peer.mjs" "$D/wire" ;;
   'acp open muse/fixture') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-session-options-agent.mjs" "$D/wire" controls cold-effort ;;
@@ -657,6 +658,69 @@ esac\n`,
 		},
 		20_000,
 	);
+
+	it("uses the offline provider catalog before the first prompt and rejects unavailable effort at selection", async () => {
+		const id = "gemini-4-carbon";
+		const key = `agy/${id}`;
+		const model = `ACPx/${key}`;
+		writeFileSync(join(dir, "pinned"), JSON.stringify({ version: 1, models: [{ ...agy, key, model_id: id }] }));
+		const physical = harness.session.modelRuntime.getPhysicalModel("google-ai-ultra", id)!;
+		const client = new RpcClient({ cliPath, cwd: dir, model, env: cliEnv() });
+		const start = log().length;
+		try {
+			await client.start();
+			expect(await client.getAvailableThinkingLevels()).toEqual(["low", "medium", "high"]);
+			const state = await client.getState();
+			expect(state.model).toMatchObject({
+				provider: "ACPx",
+				id: key,
+				api: "pi-virtual",
+				baseUrl: "",
+				contextWindow: physical.contextWindow,
+				maxTokens: physical.maxTokens,
+			});
+			await expect(client.setThinkingLevel("xhigh")).rejects.toThrow(/xhigh.*low, medium, high/);
+			expect((await client.getState()).thinkingLevel).toBe(state.thinkingLevel);
+		} finally {
+			await client.stop();
+		}
+		for (const args of [[`${model}:xhigh`], [model, "--thinking", "xhigh"]]) {
+			const run = spawnSync(process.execPath, [cliPath, "--model", ...args, "-p", "do not send"], {
+				cwd: dir,
+				encoding: "utf8",
+				env: { ...process.env, ...cliEnv() },
+				timeout: 10000,
+			});
+			expect(run.status).toBe(1);
+			expect(run.stderr).toMatch(/xhigh.*low, medium, high/);
+		}
+		expect(log().slice(start)).toEqual(Array(3).fill(expect.stringMatching(/ list --json --no-probe$/)));
+	}, 30000);
+
+	it("uses a local cold candidate only for an exact physical model and keeps it out of the picker", async () => {
+		const id = "gemini-4-carbon";
+		const key = `agy/${id}`;
+		writeFileSync(join(dir, "pinned"), JSON.stringify({ version: 1, models: [] }));
+		writeFileSync(
+			join(dir, "candidate"),
+			JSON.stringify({ version: 1, models: [], candidate: { ...agy, key, model_id: id } }),
+		);
+		const client = new RpcClient({ cliPath, cwd: dir, model: `ACPx/${key}`, env: cliEnv() });
+		const start = log().length;
+		try {
+			await client.start();
+			expect((await client.getState()).model).toMatchObject({ provider: "ACPx", id: key });
+			expect(await client.getAvailableThinkingLevels()).toEqual(["low", "medium", "high"]);
+			expect((await client.getAvailableModels()).some((m) => m.provider === "ACPx" && m.id === key)).toBe(false);
+			expect(
+				log()
+					.slice(start)
+					.map((line) => line.slice(line.indexOf(" ") + 1)),
+			).toEqual(["acp list --json --no-probe", `acp list --json --target agy --candidate ${id}`]);
+		} finally {
+			await client.stop();
+		}
+	}, 20000);
 
 	it.each([
 		{ suffix: ":xhigh", args: [], expected: "xhigh" },

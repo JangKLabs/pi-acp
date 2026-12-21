@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as z from "zod/v4";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
 import { splitThinkingSuffix } from "../../core/model-resolver.ts";
+import type { ModelRuntime } from "../../core/model-runtime.ts";
 import { registerAgent } from "../acp/index.ts";
 import { acpV2 } from "../acp/v2.ts";
 import { capabilitiesOf, modelCapabilities, type RogerSettings } from "./discovery.ts";
@@ -37,8 +38,32 @@ const row = z
 const listing = z.object({
 	version: z.literal(1),
 	models: z.array(row),
+	candidate: row.optional(),
 	restore_agent_defaults: z.array(targetId).default([]),
 });
+
+/** Match a harness and an exact model ID, not a display name or a nearby provider's alias. */
+function catalogModel(find: ModelRuntime["getPhysicalModel"], harness: string, id: string) {
+	switch (harness) {
+		case "agy":
+		case "antigravity":
+			return find("google-ai-ultra", id) ?? find("google", id) ?? find("anthropic", id);
+		case "muse":
+			return find("meta", id);
+		case "codex":
+			return find("openai-codex", id);
+		case "grok":
+			return find("xai", id);
+		case "claude":
+			return find("anthropic", id);
+		case "kimi":
+			return find("kimi-coding", id);
+		case "gemini":
+			return find("google", id);
+		default:
+			return find(harness, id);
+	}
+}
 
 /** Register catalog and discovered models under ACPx (keeping `acpx` explicitOnly for saved/CLI compatibility). */
 export function registerRogerAgent(
@@ -72,11 +97,13 @@ export async function registerCatalog(
 		"cwd" | "mcp" | "mcpOverAcp" | "piTools" | "piNativePermissions" | "sessionOptions" | "defaultPiTools"
 	>,
 	cliRoute?: string,
+	runtime?: Pick<ModelRuntime, "getPhysicalModel">,
 ): Promise<void> {
 	const registered = new Map<
 		string,
 		{
 			name: string;
+			harness: string;
 			label: string;
 			local: boolean;
 			restore: boolean;
@@ -88,18 +115,23 @@ export async function registerCatalog(
 	>();
 	let stopped = false;
 
-	async function list(signal?: AbortSignal, onlyTarget?: string) {
+	async function list(signal?: AbortSignal, onlyTarget?: string, candidate?: string): Promise<void> {
 		const args = ["acp", "list", "--json"];
-		if (onlyTarget) args.push("--target", onlyTarget);
-		else if (!signal) args.push("--no-probe");
+		if (onlyTarget) {
+			args.push("--target", onlyTarget);
+			if (candidate) args.push("--candidate", candidate);
+		} else if (!signal) args.push("--no-probe");
 		const result = await pi.exec("roger", args, {
 			signal,
 			timeout: signal || onlyTarget ? 25_000 : 1500,
 			maxBuffer: 1024 * 1024,
 		});
 		if (stopped || signal?.aborted) return;
-		// Roger is optional. Older installations may only implement connect/serve.
-		if (result.code !== 0) return;
+		// Older Roger builds do not know --candidate. Keep their exact targeted lookup.
+		if (result.code !== 0) {
+			if (candidate) await list(signal, onlyTarget);
+			return;
+		}
 		let catalog: z.infer<typeof listing>;
 		try {
 			catalog = listing.parse(JSON.parse(result.stdout));
@@ -138,6 +170,21 @@ export async function registerCatalog(
 				live.set(id, model);
 			}
 		}
+		const proposed = catalog.candidate;
+		if (
+			candidate &&
+			proposed &&
+			proposed.target === onlyTarget &&
+			proposed.model_id === candidate &&
+			proposed.transport === "local" &&
+			!proposed.agent_default &&
+			!live.size &&
+			runtime
+		) {
+			const physical = catalogModel(runtime.getPhysicalModel.bind(runtime), proposed.harness, candidate);
+			if (!physical) return list(signal, onlyTarget);
+			live.set(`${onlyTarget}/${candidate}`, { ...proposed, display_name: physical.name });
+		}
 		for (const [id, entry] of registered) {
 			if (onlyTarget && !id.startsWith(`${onlyTarget}/`) && id !== `@agent/${onlyTarget}`) continue;
 			if (!live.has(id)) {
@@ -150,7 +197,8 @@ export async function registerCatalog(
 			const facts = capabilitiesOf(model);
 			const local = model.transport === "local";
 			const agentDefault = model.agent_default;
-			const restore = agentDefault && restoreTargets.has(target);
+			const restore =
+				(agentDefault && restoreTargets.has(target)) || (candidate !== undefined && !catalog.models.length);
 			// Roger adapts local v1 in open; remote v1 is forwarded as-is.
 			const synthesize = !local && version === 1;
 			// Existing tool and review grants take precedence over optional steering.
@@ -165,6 +213,7 @@ export async function registerCatalog(
 			if (
 				current &&
 				current.name === name &&
+				current.harness === model.harness &&
 				current.label === label &&
 				current.local === local &&
 				current.restore === restore &&
@@ -195,12 +244,23 @@ export async function registerCatalog(
 					piNativePermissions: config.piNativePermissions?.[target],
 					sessionOptions: config.sessionOptions?.[target],
 					capabilities: facts,
+					catalogModel: agentDefault ? undefined : (find) => catalogModel(find, model.harness, modelId),
 				},
 				name,
 				label,
 				restore ? "restore" : "picker",
 			);
-			registered.set(id, { name, label, local, restore, synthesize, managed, facts, remove });
+			registered.set(id, {
+				name,
+				harness: model.harness,
+				label,
+				local,
+				restore,
+				synthesize,
+				managed,
+				facts,
+				remove,
+			});
 		}
 	}
 
@@ -211,7 +271,16 @@ export async function registerCatalog(
 	if (cliRoute?.includes("/") && !registered.has(cliRoute)) {
 		const base = splitThinkingSuffix(cliRoute)?.base ?? cliRoute;
 		const target = base.startsWith("@agent/") ? base.slice(7) : base.split("/", 1)[0];
-		if (!registered.has(base) && targetId.safeParse(target).success) await list(undefined, target);
+		if (!registered.has(base) && targetId.safeParse(target).success) {
+			// Without an inventory, a colon suffix could still be part of a literal ID.
+			const id = base.slice(target.length + 1);
+			const known =
+				runtime &&
+				base === cliRoute &&
+				!base.startsWith("@agent/") &&
+				catalogModel(runtime.getPhysicalModel.bind(runtime), target, id);
+			await list(undefined, target, known ? id : undefined);
+		}
 	}
 	let unsubscribe: (() => void) | undefined;
 	pi.on("session_start", (_event, ctx) => {

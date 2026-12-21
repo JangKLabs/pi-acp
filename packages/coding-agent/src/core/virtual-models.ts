@@ -105,10 +105,12 @@ export interface VirtualModelDefinition<TState = unknown> {
 	label?: string;
 	/** Require a selection or saved default instead of using this as an implicit startup fallback. */
 	explicitOnly?: boolean;
+	/** Resolve an exact physical catalog entry for metadata only, without auth or network access. */
+	catalogModel?(find: (provider: string, id: string) => Model<Api> | undefined): Model<Api> | undefined;
 	/** Thinking levels offered for selection. Defaults to `["off"]`. */
 	thinkingLevels?: readonly ModelThinkingLevel[];
 	/** Remember an explicit selection before clamping it to a potentially incomplete catalog. No I/O. */
-	selectThinking?(session: ReadonlySessionManager, level: ModelThinkingLevel): void;
+	selectThinking?(session: ReadonlySessionManager, level: ModelThinkingLevel, model: Model<Api>): void;
 	/** Session-specific choices and effective level. A non-Pi level is display-only. No discovery or I/O. */
 	liveThinking?(
 		session: ReadonlySessionManager,

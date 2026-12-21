@@ -26,6 +26,7 @@ import {
 	type DeferredFetchOptions,
 	type DeferredHandle,
 	getOpenCodeSessionHeaders,
+	getSupportedThinkingLevels,
 	type ImageApi,
 	type ImageModel,
 	type ImagesContext,
@@ -97,6 +98,7 @@ import {
 
 interface RegisteredVirtualModel {
 	model: Model<Api>;
+	refreshMetadata?: () => void;
 	route: VirtualModelDefinition["route"];
 	liveThinking?: VirtualModelDefinition["liveThinking"];
 	selectThinking?: VirtualModelDefinition["selectThinking"];
@@ -955,6 +957,11 @@ export class ModelRuntime implements Models {
 			aborted: signal.aborted,
 			errors: new Map(),
 		};
+		// The provider refresh and Roger's picker lookup run concurrently. Re-read
+		// inherited fields after publication, even when the route itself did not change.
+		for (const models of this.virtualModels.values()) {
+			for (const registration of models.values()) registration.refreshMetadata?.();
+		}
 		const errors = new Map(result.errors);
 		if (options.providers) {
 			this.snapshot = { ...this.snapshot, ...this.filteredCatalog(this.snapshot.available) };
@@ -1080,6 +1087,27 @@ export class ModelRuntime implements Models {
 			selectThinking: definition.selectThinking,
 			explicitOnly: definition.explicitOnly,
 		};
+		const lookup = definition.catalogModel;
+		if (lookup) {
+			const find = this.getPhysicalModel.bind(this);
+			registration.refreshMetadata = () => {
+				const source = lookup(find);
+				// Keep the selected virtual identity. No provider transport, cost or credentials cross over.
+				Object.assign(
+					registration.model,
+					createVirtualModel({
+						...definition,
+						contextWindow: definition.contextWindow ?? source?.contextWindow,
+						maxTokens: definition.maxTokens ?? source?.maxTokens,
+						input: definition.input ?? source?.input ?? ["text"],
+						thinkingLevels:
+							definition.thinkingLevels ??
+							(source?.thinkingLevelMap ? getSupportedThinkingLevels(source) : undefined),
+					}),
+				);
+			};
+			registration.refreshMetadata();
+		}
 		models.set(id, registration);
 		this.virtualModels.set(providerId, models);
 		if (!this.recomposeProvider(providerId) && !this.snapshot.configuredProviders.has(providerId)) {

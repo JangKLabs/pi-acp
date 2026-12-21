@@ -43,6 +43,7 @@ import {
 	type AgentSessionRuntimeDiagnostic,
 	createAgentSessionFromServices,
 	createAgentSessionServices,
+	createSessionModelRuntime,
 } from "./core/agent-session-services.ts";
 import { formatNoModelsAvailableMessage } from "./core/auth-guidance.ts";
 import { AuthStorage, ReadOnlyAuthStorage } from "./core/auth-storage.ts";
@@ -806,9 +807,6 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	// A CLI override applies to replacement sessions too. Recheck it against the
 	// current catalog even when an earlier targeted probe couldn't write its cache.
 	const route = parsed.help || parsed.listModels !== undefined ? undefined : acpxRoute(parsed.provider, parsed.model);
-	const runtimeExtensions = route
-		? [...builtInExtensions(route.id), ...(options?.extensionFactories ?? [])]
-		: extensionFactories;
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	const resolvedSkillPaths = resolveCliPaths(cwd, parsed.skills);
 	const resolvedPromptTemplatePaths = resolveCliPaths(cwd, parsed.promptTemplates);
@@ -840,11 +838,12 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 			? false
 			: (cachedProjectTrust ?? parsed.projectTrustOverride ?? trustStore.get(cwd) ?? !hasTrustRequiringResources);
 		const runtimeSettingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
+		const modelRuntime = await createSessionModelRuntime(agentDir, AbortSignal.timeout(15_000));
 		const services = await createAgentSessionServices({
 			cwd,
 			agentDir,
 			settingsManager: runtimeSettingsManager,
-			modelRuntimeSignal: AbortSignal.timeout(15_000),
+			modelRuntime,
 			extensionFlagValues: parsed.unknownFlags,
 			resourceLoaderReloadOptions: shouldResolveProjectTrust
 				? {
@@ -885,10 +884,10 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 				noContextFiles: parsed.noContextFiles,
 				systemPrompt: parsed.systemPrompt,
 				appendSystemPrompt: parsed.appendSystemPrompt,
-				extensionFactories: runtimeExtensions,
+				extensionFactories: [...builtInExtensions(route?.id, modelRuntime), ...(options?.extensionFactories ?? [])],
 			},
 		});
-		const { settingsManager, modelRuntime, resourceLoader } = services;
+		const { settingsManager, resourceLoader } = services;
 		const diagnostics: AgentSessionRuntimeDiagnostic[] = [
 			...projectTrustDiagnostics,
 			...services.diagnostics,
@@ -951,8 +950,18 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 			customTools: sessionOptions.customTools,
 		});
 		const cliThinkingOverride = parsed.thinking !== undefined || cliThinkingFromModel;
-		if (created.session.model && cliThinkingOverride && sessionOptions.thinkingLevel !== undefined) {
-			created.session.setThinkingLevel(sessionOptions.thinkingLevel);
+		if (
+			created.session.model &&
+			cliThinkingOverride &&
+			sessionOptions.thinkingLevel !== undefined &&
+			!parsed.help &&
+			parsed.listModels === undefined
+		) {
+			try {
+				created.session.setThinkingLevel(sessionOptions.thinkingLevel);
+			} catch (error) {
+				diagnostics.push({ type: "error", message: error instanceof Error ? error.message : String(error) });
+			}
 		}
 		// A CLI miss is already an error above. Report a saved miss after session switches
 		// and to RPC clients that can recover with set_model without restarting.
