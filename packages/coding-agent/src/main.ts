@@ -531,9 +531,12 @@ function buildSessionOptions(
 			diagnostics.push({ type: "warning", message: resolved.warning });
 		}
 		if (resolved.error) {
-			diagnostics.push({ type: "error", message: resolved.error });
 			// Unlike startup, a session switch continues after diagnostics.
 			if (acpxRoute(parsed.provider, parsed.model)) options.unavailableModelMessage = resolved.error;
+			// Help and listing deliberately skip ACPx probes. A cache miss there says nothing about availability.
+			if (!options.unavailableModelMessage || (!parsed.help && parsed.listModels === undefined)) {
+				diagnostics.push({ type: "error", message: resolved.error });
+			}
 		}
 		if (resolved.model) {
 			options.model = resolved.model;

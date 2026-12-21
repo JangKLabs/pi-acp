@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -626,22 +627,45 @@ esac\n`,
 		},
 	);
 
+	const cliPath = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
+	function cliEnv() {
+		return {
+			HOME: dir,
+			XDG_CONFIG_HOME: join(dir, "config"),
+			XDG_STATE_HOME: join(dir, "state"),
+			XDG_CACHE_HOME: join(dir, "cache"),
+			PI_ACP_OFFLINE: "1",
+			NODE_OPTIONS: `--import=${new URL("../../src/experimental/source-resolver.ts", import.meta.url).href}`,
+		};
+	}
+
+	it.each(["--help", "--list-models"])(
+		"does not diagnose an unprobed ACPx route with %s",
+		(flag) => {
+			const start = log().length;
+			const result = spawnSync(process.execPath, [cliPath, "--model", "ACPx/muse/hydrogen", flag], {
+				cwd: dir,
+				encoding: "utf8",
+				env: { ...process.env, ...cliEnv() },
+				timeout: 15_000,
+			});
+			expect(result.status, result.stderr).toBe(0);
+			expect(result.stdout).toContain(flag === "--help" ? "Usage:" : "agy/hydrogen");
+			expect(result.stderr).not.toContain("muse/hydrogen");
+			expect(log().slice(start)).toEqual([expect.stringMatching(/^\d+ acp list --json --no-probe$/)]);
+		},
+		20_000,
+	);
+
 	it("rechecks an explicit CLI route on session replacement when Roger cannot cache the result", async () => {
 		// The shim does not update its --no-probe snapshot after a successful targeted lookup.
 		writeFileSync(join(dir, "target"), JSON.stringify({ version: 1, models: [muse] }));
 		const client = new RpcClient({
-			cliPath: fileURLToPath(new URL("../../src/cli.ts", import.meta.url)),
+			cliPath,
 			cwd: dir,
 			model: "ACPx/muse/hydrogen",
 			args: ["--no-session"],
-			env: {
-				HOME: dir,
-				XDG_CONFIG_HOME: join(dir, "config"),
-				XDG_STATE_HOME: join(dir, "state"),
-				XDG_CACHE_HOME: join(dir, "cache"),
-				PI_ACP_OFFLINE: "1",
-				NODE_OPTIONS: `--import=${new URL("../../src/experimental/source-resolver.ts", import.meta.url).href}`,
-			},
+			env: cliEnv(),
 		});
 		const start = log().length;
 		try {
