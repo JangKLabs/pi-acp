@@ -5,12 +5,13 @@ import type {
 	ResponseOutputItem,
 	ResponseStreamEvent,
 } from "openai/resources/responses/responses.js";
-import { clampThinkingLevel } from "../models.ts";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "../models.ts";
 import type {
 	Api,
 	AssistantMessage,
 	CacheRetention,
 	Model,
+	ModelThinkingLevel,
 	OpenAIResponsesCompat,
 	ProviderEnv,
 	ProviderHeaders,
@@ -53,6 +54,15 @@ function isChatGPTSignIn(model: Model<"openai-responses">, apiKey: string | unde
 		apiKey !== undefined &&
 		!apiKey.startsWith("sk-")
 	);
+}
+
+/**
+ * Meta defaults reasoning to the model's top served tier ("max" when offered),
+ * matching Muse Code's own default; verified on the wire 2026-12-21.
+ */
+function topMetaThinkingLevel(model: Model<"openai-responses">): ModelThinkingLevel {
+	const levels = getSupportedThinkingLevels(model);
+	return levels.length > 0 ? levels[levels.length - 1]! : "high";
 }
 
 function isMetaModel(model: Pick<Model<"openai-responses">, "provider" | "baseUrl">): boolean {
@@ -680,7 +690,7 @@ function buildParams(
 	const defaultReasoningEffort = options?.reasoningSummary
 		? "medium"
 		: isMeta && model.thinkingLevelMap?.off === null
-			? "high"
+			? topMetaThinkingLevel(model)
 			: undefined;
 	const reasoningEffort = options?.reasoningEffort ?? defaultReasoningEffort;
 	if (model.reasoning) {

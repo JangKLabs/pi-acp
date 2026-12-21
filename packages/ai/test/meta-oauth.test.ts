@@ -353,7 +353,7 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		expect(getSupportedThinkingLevels(discovered!)).toEqual(["low", "medium", "high", "xhigh", "max"]);
 	});
 
-	it("sends Meta gateway headers, auto tool choice, default high reasoning, and preserves fc_ tool call IDs", async () => {
+	it("sends Meta gateway headers, auto tool choice, default top-tier reasoning, and preserves fc_ tool call IDs", async () => {
 		const wonder = metaProvider()
 			.getModels()
 			.find((m) => m.id === "muse-wonder-1.0")!;
@@ -450,7 +450,7 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 			model: "muse-wonder-1.0",
 			prompt_cache_key: "sess-meta-42",
 			tool_choice: "auto",
-			reasoning: { effort: "high", summary: "auto" },
+			reasoning: { effort: "max", summary: "auto" },
 			include: ["reasoning.encrypted_content"],
 			tools: [
 				expect.objectContaining({
