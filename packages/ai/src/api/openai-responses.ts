@@ -28,6 +28,7 @@ import { type ClientIdentity, getIdentityHeaders } from "../utils/identity.ts";
 import { getProviderEnvValue } from "../utils/provider-env.ts";
 import { retryProviderRequest } from "../utils/provider-retry.ts";
 import { getDeclaredTools, resolveTranscript } from "../utils/transcript.ts";
+import { uuidv7 } from "../utils/uuid.ts";
 import { createGrammarToolInputProperties } from "./constrained-sampling.ts";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.ts";
 import { clampOpenAIPromptCacheKey } from "./openai-prompt-cache.ts";
@@ -66,8 +67,10 @@ function topMetaThinkingLevel(model: Model<"openai-responses">): ModelThinkingLe
 }
 
 /**
- * Contributor routing is selected by the "-contributor" model slug; mirror the
- * header Muse Code clients (and CLIProxyAPI) attach for those requests.
+ * Contributor routing is selected by the "-contributor" model slug. Muse 1.5.1 sends
+ * `x-tbh-contributor-mode` with every /v1/responses request: "1" for contributor
+ * slugs, "0" for plain ones, so plain traffic is explicitly standard on accounts
+ * whose subscription opted into contributor mode (wire capture 2026-12-21).
  */
 function isMetaContributorModel(model: Pick<Model<"openai-responses">, "id">): boolean {
 	return /-contributor$/i.test(model.id.trim());
@@ -361,6 +364,32 @@ export const streamSimple: StreamFunction<"openai-responses", SimpleStreamOption
 	} satisfies OpenAIResponsesOptions);
 };
 
+/**
+ * Muse Code stamps a W3C `traceparent` on every request: a fresh UUIDv7 trace id,
+ * a random parent span id, flags `01` (wire capture 2026-12-21).
+ */
+function metaTraceparent(): string {
+	const parentBytes = new Uint8Array(8);
+	globalThis.crypto.getRandomValues(parentBytes);
+	const parent = Array.from(parentBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+	return `00-${uuidv7().replaceAll("-", "")}-${parent}-01`;
+}
+
+/**
+ * Wrap fetch for Meta requests so the wire matches Muse Code: streaming requests
+ * carry `accept: text/event-stream`, and every request a fresh `traceparent`.
+ */
+function metaWireFetch(inner: typeof globalThis.fetch): typeof globalThis.fetch {
+	return (input, init) => {
+		if (!init) return inner(input, init);
+		const headers = new Headers(init.headers);
+		headers.set("traceparent", metaTraceparent());
+		const streaming = typeof init.body === "string" && /"stream"\s*:\s*true/.test(init.body);
+		headers.set("accept", streaming ? "text/event-stream" : "application/json");
+		return inner(input, { ...init, headers });
+	};
+}
+
 function createClient(
 	model: Model<"openai-responses">,
 	context: TranscriptContext,
@@ -388,14 +417,14 @@ function createClient(
 		Object.assign(headers, copilotHeaders);
 	} else if (isMetaOAuth) {
 		deleteHeaderCaseInsensitive(headers, "x-api-version");
-		setHeaderCaseInsensitive(headers, "x-client-id", "tbh:exec");
+		setHeaderCaseInsensitive(headers, "x-client-id", "tbh:tui");
 		setHeaderCaseInsensitive(headers, "x-tbh-agent-role", "main");
 	} else if (isMeta) {
 		if (!hasHeader(headers, "x-api-version")) headers["x-api-version"] = "1.0.0";
 		if (!hasHeader(headers, "x-client-id")) headers["x-client-id"] = "tbh:tui";
 	}
-	if (isMeta && isMetaContributorModel(model)) {
-		setHeaderCaseInsensitive(headers, "x-tbh-contributor-mode", "1");
+	if (isMeta) {
+		setHeaderCaseInsensitive(headers, "x-tbh-contributor-mode", isMetaContributorModel(model) ? "1" : "0");
 	}
 
 	if (sessionId) {
@@ -427,7 +456,7 @@ function createClient(
 		apiKey,
 		baseURL: model.baseUrl,
 		dangerouslyAllowBrowser: true,
-		fetch,
+		fetch: isMeta ? metaWireFetch(fetch ?? globalThis.fetch) : fetch,
 		defaultHeaders: headers,
 	});
 }

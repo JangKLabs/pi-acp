@@ -443,8 +443,8 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		expect(capturedHeaders?.get("x-client-id")).toBe("tbh:tui");
 		expect(capturedHeaders?.get("x-meta-ai-gateway-session-id")).toBe("sess-meta-42");
 		expect(capturedHeaders?.get("session_id")).toBeNull();
-		// Plain model ids never carry the contributor-mode opt-in.
-		expect(capturedHeaders?.get("x-tbh-contributor-mode")).toBeNull();
+		// Plain models travel with the explicit standard-mode value, as Muse 1.5.1 sends it.
+		expect(capturedHeaders?.get("x-tbh-contributor-mode")).toBe("0");
 
 		expect(capturedPayload).toMatchObject({
 			model: "muse-wonder-1.0",
@@ -479,7 +479,7 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		expect(midConvoDev.length).toBe(2);
 	});
 
-	it("attaches x-tbh-contributor-mode only for -contributor model ids", async () => {
+	it("attaches x-tbh-contributor-mode 1 for -contributor model ids and 0 otherwise", async () => {
 		const contributor = {
 			...metaProvider()
 				.getModels()
@@ -989,7 +989,7 @@ describe("Meta OAuth subscription vs META_API_KEY wire compatibility", () => {
 		expect(oauthHeaders?.get("user-agent")).toBe(formatMetaMuseUserAgent());
 		expect(oauthHeaders?.get("user-agent")).toContain(`muse-build/${META_MUSE_VERSION}`);
 		expect(oauthHeaders?.get("user-agent")).toContain(`build ${META_MUSE_BUILD_SHA}`);
-		expect(oauthHeaders?.get("x-client-id")).toBe("tbh:exec");
+		expect(oauthHeaders?.get("x-client-id")).toBe("tbh:tui");
 		expect(oauthHeaders?.get("x-tbh-agent-role")).toBe("main");
 		expect(oauthHeaders?.get("x-meta-ai-gateway-session-id")).toBe("01a1a42e-08b5-70c0-a699-93f3a2177dda");
 		expect(oauthHeaders?.get("x-tbh-session-id")).toBe("01a1a42e-08b5-70c0-a699-93f3a2177dda");

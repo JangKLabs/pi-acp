@@ -10,8 +10,8 @@ const DEFAULT_META_BASE_URL = "https://api.meta.ai/v1";
 const DEFAULT_META_REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
 export const META_CONTEXT_WINDOW = 1_007_997;
 export const META_MAX_TOKENS = 128_000;
-export const META_MUSE_VERSION = "1.4.14";
-export const META_MUSE_BUILD_SHA = "dec7d7497fecdad135ec5835a8161dbc92e55b58";
+export const META_MUSE_VERSION = "1.5.1";
+export const META_MUSE_BUILD_SHA = "68cc97be4d989546b472826b5a759532043a0d9f";
 
 function detectMusePlatform(): string {
 	if (typeof process === "undefined") return "linux-x86_64";
@@ -23,7 +23,7 @@ function detectMusePlatform(): string {
 export function formatMetaMuseUserAgent(env?: ProviderEnv): string {
 	const version = getProviderEnvValue("PI_META_MUSE_VERSION", env)?.trim() || META_MUSE_VERSION;
 	const build = getProviderEnvValue("PI_META_MUSE_BUILD_SHA", env)?.trim() || META_MUSE_BUILD_SHA;
-	return `muse-build/${version} (non-interactive; ${detectMusePlatform()}; build ${build})`;
+	return `muse-build/${version} (interactive; ${detectMusePlatform()}; build ${build})`;
 }
 
 export const META_DEFAULT_HEADERS: Readonly<Record<string, string>> = {
@@ -33,7 +33,12 @@ export const META_DEFAULT_HEADERS: Readonly<Record<string, string>> = {
 
 export const META_OAUTH_HEADERS: Readonly<Record<string, string>> = {
 	"user-agent": formatMetaMuseUserAgent(),
-	"x-client-id": "tbh:exec",
+	"x-client-id": "tbh:tui",
+};
+
+/** Muse Code sends `x-tbh-agent-role: main` on /v1/responses only, not on its catalog GETs. */
+export const META_RESPONSES_OAUTH_HEADERS: Readonly<Record<string, string>> = {
+	...META_OAUTH_HEADERS,
 	"x-tbh-agent-role": "main",
 };
 
@@ -248,7 +253,7 @@ export function metaProvider(): Provider<"openai-responses"> {
 							return {
 								...auth,
 								headers: {
-									...META_OAUTH_HEADERS,
+									...META_RESPONSES_OAUTH_HEADERS,
 									...auth.headers,
 								},
 							};
