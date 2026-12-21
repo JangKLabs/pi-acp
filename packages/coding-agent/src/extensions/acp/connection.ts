@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { ndJsonStream, type SendRequestOptions, type Stream } from "@agentclientprotocol/sdk";
+import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExtensionUIContext } from "../../core/extensions/types.ts";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
@@ -9,6 +10,7 @@ import type { AcpElicitation } from "./elicitation.ts";
 import type { AcpNativePermissions } from "./native-permissions.ts";
 import type { PiToolLoan } from "./pi-tools.ts";
 import type { AcpResponse } from "./response.ts";
+import type { AcpSessionSelectors } from "./session-options.ts";
 
 export interface AcpSessionOptions {
 	/** `speed` is the fast-mode control: a boolean or the peer's own select value ("fast", "off", ...). */
@@ -99,6 +101,8 @@ interface AcpSession {
 	readonly resumed: boolean;
 	readonly resumableId?: string;
 	readonly imagePrompts?: boolean;
+	readonly selectors?: AcpSessionSelectors;
+	readonly commands?: readonly AvailableCommand[];
 	cancelTool?(key: string): Promise<void>;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
 	configure?(options: SendRequestOptions, thinkingLevel?: ModelThinkingLevel): Promise<void>;
@@ -224,6 +228,18 @@ export class AcpConnection {
 		if (this.pending) throw new Error("The previous ACP turn is still settling");
 		await session.selectModel(id, setupOptions(signal));
 		this.selectedModel = id;
+	}
+
+	async setOption(key: "mode" | "thought_level", value: string): Promise<void> {
+		if (this.disconnected || !this.session?.selectors) throw new Error("No active ACPx session");
+		if (this.pending) throw new Error("The previous ACP request is still settling");
+		const change = this.session.selectors.configure({ [key]: value }, setupOptions());
+		this.pending = change;
+		try {
+			await change;
+		} finally {
+			if (this.pending === change) this.pending = undefined;
+		}
 	}
 
 	async prompt(

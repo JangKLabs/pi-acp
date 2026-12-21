@@ -1,0 +1,159 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
+import acp, { registerAgent } from "../../src/extensions/acp/index.ts";
+import { acpV2 } from "../../src/extensions/acp/v2.ts";
+import { createHarness, createTestUiContext, getAssistantTexts } from "./harness.ts";
+
+const peer = fileURLToPath(new URL("../fixtures/acp-session-options-agent.mjs", import.meta.url));
+
+async function start(pinned = false, lazy = false) {
+	const dir = mkdtempSync(join(tmpdir(), "acp-controls-"));
+	const wire = join(dir, "wire");
+	const notices: string[] = [];
+	const statuses = new Map<string, string | undefined>();
+	const menus: string[][] = [];
+	const drafts: string[] = [];
+	const local = vi.fn(async () => {});
+	const harness = await createHarness({
+		extensionFactories: [
+			acp,
+			(pi) => {
+				pi.registerCommand("review", { handler: local });
+				registerAgent(pi, acpV2, "guest", {
+					command: process.execPath,
+					args: [peer, wire, lazy ? "mode-only" : "controls"],
+					cwd: dir,
+					start: lazy ? "prompt" : "select",
+					modelId: lazy ? undefined : "fixture",
+					piTools: [],
+					sessionOptions: pinned ? { config: { mode: "default" }, thinkingLevels: ["low", "high"] } : undefined,
+				});
+			},
+		],
+	});
+	const { session } = harness;
+	await session.bindExtensions({
+		mode: "tui",
+		uiContext: createTestUiContext({
+			notify: (message) => notices.push(message),
+			setStatus: (key, text) => statuses.set(key, text),
+			select: async (_title, rows) => {
+				menus.push(rows);
+				return rows.find((row) => row.includes("review"));
+			},
+			setEditorText: (text) => drafts.push(text),
+		}),
+	});
+	const prior = session.model!;
+	await session.setModel(session.modelRuntime.getModel("ACPx", "guest")!);
+	return {
+		harness,
+		session,
+		prior,
+		notices,
+		menus,
+		drafts,
+		statuses,
+		local,
+		started: () => existsSync(wire),
+		trace: () =>
+			readFileSync(wire, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line)),
+		async close() {
+			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			harness.cleanup();
+			rmSync(dir, { recursive: true, force: true });
+		},
+	};
+}
+
+describe("Live ACPx controls", () => {
+	it.each(["/acpx-options", "/acpx-command"])("%s opens a lazy mode-only route without inference", async (first) => {
+		const f = await start(false, true);
+		try {
+			expect(f.started()).toBe(false);
+			await f.session.prompt(first);
+			expect(f.started()).toBe(true);
+			await f.session.prompt(first === "/acpx-options" ? "/acpx-command" : "/acpx-options");
+			expect(f.notices.at(-1)).toBe("mode: default (default, review)");
+			expect(f.drafts).toEqual(["/acpx-command review "]);
+			await f.session.prompt("/acpx-options mode review");
+			expect(f.trace()).toEqual([{ setup: "session/new" }, { set: "approval", type: "id", value: "review" }]);
+			expect(f.session.messages).toEqual([]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("shows negotiated values and applies grouped modes and effort without a prompt", async () => {
+		const f = await start();
+		try {
+			await f.session.prompt("/acpx-options");
+			expect(f.notices.at(-1)).toMatch(/model.*fixture[\s\S]*mode.*default.*review[\s\S]*thought_level.*low.*high/);
+			await f.session.prompt("/acpx-options mode");
+			await f.session.prompt("/acpx-options thought_level high");
+			await f.session.prompt("/acpx-options thought_level high");
+			await f.session.prompt("/acpx-options mode missing");
+			expect(f.notices.at(-1)).toContain("not offered");
+			expect(f.trace()).toEqual([
+				{ setup: "session/new" },
+				{ set: "model", type: "id", value: "fixture" },
+				{ set: "approval", type: "id", value: "review" },
+				{ set: "thought_level", type: "id", value: "high" },
+			]);
+			expect(f.session.messages).toEqual([]);
+			await f.session.prompt("drift");
+			await f.session.prompt("/acpx-options");
+			expect(f.notices.at(-1)).toMatch(/mode: review[\s\S]*thought_level: low/);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("keeps route pins, synchronizes Pi thinking, and won't operate on a previous model", async () => {
+		const f = await start(true);
+		try {
+			await f.session.prompt("/acpx-options mode review");
+			expect(f.notices.at(-1)).toContain("fixed");
+			await f.session.prompt("/acpx-options thought_level high");
+			expect(f.session.thinkingLevel).toBe("high");
+			await f.session.prompt("next");
+			expect(f.trace().slice(2)).toEqual([{ set: "thought_level", type: "id", value: "high" }, { prompt: "next" }]);
+			await f.session.setModel(f.prior);
+			await f.session.prompt("/acpx-options");
+			expect(f.notices.at(-1)).toContain("No active ACPx session");
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("lists setup commands beyond the status, drafts first, dispatches as guest text and honors removals", async () => {
+		const f = await start();
+		try {
+			expect(f.statuses.get("acp-commands")).toContain("(5)");
+			await f.session.prompt("/acpx-command");
+			expect(f.menus[0]).toHaveLength(5);
+			expect(f.menus[0][4]).toMatch(/review.*topic.*Peer review/);
+			expect(f.drafts).toEqual(["/acpx-command review "]);
+			expect(f.session.messages).toEqual([]);
+			await f.session.prompt("/acpx-command review release notes");
+			await vi.waitFor(() => expect(getAssistantTexts(f.harness)).toHaveLength(1));
+			expect(f.local).not.toHaveBeenCalled();
+			await f.session.prompt("/acpx-command compact");
+			await vi.waitFor(() => expect(getAssistantTexts(f.harness)).toHaveLength(2));
+			expect(f.statuses.get("acp-commands")).toBeUndefined();
+			await f.session.prompt("/acpx-command compact");
+			expect(f.notices.at(-1)).toContain("not offered");
+			await f.session.prompt("/acpx-options thought_level high");
+			expect(f.notices.at(-1)).toContain("not offered");
+			expect(f.trace().slice(2)).toEqual([{ prompt: "/review release notes" }, { prompt: "/compact" }]);
+		} finally {
+			await f.close();
+		}
+	});
+});

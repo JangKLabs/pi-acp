@@ -99,7 +99,7 @@ export class AcpSessionSelectors {
 		this.confirm("speed", value.value);
 	}
 
-	private selector(category: string) {
+	selector(category: string) {
 		const option = this.options?.find((entry) => (entry.category ?? entry.configId) === category);
 		return option && SessionConfigOption.isSelect(option) ? option : undefined;
 	}

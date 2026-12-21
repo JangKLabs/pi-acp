@@ -221,14 +221,24 @@ export const acpV2: AcpFamily = {
 					else {
 						reader = active;
 						for (const params of opening ?? []) {
-							if (params.sessionId === id) active.project(params.update);
-							else active.receiveChild(params);
+							if (params.sessionId !== id) active.receiveChild(params);
+							else if (SessionUpdate.isConfigOptionUpdate(params.update)) {
+								if (!session.configOptions) selectors.update(params.update.configOptions);
+							} else if (!session.availableCommands || !SessionUpdate.isAvailableCommandsUpdate(params.update)) {
+								active.project(params.update);
+							}
 						}
+						// The reply follows any opening replay. An explicit [] clears the inventory.
+						if (session.availableCommands) active.setCommands(session.availableCommands);
 						opening = undefined;
 					}
 					return {
 						resumed: session.resumed,
 						resumableId: id,
+						selectors,
+						get commands() {
+							return active.commands;
+						},
 						cancelTool: (key) => active.cancelTool(key),
 						imagePrompts,
 						selectModel: (modelId, options) => selectors.selectModel(modelId, options),
@@ -352,16 +362,26 @@ class SessionReader {
 		if (!this.stopped && SessionUpdate.isStateUpdate(update)) this.projections?.childState(sessionId, update);
 	}
 
+	get commands(): readonly AvailableCommand[] {
+		return this.availableCommands;
+	}
+
+	setCommands(commands: AvailableCommand[]): void {
+		this.availableCommands = commands;
+		const names = commands
+			.slice(0, 4)
+			.map(({ name }) => `/${name}`)
+			.join(", ");
+		this.ui?.setStatus(
+			"acp-commands",
+			commands.length ? compact(`ACPx commands (${commands.length}): ${names}`) : undefined,
+		);
+	}
+
 	project(event: SessionUpdate): boolean {
 		if (!this.projections) return false;
 		if (SessionUpdate.isAvailableCommandsUpdate(event)) {
-			this.availableCommands = event.availableCommands;
-			const count = this.availableCommands.length;
-			const names = this.availableCommands
-				.slice(0, 4)
-				.map(({ name }) => `/${name}`)
-				.join(", ");
-			this.ui?.setStatus("acp-commands", count ? compact(`ACPx commands (${count}): ${names}`) : undefined);
+			this.setCommands(event.availableCommands);
 			return true;
 		}
 		return this.projections.receive(event);

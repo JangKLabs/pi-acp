@@ -13,11 +13,20 @@ if (scenario === "speed" || scenario === "speed-clobber") { values.speed = "slow
 if (scenario === "speed-codex") { values["fast-mode"] = "off"; allowed["fast-mode"] = ["off", "fast"]; }
 if (scenario === "speed-grok") { values["fast-mode"] = "false"; allowed["fast-mode"] = ["false", "true"]; }
 const booleans = scenario === "speed-claude" ? { fast: false } : {};
+const controls = scenario === "controls" || scenario === "mode-only";
+if (scenario === "mode-only") {
+	delete values.model;
+	delete values.thought_level;
+}
+const commands = ["one", "two", "three", "compact", "review"].map((name) => ({
+	type: "command", name, description: `Peer ${name}`,
+	...(name === "review" && { input: { type: "text", hint: "topic" } }),
+}));
 const configOptions = () => [
 	...Object.entries(values).filter(([key]) => scenario !== "nomodel" || key !== "model").map(([key, currentValue]) => ({
 		// Codex names the selector fast-mode under the speed category.
-		configId:key, category:key === "fast-mode" ? "speed" : key, name:key, type:"select", currentValue,
-		options: allowed[key].map((value) => ({value, name:value})),
+		configId:controls && key === "mode" ? "approval" : key, category:key === "fast-mode" ? "speed" : key, name:key, type:"select", currentValue,
+		options: controls && key === "mode" ? [{groupId:"policy", name:"Policy", options:allowed[key].map((value) => ({value, name:value}))}] : allowed[key].map((value) => ({value, name:value})),
 	})),
 	...Object.entries(booleans).map(([key, currentValue]) => ({ configId:key, category:"speed", name:key, type:"boolean", currentValue })),
 ];
@@ -34,11 +43,12 @@ for await (const line of createInterface({input:process.stdin})) {
 		}}});
 	} else if (method === "session/new" || method === "session/resume") {
 		trace({setup:method, meta:params._meta, systemPrompt:params.systemPrompt, dirs:params.additionalDirectories});
-		reply(id, { ...(method === "session/new" && { sessionId }), configOptions: configOptions() });
+		reply(id, { ...(method === "session/new" && { sessionId }), configOptions: configOptions(), ...(controls && {availableCommands:commands}) });
 	} else if (method === "session/set_config_option") {
 		const {configId, type, value} = params;
 		trace({set:configId, type, value});
-		if (type === "boolean") booleans[configId] = value;
+		if (controls && configId === "approval") values.mode = value;
+		else if (type === "boolean") booleans[configId] = value;
 		else if (scenario !== "mismatch" || configId !== "thought_level") values[configId] = value;
 		if (configId === "mode") values.thought_level = "low";
 		if (configId === "speed" && scenario === "speed-clobber") values.mode = "default";
@@ -50,6 +60,10 @@ for await (const line of createInterface({input:process.stdin})) {
 		reply(id, {messageId});
 		update("user_message", {messageId,content:params.prompt});
 		update("state_update", {state:"running"});
+		if (controls && input === "/compact") {
+			update("available_commands_update", {availableCommands:[]});
+			update("config_option_update", {configOptions:configOptions().filter((o) => o.configId !== "thought_level")});
+		}
 		if (input === "drift") {
 			values.thought_level = "low";
 			update("config_option_update", {configOptions:configOptions()});

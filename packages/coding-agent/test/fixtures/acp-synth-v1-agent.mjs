@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 
 const dir = process.argv[2];
 const hookMode = process.argv[3] === "--hook-collapse";
+const controls = process.argv[3] === "--controls";
 const trace = (entry) => appendFileSync(join(dir, "native.jsonl"), `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
 const content = (text) => ({ type: "text", text });
@@ -164,12 +165,24 @@ for await (const line of createInterface({ input: process.stdin })) {
 			assert.deepEqual(hook("SessionStart"), { injectSteps: [{ systemMessage: { systemMessage: "Pi hook append marker" } }] });
 			assert.deepEqual(hook("SessionStart"), {});
 		}
-		send({ id, result: { sessionId, configOptions } });
+		if (controls) update({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Compact conversation" }] });
+		const modes = controls ? { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }, { id: "deny", name: "Deny" }] } : undefined;
+		send({ id, result: { sessionId, configOptions, modes } });
+	} else if (controls && method === "session/set_mode") {
+		assert.equal(params.modeId, "deny");
+		send({ id, result: {} });
 	} else if (method === "session/set_config_option") {
-		assert.equal(params.configId, "model");
-		assert.equal(params.value, "fixture");
 		assert.equal(params.type, undefined);
-		configOptions[0].currentValue = params.value;
+		if (controls && params.configId === "thought_level") {
+			assert.equal(params.value, "high");
+			configOptions[1].currentValue = params.value;
+		} else {
+			assert.equal(params.configId, "model");
+			assert.equal(params.value, "fixture");
+			configOptions[0].currentValue = params.value;
+			if (controls) configOptions.push({ id: "thought_level", type: "select", name: "Reasoning effort", currentValue: "low",
+				options: [{ group: "effort", name: "Effort", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] }] });
+		}
 		send({ id, result: { configOptions } });
 	} else if (method === "session/prompt") {
 		assert.equal(active, undefined, "Roger dispatched overlapping ACP1 turns");

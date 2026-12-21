@@ -4,6 +4,7 @@
 
 ### Added
 
+- `/acpx-options` shows the live agent's model, mode and reasoning choices. Use `/acpx-options mode` or `/acpx-options thought_level` to pick a value. `/acpx-command` lists guest commands and drafts a selection; `/acpx-command compact` sends `/compact` to the guest rather than compacting Pi's own session
 - Added the `roger-id32.ts` example extension. `/roger-id32` demonstrates signed local attachment and reconnection without reading Roger's keys or starting a model session
 - Added the `markdown.showLinkUrls` setting ("Show link URLs" in `/settings`) to print link targets next to clickable links
 - Added `ModelRuntime.dispose()`, which stops a model runtime's catalog refreshes and auth resolution and resolves when its credential writes in progress have finished. `AgentSessionRuntime` calls it on a model runtime that a session replacement retires; a factory that gives every session the same model runtime keeps it usable, and must not return a retired one again ([#11692](https://github.com/earendil-works/pi/issues/11692))

@@ -13,7 +13,7 @@ import {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../../src/core/session-manager.ts";
-import { registerAgent } from "../../src/extensions/acp/index.ts";
+import acpExtension, { registerAgent } from "../../src/extensions/acp/index.ts";
 import { acpV1 } from "../../src/extensions/acp/v1.ts";
 import { acpV2 } from "../../src/extensions/acp/v2.ts";
 import roger from "../../src/extensions/roger/index.ts";
@@ -354,6 +354,49 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 			}
 		},
 	);
+
+	it("uses a v1 mode, conditional reasoning effort and the guest's /compact through ACPx", async () => {
+		const notices: string[] = [];
+		const h = await createHarness({
+			extensionFactories: [
+				acpExtension,
+				(pi) =>
+					void registerAgent(pi, acpV2, "guest", {
+						command: binary!,
+						args: ["acpx", "agent", "--synthesize", "--", process.execPath, peer, dir, "--controls"],
+						cwd: dir,
+						modelId: "fixture",
+						start: "select",
+						piTools: [],
+					}),
+			],
+		});
+		try {
+			await h.session.bindExtensions({
+				mode: "tui",
+				uiContext: createTestUiContext({ notify: (text) => notices.push(text) }),
+			});
+			await h.session.setModel(h.session.modelRuntime.getModel("ACPx", "guest")!);
+			await h.session.prompt("/acpx-options mode deny");
+			await h.session.prompt("/acpx-options thought_level high");
+			await h.session.prompt("/acpx-options");
+			expect(notices.at(-1)).toMatch(/model: fixture[\s\S]*mode: deny[\s\S]*thought_level: high/);
+			expect(h.session.messages).toEqual([]);
+			await h.session.prompt("/acpx-command compact");
+			await vi.waitFor(() => expect(getAssistantTexts(h)).toEqual(["echo:/compact"]));
+			expect(trace().flatMap((row) => row.method ?? [])).toEqual([
+				"initialize",
+				"session/new",
+				"session/set_config_option",
+				"session/set_mode",
+				"session/set_config_option",
+				"session/prompt",
+			]);
+		} finally {
+			await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			h.cleanup();
+		}
+	});
 
 	it.each([acpV1, acpV2])("$name: compacts through Roger with an independent native session", async (family) => {
 		const h = await createHarness({

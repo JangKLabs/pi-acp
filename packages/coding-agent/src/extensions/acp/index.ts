@@ -14,6 +14,7 @@ import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
 import { AcpConnection, type AcpFamily, type AcpPrompt, type Launch, type ModelCapabilities } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
+import { type ActiveRoute, registerLiveControls } from "./live-controls.ts";
 import { AcpNativePermissions } from "./native-permissions.ts";
 import { DEFAULT_LENT_TOOLS, PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
@@ -25,6 +26,15 @@ import { acpV2 } from "./v2.ts";
 export default function acp(pi: ExtensionAPI): void {
 	registerFamily(pi, acpV2);
 	registerFamily(pi, acpV1);
+	registerLiveControls(
+		pi,
+		(ctx) => endpoints.get(ctx.sessionManager),
+		async (ctx) => {
+			if (!endpoints.has(ctx.sessionManager) && ctx.isIdle() && !ctx.hasPendingMessages()) {
+				await selectedRoutes.get(ctx.sessionManager)?.(ctx);
+			}
+		},
+	);
 	const cancel = {
 		description: "Cancel a currently cancellable ACP tool call or terminal by its displayed ID",
 		handler: async (args, ctx) => {
@@ -108,6 +118,7 @@ function registerFamily(pi: ExtensionAPI, family: AcpFamily): void {
 
 interface LiveEndpoint {
 	key: string;
+	active?: ActiveRoute;
 	connection: AcpConnection;
 	loan?: PiToolLoan;
 	watermark?: string;
@@ -120,6 +131,8 @@ interface LiveEndpoint {
 // The same session manager is passed to both built-in ACP registration paths (env and Roger).
 const summaries = new WeakMap<ReadonlySessionManager, Promise<void>>();
 const endpoints = new WeakMap<ReadonlySessionManager, LiveEndpoint>();
+// Restored and prompt-start routes can be inspected without submitting a first user turn.
+const selectedRoutes = new WeakMap<ReadonlySessionManager, (ctx: ExtensionContext) => Promise<void>>();
 const navigated = new WeakSet<ReadonlySessionManager>();
 
 /** Thinking levels the catalogue advertised, kept only when Pi knows them. */
@@ -299,17 +312,32 @@ export function registerAgent(
 		}
 		return live;
 	}
-	const offSelect = pi.on("model_select", async ({ model, source }, ctx) => {
-		if (model.provider !== family.provider || model.id !== id || source === "restore") return;
-		if (launch.start !== "select" && !endpoints.has(ctx.sessionManager)) return;
+	async function select(live: LiveEndpoint, signal?: AbortSignal) {
+		live.active = undefined;
+		await live.connection.selectModel(launch.modelId, signal);
+		live.active = { provider: family.provider, model: id, config, levels };
+	}
+	let registered = true;
+	async function connectSelected(ctx: ExtensionContext) {
+		if (!registered || ctx.model?.provider !== family.provider || ctx.model.id !== id) return;
 		const live = await open(ctx);
 		try {
-			await live.connection.selectModel(launch.modelId);
+			await select(live);
 		} catch (error) {
 			if (endpoints.get(ctx.sessionManager) === live) {
 				ctx.ui.notify(`${name}: ${error instanceof Error ? error.message : String(error)}`, "error");
 			}
 		}
+	}
+	const offStart = pi.on("session_start", (_event, ctx) => {
+		if (family.connect === acpV2.connect && ctx.model?.provider === family.provider && ctx.model.id === id)
+			selectedRoutes.set(ctx.sessionManager, connectSelected);
+	});
+	const offSelect = pi.on("model_select", async ({ model, source }, ctx) => {
+		if (model.provider !== family.provider || model.id !== id) return;
+		if (family.connect === acpV2.connect) selectedRoutes.set(ctx.sessionManager, connectSelected);
+		if (source === "restore" || (launch.start !== "select" && !endpoints.has(ctx.sessionManager))) return;
+		await connectSelected(ctx);
 	});
 
 	const { thinkingLevels, images, config } = launch.sessionOptions ?? {};
@@ -420,7 +448,7 @@ export function registerAgent(
 				};
 				await summaries.get(ctx.sessionManager);
 				const live = await open(ctx);
-				await live.connection.selectModel(launch.modelId, signal);
+				await select(live, signal);
 				const manager = ctx.sessionManager;
 
 				const history = unseenHistory(manager, live.watermark);
@@ -499,6 +527,8 @@ export function registerAgent(
 		},
 	});
 	return () => {
+		registered = false;
+		offStart();
 		offSelect();
 		pi.unregisterVirtualModel(family.provider, id);
 	};
