@@ -1,5 +1,16 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import {
+	accessSync,
+	constants,
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -354,6 +365,60 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 			}
 		},
 	);
+
+	it("runs a managed no-loan session through Pi's strict ACPv2 client", async () => {
+		const state = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "pi-m-"));
+		vi.stubEnv("HOME", state);
+		vi.stubEnv("XDG_CONFIG_HOME", join(state, "config"));
+		vi.stubEnv("XDG_CACHE_HOME", join(state, "cache"));
+		vi.stubEnv("XDG_STATE_HOME", state);
+		vi.stubEnv("ROGER_ACP_OWNER_EPOCH", undefined);
+		const key = "fixture/fixture";
+		const owners = join(state, "roger-acp", "owner");
+		const owner = spawn(binary!, ["acpx", "owner", "--key", key], { stdio: "ignore", timeout: 15_000 });
+		const finished = once(owner, "close");
+		try {
+			await vi.waitFor(
+				() => {
+					const [slot] = readdirSync(owners);
+					expect(existsSync(join(owners, slot, "sock"))).toBe(true);
+				},
+				{ timeout: 5000 },
+			);
+			const h = await createHarness({
+				extensionFactories: [
+					acpExtension,
+					(pi) =>
+						void registerAgent(pi, acpV2, "managed", {
+							command: binary!,
+							args: ["acpx", "open", "--managed", key],
+							cwd: dir,
+							piTools: [],
+						}),
+				],
+			});
+			try {
+				await h.session.setModel(h.session.modelRuntime.getModel("ACPx", "managed")!);
+				await h.session.prompt("managed input");
+				expect(getAssistantTexts(h)).toEqual(["echo:managed input"]);
+			} finally {
+				await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+				h.cleanup();
+			}
+			expect((await finished)[0]).toBe(0);
+			expect(trace().flatMap((frame) => frame.method ?? [])).toEqual([
+				"initialize",
+				"session/new",
+				"session/set_config_option", // The managed key selects the fixture model.
+				"session/prompt",
+				"session/close",
+			]);
+		} finally {
+			if (owner.exitCode === null && owner.signalCode === null) owner.kill();
+			await finished;
+			rmSync(state, { recursive: true, force: true });
+		}
+	}, 20_000);
 
 	it("uses a v1 mode, conditional reasoning effort and the guest's /compact through ACPx", async () => {
 		const notices: string[] = [];
