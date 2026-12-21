@@ -187,32 +187,38 @@ function buildMetaThinkingLevelMap(
 	};
 }
 
+function mergeMetaModel(
+	baselineById: ReadonlyMap<string, Model<"openai-responses">>,
+	model: Model<"openai-responses">,
+): Model<"openai-responses"> {
+	const base = baselineById.get(model.id);
+	if (!base) {
+		return {
+			...model,
+			compat: { ...META_RESPONSES_COMPAT, ...model.compat },
+			inputLimits: mergeMetaInputLimits(model.inputLimits),
+		};
+	}
+	return {
+		...model,
+		name: model.name || base.name,
+		cost: model.cost ?? base.cost,
+		contextWindow: model.contextWindow || base.contextWindow,
+		maxTokens: model.maxTokens || base.maxTokens,
+		reasoning: model.reasoning ?? base.reasoning,
+		thinkingLevelMap: model.thinkingLevelMap ?? base.thinkingLevelMap,
+		compat: { ...META_RESPONSES_COMPAT, ...base.compat, ...model.compat },
+		inputLimits: mergeMetaInputLimits(model.inputLimits, base.inputLimits),
+	};
+}
+
 function mergeWithBaseline(
 	baselineById: ReadonlyMap<string, Model<"openai-responses">>,
 	models: readonly Model<"openai-responses">[],
 ): Model<"openai-responses">[] {
 	const merged = new Map<string, Model<"openai-responses">>(baselineById);
 	for (const model of models) {
-		const base = baselineById.get(model.id);
-		if (base) {
-			merged.set(model.id, {
-				...model,
-				name: model.name || base.name,
-				cost: model.cost ?? base.cost,
-				contextWindow: model.contextWindow || base.contextWindow,
-				maxTokens: model.maxTokens || base.maxTokens,
-				reasoning: model.reasoning ?? base.reasoning,
-				thinkingLevelMap: model.thinkingLevelMap ?? base.thinkingLevelMap,
-				compat: { ...META_RESPONSES_COMPAT, ...base.compat, ...model.compat },
-				inputLimits: mergeMetaInputLimits(model.inputLimits, base.inputLimits),
-			});
-		} else {
-			merged.set(model.id, {
-				...model,
-				compat: { ...META_RESPONSES_COMPAT, ...model.compat },
-				inputLimits: mergeMetaInputLimits(model.inputLimits),
-			});
-		}
+		merged.set(model.id, mergeMetaModel(baselineById, model));
 	}
 	return [...merged.values()];
 }
@@ -351,7 +357,10 @@ export function metaProvider(): Provider<"openai-responses"> {
 			}
 
 			if (discovered.length === 0 || context.signal.aborted) return;
-			const next = mergeWithBaseline(baselineById, discovered);
+			// A successful live fetch is authoritative: the account's list replaces the
+			// baseline, so models it no longer serves disappear. Offline stored-snapshot
+			// restores above still fall back to the union with the baseline.
+			const next = discovered.map((model) => mergeMetaModel(baselineById, model));
 			await context.publish({
 				persist: { models: next, checkedAt: Date.now() },
 				update: () => {

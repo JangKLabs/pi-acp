@@ -262,7 +262,7 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		}
 	});
 
-	it("refreshes /muse-code/models and preserves baseline models over stale stored snapshots", async () => {
+	it("restores stored snapshots over the baseline, then lets a successful live fetch replace the list", async () => {
 		const provider = metaProvider();
 		expect(provider.headers).toEqual({
 			"x-api-version": "1.0.0",
@@ -332,10 +332,8 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		});
 
 		const ids = provider.getModels().map((m) => m.id);
-		expect(ids).toContain("muse-spark-1.3");
-		expect(ids).toContain("muse-wonder-full-2.0");
-		expect(ids).not.toContain("muse-image-1.0");
-		expect(persistedModels?.length).toBe(7);
+		expect(ids).toEqual(["muse-wonder-full-2.0"]);
+		expect(persistedModels?.length).toBe(1);
 
 		const discovered = provider.getModels().find((m) => m.id === "muse-wonder-full-2.0");
 		expect(discovered).toMatchObject({
