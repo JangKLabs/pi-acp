@@ -432,6 +432,55 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 			h.cleanup();
 		}
 	});
+	it.each([false, true])(
+		"opens the agent default without a model setter or prompt (gained models: %s)",
+		async (online) => {
+			symlinkSync(binary!, join(dir, "roger"));
+			vi.stubEnv("PATH", `${dir}:${dirname(binary!)}:${process.env.PATH}`);
+			writeFileSync(
+				config,
+				JSON.stringify({
+					targets: [
+						{
+							id: "guest",
+							harness_label: "Mode only",
+							transport: "local",
+							command: [process.execPath, peer, dir, "--mode-only"],
+						},
+					],
+				}),
+			);
+			writeFileSync(join(dir, "roger.json"), JSON.stringify({ defaultPiTools: [], autoDiscover: false }));
+			const notices: string[] = [];
+			const h = await createHarness({ extensionFactories: [acpExtension, roger] });
+			try {
+				const { session } = h;
+				await session.bindExtensions({
+					mode: "tui",
+					uiContext: createTestUiContext({ notify: (text) => notices.push(text) }),
+				});
+				await session.modelRuntime.refreshPickerModels(new AbortController().signal);
+				const route = session.modelRuntime.getModel("ACPx", "guest/default");
+				expect(route).toMatchObject({ name: "Agent default" });
+				// A stale fallback must not select a real model called "default" when setup gains choices.
+				if (online) writeFileSync(join(dir, "online"), "1");
+				await session.setModel(route!);
+				await session.prompt("/acpx-options mode deny");
+				await session.prompt("/acpx-options");
+				expect(notices.at(-1)).toBe(`${online ? "model: fixture (default, fixture)\n" : ""}mode: deny (ask, deny)`);
+				expect(session.messages).toEqual([]);
+				const methods = trace().flatMap((row) => row.method ?? []);
+				expect(methods).toContain("session/set_mode");
+				expect(methods).not.toContain("session/set_config_option");
+				expect(methods).not.toContain("session/set_model");
+				expect(methods).not.toContain("session/prompt");
+			} finally {
+				await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+				h.cleanup();
+			}
+		},
+	);
+
 	it("registers the real Roger wire v1 catalog row under ACPx without probing the agent", async () => {
 		symlinkSync(binary!, join(dir, "roger"));
 		vi.stubEnv("PATH", `${dir}:${dirname(binary!)}:${process.env.PATH}`);

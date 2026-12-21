@@ -1,14 +1,15 @@
 // Controlled ACP1 agent for Roger synthesis; the fixture calls MCP over native HTTP.
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const dir = process.argv[2];
 const hookMode = process.argv[3] === "--hook-collapse";
-const controls = process.argv[3] === "--controls";
+const modeOnly = process.argv[3] === "--mode-only";
+const controls = modeOnly || process.argv[3] === "--controls";
 const trace = (entry) => appendFileSync(join(dir, "native.jsonl"), `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
 const content = (text) => ({ type: "text", text });
@@ -167,7 +168,9 @@ for await (const line of createInterface({ input: process.stdin })) {
 		}
 		if (controls) update({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Compact conversation" }] });
 		const modes = controls ? { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }, { id: "deny", name: "Deny" }] } : undefined;
-		send({ id, result: { sessionId, configOptions, modes } });
+		const online = modeOnly && existsSync(join(dir, "online"));
+		if (online) configOptions[0].currentValue = "fixture";
+		send({ id, result: { sessionId, configOptions: modeOnly && !online ? [] : configOptions, modes } });
 	} else if (controls && method === "session/set_mode") {
 		assert.equal(params.modeId, "deny");
 		send({ id, result: {} });

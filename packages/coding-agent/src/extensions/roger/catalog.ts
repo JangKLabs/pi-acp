@@ -20,11 +20,13 @@ const row = z
 		harness_label: text,
 		acp_version: z.union([z.literal(1), z.literal(2)]),
 		model_id: text,
+		agent_default: z.boolean().default(false),
 		display_name: text,
 		transport: z.enum(["local", "remote"]),
 		...modelCapabilities.shape,
 	})
 	.refine((r) => {
+		if (r.agent_default && (r.transport !== "local" || r.model_id !== "default")) return false;
 		const id = `${r.target}/${r.model_id}`;
 		return r.key === id || r.key === `acpx/${id}`;
 	});
@@ -66,6 +68,7 @@ export async function registerCatalog(
 			name: string;
 			label: string;
 			local: boolean;
+			agentDefault: boolean;
 			synthesize: boolean;
 			facts: ReturnType<typeof capabilitiesOf>;
 			remove: () => void;
@@ -114,6 +117,7 @@ export async function registerCatalog(
 			const { target, model_id: modelId, display_name: name, acp_version: version } = model;
 			const facts = capabilitiesOf(model);
 			const local = model.transport === "local";
+			const agentDefault = model.agent_default;
 			// Roger adapts local v1 in open; remote v1 is forwarded as-is.
 			const synthesize = !local && version === 1;
 			const label = target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
@@ -123,12 +127,14 @@ export async function registerCatalog(
 				current.name === name &&
 				current.label === label &&
 				current.local === local &&
+				current.agentDefault === agentDefault &&
 				current.synthesize === synthesize &&
 				isDeepStrictEqual(current.facts, facts)
 			)
 				continue;
 			current?.remove();
-			const args = ["acp", "open", id];
+			// The peer can gain a real model called "default" between the probe and live setup.
+			const args = agentDefault ? ["acp", "open", "--agent-default", id] : ["acp", "open", id];
 			const endpointArgs = ["acp", "open", target];
 			const remove = registerRogerAgent(
 				pi,
@@ -138,7 +144,7 @@ export async function registerCatalog(
 					args: synthesize ? synthesizeLegacy(args) : args,
 					endpointArgs: synthesize ? synthesizeLegacy(endpointArgs) : endpointArgs,
 					cwd: local ? undefined : config.cwd,
-					modelId,
+					modelId: agentDefault ? undefined : modelId,
 					start: "select",
 					mcp: config.mcp?.[target],
 					mcpOverAcp: config.mcpOverAcp?.[target],
@@ -151,7 +157,7 @@ export async function registerCatalog(
 				name,
 				label,
 			);
-			registered.set(id, { name, label, local, synthesize, facts, remove });
+			registered.set(id, { name, label, local, agentDefault, synthesize, facts, remove });
 		}
 	}
 
