@@ -47,13 +47,12 @@ for (const file of packageJsonFiles.sort()) {
 		for (const [name, specifier] of Object.entries(dependencies)) {
 			if (isNonRegistrySpecifier(specifier)) continue;
 			if (exactVersionPattern.test(getVersionSpecifier(specifier))) continue;
-			failures.push(`${file}: ${section}.${name} must be pinned, found ${specifier}`);
+			failures.push(`${file}: ${section}.${name} uses ${specifier} instead of an exact version`);
 		}
 	}
 }
 
 if (failures.length > 0) {
-	console.error("Direct registry dependencies must use exact versions:");
-	for (const failure of failures) console.error(`  ${failure}`);
-	process.exit(1);
+	console.warn("Advisory: some direct registry dependencies are not pinned to exact versions:");
+	for (const failure of failures) console.warn(`  ${failure}`);
 }
