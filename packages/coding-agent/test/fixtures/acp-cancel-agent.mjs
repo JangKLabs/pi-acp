@@ -37,7 +37,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		v1 = params.protocolVersion === 1;
 		send({ id, result: v1
 			? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } }
-			: { protocolVersion: 2, info: { name: "controlled-peer", version: "1" }, capabilities: { session: {} } } });
+			: { protocolVersion: 2, info: { name: "controlled-peer", version: "1" }, capabilities: process.argv[3] === "sparse" ? {} : { session: {} } } });
 	} else if (method === "session/new") {
 		sessionId = randomUUID();
 		writeFileSync(remote, sessionId);

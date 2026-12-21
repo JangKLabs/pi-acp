@@ -26,8 +26,8 @@ const reverse = new Map();
 let nextId = 0;
 
 function ask(form) {
-	// Roger synthesizes forms itself; whether it forwards the client's elicitation capability is its choice.
-	assert.ok(formCap === undefined || formCap.form);
+	// A v1 peer needs its own capability spelling even when the first offer is v2.
+	assert.ok(formCap?.form);
 	const id = `question-${++nextId}`;
 	const pending = Promise.withResolvers();
 	reverse.set(id, pending);

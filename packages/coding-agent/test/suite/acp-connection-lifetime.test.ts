@@ -146,6 +146,19 @@ describe.each([acpV1, acpV2])("$name connection lifetime", (family) => {
 	});
 
 	if (family === acpV2)
+		it("tries a plain v2 session when the peer omits the session marker", async () => {
+			const client = await open("sparse");
+			try {
+				expect(await client.prompt("hello")).toMatchObject({ content: [{ text: "answer: hello" }] });
+				expect(client.wire("initialize")).toMatchObject([{ params: { protocolVersion: 2 } }]);
+				expect(client.wire("session/new")).toMatchObject([{ params: { mcpServers: [] } }]);
+				expect(client.wire("session/prompt")).toHaveLength(1);
+			} finally {
+				await client.close();
+			}
+		});
+
+	if (family === acpV2)
 		it("retries one known-uninserted internal prompt error with the same key", async () => {
 			const client = await open();
 			try {

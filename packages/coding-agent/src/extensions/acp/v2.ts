@@ -132,13 +132,9 @@ export const acpV2: AcpFamily = {
 				);
 				const result = initialized;
 				if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error("The peer does not support ACPv2");
-				// Negotiation stays valid without optional capabilities. Block only session/new
-				// (and thus prompt) when capabilities.session is absent; never reject the connection
-				// for absent quota/image/MCP/auth or other optional extensions.
-				if (!result.capabilities?.session) {
-					throw new Error("ACPv2 session/new unsupported: agent did not advertise capabilities.session");
-				}
-				const sessionCaps = result.capabilities.session;
+				// Some v2 peers omit the session marker but accept session/new. Try the
+				// requested setup without assuming support for any optional capabilities.
+				const sessionCaps = result.capabilities?.session ?? {};
 				// Images follow what the peer advertises unless the route turns them off.
 				const imagePrompts = target.sessionOptions?.images !== false && !!sessionCaps.prompt?.image;
 				const directories = target.sessionOptions?.additionalDirectories;

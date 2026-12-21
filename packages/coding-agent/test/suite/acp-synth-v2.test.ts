@@ -31,6 +31,7 @@ interface NativeTrace {
 	sessionId?: string;
 	key?: string;
 	input?: string;
+	protocol?: number;
 	formCap?: unknown;
 	formReply?: unknown;
 	http?: string;
@@ -313,10 +314,13 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 				await pi.session.prompt("follow-up");
 				expect(getAssistantTexts(pi).at(-1)).toBe("echo:follow-up");
 				const native = trace();
-				// Roger synthesizes the form itself, so the v1 peer never sees the client elicitation capability.
-				expect(native.filter((frame) => frame.formCap).map((frame) => frame.formCap)).toEqual(
-					family === acpV1 ? [{ form: {} }] : [],
-				);
+				// The peer selects v1 on the first offer. It needs the legacy capability spelling on that offer.
+				expect(native.filter((frame) => frame.method === "initialize").map((frame) => frame.protocol)).toEqual([
+					family === acpV1 ? 1 : 2,
+				]);
+				expect(native.filter((frame) => frame.formCap).map((frame) => frame.formCap)).toEqual([
+					family === acpV1 ? { form: {} } : { form: {}, url: {} },
+				]);
 				expect(native.filter((frame) => frame.method === "session/set_config_option")).toHaveLength(1);
 				expect(native.filter((frame) => frame.method === "session/new")).toHaveLength(1);
 				expect(native.filter((frame) => frame.method === "session/close")).toHaveLength(0);
