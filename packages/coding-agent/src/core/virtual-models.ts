@@ -124,6 +124,11 @@ export function isVirtualModel(model: { api: string }): boolean {
 	return model.api === VIRTUAL_MODEL_API;
 }
 
+/** An unavailable ACPx route still names the selected agent, not a physical model it used. */
+export function holdsVirtualSelection(provider: string, model: Model<Api> | undefined): boolean {
+	return model ? isVirtualModel(model) : provider.toLowerCase() === "acpx";
+}
+
 /** Latest successful response, skipping failed or aborted requests, including failed routing. */
 export function findLatestResponse(messages: readonly AgentMessage[]): AssistantMessage | undefined {
 	for (let i = messages.length - 1; i >= 0; i--) {
@@ -139,7 +144,7 @@ export function findLatestResponse(messages: readonly AgentMessage[]): Assistant
  * The model selection a session branch records. A virtual `model_change` holds until the next
  * `model_change`, because responses name the physical models it routed to. Otherwise the latest
  * physical response wins, as in sessions without virtual models. A virtual model that is no longer
- * registered does not hold, so the selection falls back to the physical model that answered last.
+ * registered falls back to the physical model that answered last, except for an explicit ACPx route.
  *
  * Only the last `model_change` can hold, so this looks up at most one model in the catalog.
  */
@@ -156,7 +161,7 @@ export function getBranchSelection(
 			const response = { provider: entry.message.provider, modelId: entry.message.model };
 			const change = findLastModelChange(branch, i);
 			const model = change && getModel(change.provider, change.modelId);
-			return change && model && isVirtualModel(model) ? change : response;
+			return change && holdsVirtualSelection(change.provider, model) ? change : response;
 		}
 	}
 	return undefined;

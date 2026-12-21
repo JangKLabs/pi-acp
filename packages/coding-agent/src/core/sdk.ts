@@ -14,7 +14,7 @@ import type { ExtensionRunner, LoadExtensionsResult, SessionStartEvent, ToolDefi
 import { createToolNameMatcher } from "./mcp-servers.ts";
 import { convertToLlm } from "./messages.ts";
 import { getModelProviderLabel } from "./model-display.ts";
-import { findInitialModel } from "./model-resolver.ts";
+import { acpxRoute, findInitialModel } from "./model-resolver.ts";
 import { ModelRuntime } from "./model-runtime.ts";
 import type { ResourceLoader } from "./resource-loader.ts";
 import { DefaultResourceLoader } from "./resource-loader.ts";
@@ -58,6 +58,8 @@ export interface CreateAgentSessionOptions {
 
 	/** Model to use. Default: from settings, else first available */
 	model?: Model<any>;
+	/** An explicit model selection failed. Keep the session unselected instead of falling back. */
+	unavailableModelMessage?: string;
 	/** Thinking level. Default: from settings, else 'medium' (clamped to model capabilities) */
 	thinkingLevel?: ThinkingLevel;
 	/** Models available for cycling (Ctrl+P in interactive mode) */
@@ -214,7 +216,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const hasThinkingEntry = sessionManager.getBranch().some((entry) => entry.type === "thinking_level_change");
 
 	let model = options.model;
-	let modelFallbackMessage: string | undefined;
+	let unavailableModelMessage = model ? undefined : options.unavailableModelMessage;
+	let modelFallbackMessage = unavailableModelMessage;
 
 	// Assistant messages name the physical model that answered, so a virtual selection is only in
 	// model_change entries.
@@ -222,8 +225,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		modelRuntime.getModel(provider, modelId),
 	);
 
-	// If session has data, try to restore model from it
-	if (!model && hasExistingSession && sessionModel) {
+	// A recorded ACPx destination outranks a different settings default. Use the
+	// same exact lookup as a saved default, without probing during restore.
+	const savedRoute =
+		hasExistingSession && sessionModel ? acpxRoute(sessionModel.provider, sessionModel.modelId) : undefined;
+	if (!model && !unavailableModelMessage && hasExistingSession && sessionModel && !savedRoute) {
 		const restoredModel = modelRuntime.getModel(sessionModel.provider, sessionModel.modelId);
 		if (restoredModel && modelRuntime.hasConfiguredAuth(restoredModel.provider)) {
 			model = restoredModel;
@@ -233,22 +239,24 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 	}
 
-	// If still no model, use findInitialModel (checks settings default, then provider defaults)
-	if (!model) {
+	if (!model && !unavailableModelMessage) {
 		const result = await findInitialModel({
 			scopedModels: [],
 			isContinuing: hasExistingSession,
-			defaultProvider: settingsManager.getDefaultProvider(),
-			defaultModelId: settingsManager.getDefaultModel(),
+			defaultProvider: savedRoute?.provider ?? settingsManager.getDefaultProvider(),
+			defaultModelId: savedRoute?.id ?? settingsManager.getDefaultModel(),
 			defaultThinkingLevel: settingsManager.getDefaultThinkingLevel(),
 			modelThinkingLevels: settingsManager.getAllModelThinkingLevels(),
 			modelRuntime,
 		});
 		model = result.model;
 		if (!model) {
-			modelFallbackMessage = modelRuntime.getAvailableSnapshot().length
-				? "No model selected. Use /model to choose one."
-				: formatNoModelsAvailableMessage();
+			unavailableModelMessage = result.fallbackMessage;
+			modelFallbackMessage =
+				result.fallbackMessage ??
+				(modelRuntime.getAvailableSnapshot().length
+					? "No model selected. Use /model to choose one."
+					: formatNoModelsAvailableMessage());
 		} else if (modelFallbackMessage) {
 			modelFallbackMessage += `. Using ${getModelProviderLabel(model.provider)}/${model.id}`;
 		}
@@ -468,6 +476,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		customTools: options.customTools,
 		modelRuntime,
 		cacheWarmer,
+		unavailableModelMessage,
 		initialActiveToolNames,
 		usesDefaultTools: (options.tools === undefined || toolModifiers !== undefined) && !options.noTools,
 		defaultToolModifiers: toolModifiers,

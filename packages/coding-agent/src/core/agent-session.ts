@@ -159,6 +159,7 @@ import {
 	findLatestResponse,
 	getBranchSelection,
 	getVirtualModelState,
+	holdsVirtualSelection,
 	isVirtualModel,
 	type ModelRoute,
 	VIRTUAL_MODEL_STATE_ENTRY,
@@ -281,6 +282,8 @@ export interface AgentSessionConfig {
 	customTools?: ToolDefinition[];
 	/** Canonical model/auth runtime used by coding-agent internals. */
 	modelRuntime: ModelRuntime;
+	/** Explain why a saved selection cannot receive prompts until a model is chosen. */
+	unavailableModelMessage?: string;
 	/** Keeps the prompt cache entry of the last session request warm. */
 	cacheWarmer?: Pick<CacheWarmer, "cancel" | "status" | "onAgentSettled" | "onModeChanged" | "onWarmed">;
 	/** Initial active built-in tool names. Default: [read, bash, edit, write] */
@@ -540,6 +543,7 @@ export class AgentSession {
 	private _extensionsBound = false;
 
 	private _modelRuntime: ModelRuntime;
+	private readonly _unavailableModel?: { placeholder: Model<Api>; message: string };
 	private _cacheWarmer?: Pick<CacheWarmer, "cancel" | "status" | "onAgentSettled" | "onModeChanged" | "onWarmed">;
 
 	// Tool registry for extension getTools/setTools
@@ -565,6 +569,11 @@ export class AgentSession {
 		this._customTools = config.customTools ?? [];
 		this._cwd = config.cwd;
 		this._modelRuntime = config.modelRuntime;
+		// Agent core uses a placeholder when constructed without a model. It is
+		// not a provider to authenticate or a substitute for the saved route.
+		if (config.unavailableModelMessage) {
+			this._unavailableModel = { placeholder: this.agent.state.model, message: config.unavailableModelMessage };
+		}
 		this._cacheWarmer = config.cacheWarmer;
 		if (this._cacheWarmer) {
 			this._cacheWarmer.onWarmed = (entry) => this._emit({ type: "entry_appended", entry });
@@ -718,7 +727,7 @@ export class AgentSession {
 		const recorded = getBranchSelection(branch, getModel);
 		if (!recorded || (recorded.provider === model.provider && recorded.modelId === model.id)) return;
 		const recordedModel = getModel(recorded.provider, recorded.modelId);
-		if (!isVirtualModel(model) && !(recordedModel && isVirtualModel(recordedModel))) return;
+		if (!isVirtualModel(model) && !holdsVirtualSelection(recorded.provider, recordedModel)) return;
 		this.sessionManager.appendModelChange(model.provider, model.id);
 	}
 
@@ -1623,7 +1632,8 @@ export class AgentSession {
 
 	/** Current model (may be undefined if not yet selected) */
 	get model(): Model<any> | undefined {
-		return this.agent.state.model;
+		const model = this.agent.state.model;
+		return model === this._unavailableModel?.placeholder ? undefined : model;
 	}
 
 	/** Current thinking level */
@@ -2395,7 +2405,7 @@ export class AgentSession {
 	/** Throw when no model is selected or its provider has no usable auth. */
 	private async _validateModelAndAuth(): Promise<void> {
 		if (!this.model) {
-			throw new Error(formatNoModelSelectedMessage());
+			throw new Error(this._unavailableModel?.message ?? formatNoModelSelectedMessage());
 		}
 
 		const hasConfiguredAuth =

@@ -49,7 +49,12 @@ import { AuthStorage, ReadOnlyAuthStorage } from "./core/auth-storage.ts";
 import { exportFromFile } from "./core/export-html/index.ts";
 import type { InlineExtension } from "./core/extensions/types.ts";
 import { applyHttpProxySettings, configureHttpDispatcher } from "./core/http-dispatcher.ts";
-import { resolveCliModel, resolveModelScopeWithDiagnostics, type ScopedModel } from "./core/model-resolver.ts";
+import {
+	acpxRoute,
+	resolveCliModel,
+	resolveModelScopeWithDiagnostics,
+	type ScopedModel,
+} from "./core/model-resolver.ts";
 import { ModelRuntime } from "./core/model-runtime.ts";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.ts";
 import type { ProgressEvent } from "./core/package-manager.ts";
@@ -527,6 +532,8 @@ function buildSessionOptions(
 		}
 		if (resolved.error) {
 			diagnostics.push({ type: "error", message: resolved.error });
+			// Unlike startup, a session switch continues after diagnostics.
+			if (acpxRoute(parsed.provider, parsed.model)) options.unavailableModelMessage = resolved.error;
 		}
 		if (resolved.model) {
 			options.model = resolved.model;
@@ -539,7 +546,7 @@ function buildSessionOptions(
 		}
 	}
 
-	if (!options.model && scopedModels.length > 0 && !hasExistingSession) {
+	if (!options.model && !options.unavailableModelMessage && scopedModels.length > 0 && !hasExistingSession) {
 		// Check if saved default is in scoped models - use it if so, otherwise first scoped model
 		const savedProvider = settingsManager.getDefaultProvider();
 		const savedModelId = settingsManager.getDefaultModel();
@@ -552,7 +559,7 @@ function buildSessionOptions(
 			if (!parsed.thinking && savedInScope.thinkingLevel) {
 				options.thinkingLevel = savedInScope.thinkingLevel;
 			}
-		} else {
+		} else if (parsed.models || !acpxRoute(savedProvider, savedModelId)) {
 			options.model = scopedModels[0].model;
 			// Use thinking level from first scoped model if explicitly set
 			if (!parsed.thinking && scopedModels[0].thinkingLevel) {
@@ -619,7 +626,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	const programResumeToken = takeProgramResumeToken();
 	// Commands and startup selectors can load user-authored themes before runtime creation.
 	setThemeJsonValidator(validateThemeJson);
-	const extensionFactories = [...builtInExtensions, ...(options?.extensionFactories ?? [])];
+	const extensionFactories = [...builtInExtensions(), ...(options?.extensionFactories ?? [])];
 	const offlineMode = args.includes("--offline") || isTruthyEnvFlag(process.env.PI_ACP_OFFLINE);
 	if (offlineMode) {
 		process.env.PI_ACP_OFFLINE = "1";
@@ -793,6 +800,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	const trustPromptMode: AppMode = parsed.help || parsed.listModels !== undefined ? "print" : appMode;
 	const projectTrustByCwd = new Map<string, boolean>();
 
+	const route = parsed.help || parsed.listModels !== undefined ? undefined : acpxRoute(parsed.provider, parsed.model);
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	const resolvedSkillPaths = resolveCliPaths(cwd, parsed.skills);
 	const resolvedPromptTemplatePaths = resolveCliPaths(cwd, parsed.promptTemplates);
@@ -869,7 +877,10 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 				noContextFiles: parsed.noContextFiles,
 				systemPrompt: parsed.systemPrompt,
 				appendSystemPrompt: parsed.appendSystemPrompt,
-				extensionFactories,
+				extensionFactories:
+					route && isInitialRuntime
+						? [...builtInExtensions(route.id), ...(options?.extensionFactories ?? [])]
+						: extensionFactories,
 			},
 		});
 		const { settingsManager, modelRuntime, resourceLoader } = services;
@@ -926,6 +937,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 			sessionManager,
 			sessionStartEvent,
 			model: sessionOptions.model,
+			unavailableModelMessage: sessionOptions.unavailableModelMessage,
 			thinkingLevel: sessionOptions.thinkingLevel,
 			scopedModels: sessionOptions.scopedModels,
 			tools: sessionOptions.tools,
@@ -937,10 +949,13 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 		if (created.session.model && cliThinkingOverride) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
 		}
-		// "Could not restore model x/y. Using a/b." is set again on /resume and /fork. As a diagnostic, every
-		// mode reports it at startup and after each replacement. Without any model, the message is login
-		// guidance instead: interactive mode shows it at startup, the other modes exit with it below.
-		if (created.modelFallbackMessage && created.session.model) {
+		// A CLI miss is already an error above. Report a saved miss after session switches
+		// and to RPC clients that can recover with set_model without restarting.
+		if (
+			created.modelFallbackMessage &&
+			!sessionOptions.unavailableModelMessage &&
+			(created.session.model || !isInitialRuntime || appMode === "rpc")
+		) {
 			diagnostics.push({ type: "warning", message: created.modelFallbackMessage });
 		}
 
@@ -1018,8 +1033,8 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	}
 	time("createAgentSession");
 
-	if (appMode !== "interactive" && !session.model) {
-		console.error(chalk.red(formatNoModelsAvailableMessage()));
+	if (appMode !== "interactive" && appMode !== "rpc" && !session.model) {
+		console.error(chalk.red(modelFallbackMessage ?? formatNoModelsAvailableMessage()));
 		process.exit(1);
 	}
 

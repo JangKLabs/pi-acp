@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { setKeybindings, type TUI } from "@earendil-works/pi-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { listModels } from "../../src/cli/list-models.ts";
@@ -14,6 +15,8 @@ import {
 	resolveModelScopeFromModels,
 	resolveModelScopeWithDiagnostics,
 } from "../../src/core/model-resolver.ts";
+import { createAgentSession } from "../../src/core/sdk.ts";
+import { SessionManager } from "../../src/core/session-manager.ts";
 import acp from "../../src/extensions/acp/index.ts";
 import { Discovery } from "../../src/extensions/roger/discovery.ts";
 import roger from "../../src/extensions/roger/index.ts";
@@ -93,6 +96,7 @@ D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') echo "$$ $*" >> "$D/log"; exec cat "$D/pinned" ;;
   'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;
+  'acp list --json --target muse') echo "$$ $*" >> "$D/log"; exec cat "$D/target" ;;
   'acp open --agent-default agy/default') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-session-options-agent.mjs" "$D/wire" mode-only ;;
   'acp open agy/gemini-4-neon') echo "$$ $*" >> "$D/log"; exec node "$D/loan-peer.mjs" "$D/wire" ;;
   'acp agent --synthesize -- roger acp open remote/fixture') echo "$$ $*" >> "$D/log"; exec "$PI_ACP_TEST_ROGER_SYNTH_BIN" "$@" ;;
@@ -506,6 +510,141 @@ esac\n`,
 		expect(notices.at(-1)).toBe("mode: default (default, review)");
 		expect(log().at(-1)).toMatch(/ open --agent-default agy\/default$/);
 		expect(session.messages).toEqual([]);
+	});
+
+	it.each(["muse/hydrogen", "@agent/muse", "@agent/muse:high"])(
+		"looks up only the cold target for %s without dropping pinned siblings",
+		async (id) => {
+			const model = id.startsWith("@agent/")
+				? { ...muse, key: "muse/default", model_id: "default", agent_default: true }
+				: muse;
+			writeFileSync(join(dir, "target"), JSON.stringify({ version: 1, models: [model] }));
+			const probe = await createHarness({ extensionFactories: [(pi) => roger(pi, id)] });
+			try {
+				const runtime = probe.session.modelRuntime;
+				expect(resolveCliModel({ modelRuntime: runtime, cliModel: `ACPx/${id}` }).model?.id).toBe(id.split(":")[0]);
+				expect(runtime.getModel("ACPx", agy.key)?.id).toBe(agy.key);
+				expect(
+					log()
+						.slice(1)
+						.map((line) => line.slice(line.indexOf(" ") + 1)),
+				).toEqual(["acp list --json --no-probe", "acp list --json --target muse"]);
+			} finally {
+				await probe.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+				probe.cleanup();
+			}
+		},
+	);
+
+	it.each(["ACPx", "acpx", "aCpX"])(
+		"rejects missing %s routes rather than choosing a similar name or custom ID",
+		async (provider) => {
+			const modelRuntime = harness.session.modelRuntime;
+			for (const id of ["agy/hydro", "@agent/removed", "agy/Hydrogen"]) {
+				for (const args of [{ cliProvider: provider, cliModel: id }, { cliModel: `${provider}/${id}` }]) {
+					const resolved = resolveCliModel({ modelRuntime, ...args });
+					expect(resolved.model).toBeUndefined();
+					expect(resolved.error).toContain(id);
+				}
+				const saved = await findInitialModel({
+					modelRuntime,
+					scopedModels: [{ model: harness.getModel() }],
+					isContinuing: false,
+					defaultProvider: provider,
+					defaultModelId: id,
+				});
+				expect(saved.model).toBeUndefined();
+				expect(saved.fallbackMessage).toContain(id);
+			}
+		},
+	);
+
+	it("recognizes thinking shorthand only after testing the literal ACPx ID", () => {
+		const modelRuntime = harness.session.modelRuntime;
+		const cliModel = "ACPx/agy/hydrogen:high";
+		expect(resolveCliModel({ modelRuntime, cliModel })).toMatchObject({
+			model: { id: agy.key },
+			thinkingLevel: "high",
+		});
+		const remove = modelRuntime.registerVirtualModel({
+			provider: "ACPx",
+			id: "agy/hydrogen:high",
+			name: "Literal",
+			route() {
+				throw new Error("unused");
+			},
+		});
+		try {
+			const result = resolveCliModel({ modelRuntime, cliModel });
+			expect(result.model?.id).toBe("agy/hydrogen:high");
+			expect(result.thinkingLevel).toBeUndefined();
+		} finally {
+			remove();
+		}
+	});
+
+	it.each(["settings", "session", "session with a physical response"])(
+		"keeps a missing %s ACPx choice unselected until an explicit choice",
+		async (source) => {
+			const id = "@agent/removed";
+			const sessionManager = SessionManager.inMemory(dir);
+			if (source !== "settings") {
+				sessionManager.appendModelChange("ACPx", id);
+				sessionManager.appendMessage({ role: "user", content: "earlier", timestamp: 1 });
+				if (source === "session with a physical response") {
+					const model = harness.getModel();
+					sessionManager.appendMessage({
+						...fauxAssistantMessage("prior answer"),
+						api: model.api,
+						provider: model.provider,
+						model: model.id,
+					});
+				}
+				harness.settingsManager.setDefaultModelAndProvider("ACPx", agy.key);
+			} else {
+				harness.settingsManager.setDefaultModelAndProvider("ACPx", id);
+			}
+			const { session, modelFallbackMessage } = await createAgentSession({
+				cwd: dir,
+				agentDir: dir,
+				sessionManager,
+				settingsManager: harness.settingsManager,
+				modelRuntime: harness.session.modelRuntime,
+				resourceLoader: harness.session.resourceLoader,
+			});
+			try {
+				expect(modelFallbackMessage).toContain(id);
+				expect(session.model).toBeUndefined();
+				await expect(session.prompt("do not send")).rejects.toThrow(id);
+				expect(log()).toHaveLength(1);
+				await session.setModel(harness.getModel());
+				expect(session.model?.provider).toBe(harness.getModel().provider);
+			} finally {
+				session.dispose();
+			}
+		},
+	);
+
+	it("does not substitute a saved session model after a CLI override disappears", async () => {
+		const sessionManager = SessionManager.inMemory(dir);
+		sessionManager.appendModelChange("ACPx", agy.key);
+		sessionManager.appendMessage({ role: "user", content: "earlier", timestamp: 1 });
+		const { session } = await createAgentSession({
+			cwd: dir,
+			agentDir: dir,
+			sessionManager,
+			modelRuntime: harness.session.modelRuntime,
+			resourceLoader: harness.session.resourceLoader,
+			settingsManager: harness.settingsManager,
+			unavailableModelMessage: "ACPx route removed/model is unavailable",
+		});
+		try {
+			expect(session.model).toBeUndefined();
+			await expect(session.prompt("do not send")).rejects.toThrow("removed/model");
+			expect(log()).toHaveLength(1);
+		} finally {
+			session.dispose();
+		}
 	});
 
 	it("permits catalog fallback without launching a subprocess", async () => {

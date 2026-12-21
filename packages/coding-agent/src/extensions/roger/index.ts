@@ -43,9 +43,9 @@ export function catalog(servers: Server[], owners: Map<string, string>) {
 	return live;
 }
 
-export default async function roger(pi: ExtensionAPI) {
+export default async function roger(pi: ExtensionAPI, cliRoute?: string) {
 	const config = readSettings();
-	await registerCatalog(pi, config);
+	await registerCatalog(pi, config, cliRoute);
 	let discovery: Discovery | undefined;
 	let session: string | undefined;
 	let pending: Promise<void> | undefined;

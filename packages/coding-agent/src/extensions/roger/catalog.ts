@@ -3,6 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 import * as z from "zod/v4";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
+import { splitThinkingSuffix } from "../../core/model-resolver.ts";
 import { registerAgent } from "../acp/index.ts";
 import { acpV2 } from "../acp/v2.ts";
 import { capabilitiesOf, modelCapabilities, type RogerSettings } from "./discovery.ts";
@@ -70,6 +71,7 @@ export async function registerCatalog(
 		RogerSettings,
 		"cwd" | "mcp" | "mcpOverAcp" | "piTools" | "piNativePermissions" | "sessionOptions" | "defaultPiTools"
 	>,
+	cliRoute?: string,
 ): Promise<void> {
 	const registered = new Map<
 		string,
@@ -86,12 +88,13 @@ export async function registerCatalog(
 	>();
 	let stopped = false;
 
-	async function list(signal?: AbortSignal) {
+	async function list(signal?: AbortSignal, onlyTarget?: string) {
 		const args = ["acp", "list", "--json"];
-		if (!signal) args.push("--no-probe");
+		if (onlyTarget) args.push("--target", onlyTarget);
+		else if (!signal) args.push("--no-probe");
 		const result = await pi.exec("roger", args, {
 			signal,
-			timeout: signal ? 25_000 : 1500,
+			timeout: signal || onlyTarget ? 25_000 : 1500,
 			maxBuffer: 1024 * 1024,
 		});
 		if (stopped || signal?.aborted) return;
@@ -108,6 +111,7 @@ export async function registerCatalog(
 		const live = new Map<string, z.infer<typeof row>>();
 		const restoreTargets = new Set(catalog.restore_agent_defaults);
 		for (const model of catalog.models) {
+			if (onlyTarget && model.target !== onlyTarget) continue;
 			// The reserved prefix cannot be a Roger target. A saved agent choice
 			// therefore stays distinct from a subsequent literal model named default.
 			const agentId = `@agent/${model.target}`;
@@ -135,6 +139,7 @@ export async function registerCatalog(
 			}
 		}
 		for (const [id, entry] of registered) {
+			if (onlyTarget && !id.startsWith(`${onlyTarget}/`) && id !== `@agent/${onlyTarget}`) continue;
 			if (!live.has(id)) {
 				entry.remove();
 				registered.delete(id);
@@ -201,6 +206,13 @@ export async function registerCatalog(
 
 	// Pinned and cached rows must be available before Pi resolves --model and saved defaults.
 	await list();
+	// Only an explicit, uncached CLI route can probe at startup. Consume its
+	// result directly: the catalog cache can be read-only or absent.
+	if (cliRoute?.includes("/") && !registered.has(cliRoute)) {
+		const base = splitThinkingSuffix(cliRoute)?.base ?? cliRoute;
+		const target = base.startsWith("@agent/") ? base.slice(7) : base.split("/", 1)[0];
+		if (!registered.has(base) && targetId.safeParse(target).success) await list(undefined, target);
+	}
 	let unsubscribe: (() => void) | undefined;
 	pi.on("session_start", (_event, ctx) => {
 		unsubscribe?.();

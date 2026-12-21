@@ -6,9 +6,9 @@ import mcpExtension from "./mcp/index.ts";
 import rogerExtension from "./roger/index.ts";
 import toolSearchExtension from "./tool-search/index.ts";
 
-export const builtInExtensions: InlineExtension[] = [
+export const builtInExtensions = (cliRoute?: string): InlineExtension[] => [
 	{ name: "acp", factory: acpExtension, builtin: true },
-	{ name: "roger", factory: rogerExtension, builtin: true },
+	{ name: "roger", factory: (pi) => rogerExtension(pi, cliRoute), builtin: true },
 	{ name: "llama.cpp", factory: llamaExtension, builtin: true },
 	// Replaceable: an extension that registers `codemode`, `tool_search`, or `/mcp` (such as a third-party
 	// MCP extension) takes over instead of running alongside the built-in one.

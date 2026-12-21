@@ -120,7 +120,8 @@ export interface ModelReferenceTarget {
 
 type ResolvedOrAmbiguous = Exclude<ModelReferenceResult, { status: "not-found" }>;
 
-function splitThinkingSuffix(text: string): { base: string; thinkingLevel: ThinkingLevel } | undefined {
+/** Split one valid thinking shorthand after checking for a literal model ID. */
+export function splitThinkingSuffix(text: string): { base: string; thinkingLevel: ThinkingLevel } | undefined {
 	const colonIndex = text.lastIndexOf(":");
 	const suffix = text.substring(colonIndex + 1);
 	if (colonIndex === -1 || !isValidThinkingLevel(suffix)) return undefined;
@@ -487,6 +488,19 @@ export async function resolveModelScopeWithDiagnostics(
 	});
 }
 
+/** CLI provider spelling is flexible; the route after it is case-sensitive. */
+export function acpxRoute(provider: string | undefined, model: string | undefined) {
+	if (!model) return undefined;
+	if (!provider) {
+		const slash = model.indexOf("/");
+		if (slash < 1) return undefined;
+		provider = model.slice(0, slash).trim();
+		model = model.slice(slash + 1);
+	}
+	if (provider.toLowerCase() !== "acpx") return undefined;
+	return { provider: provider === "acpx" ? "acpx" : "ACPx", id: model };
+}
+
 export interface ResolveCliModelResult {
 	model: Model<Api> | undefined;
 	thinkingLevel?: ThinkingLevel;
@@ -524,6 +538,23 @@ export function resolveCliModel(options: {
 
 	if (!cliModel) {
 		return { model: undefined, warning: undefined, error: undefined };
+	}
+
+	// An ACPx ID identifies the agent receiving the prompt, not a fuzzy model pattern.
+	const route = acpxRoute(cliProvider, cliModel);
+	if (route) {
+		const literal = modelRuntime.getModel(route.provider, route.id);
+		if (literal) return { model: literal, warning: undefined, error: undefined };
+		const suffix = splitThinkingSuffix(route.id);
+		if (suffix) {
+			const model = modelRuntime.getModel(route.provider, suffix.base);
+			if (model) return { model, thinkingLevel: suffix.thinkingLevel, warning: undefined, error: undefined };
+		}
+		return {
+			model: undefined,
+			warning: undefined,
+			error: `ACPx route "${route.id}" is unavailable. Check the exact ID or choose a model with /model.`,
+		};
 	}
 
 	// Important: use *all* models here, not just models with pre-configured auth.
@@ -621,7 +652,7 @@ export function findProviderDefault(
 }
 
 /**
- * Find the initial model to use based on priority:
+ * Preserve a saved ACPx destination even if unavailable. Otherwise, in priority order:
  * 1. First model from scoped models (if not continuing/resuming)
  * 2. Saved default from settings
  * 3. First available model with valid API key
@@ -648,8 +679,9 @@ export async function findInitialModel(options: {
 	let model: Model<Api> | undefined;
 	let thinkingLevel: ThinkingLevel = DEFAULT_THINKING_LEVEL;
 
-	// 1. Use first model from scoped models (skip if continuing/resuming)
-	if (scopedModels.length > 0 && !isContinuing) {
+	// A saved ACPx destination takes precedence over an implicit cycle list.
+	const route = acpxRoute(defaultProvider, defaultModelId);
+	if (!route && scopedModels.length > 0 && !isContinuing) {
 		const scopedModel = scopedModels[0];
 		const perModel = modelThinkingLevels?.[`${scopedModel.model.provider}/${scopedModel.model.id}`];
 		return {
@@ -660,11 +692,13 @@ export async function findInitialModel(options: {
 	}
 
 	// 2. Try saved default from settings if auth is configured.
-	if (defaultProvider && defaultModelId) {
-		const found = modelRuntime.getModel(defaultProvider, defaultModelId);
+	const provider = route?.provider ?? defaultProvider;
+	const id = route?.id ?? defaultModelId;
+	if (provider && id) {
+		const found = modelRuntime.getModel(provider, id);
 		if (found && modelRuntime.hasConfiguredAuth(found.provider)) {
 			model = found;
-			const perModel = modelThinkingLevels?.[`${defaultProvider}/${defaultModelId}`];
+			const perModel = modelThinkingLevels?.[`${found.provider}/${found.id}`];
 			if (perModel) {
 				thinkingLevel = perModel;
 			} else if (defaultThinkingLevel) {
@@ -672,6 +706,14 @@ export async function findInitialModel(options: {
 			}
 			return { model, thinkingLevel, fallbackMessage: undefined };
 		}
+	}
+
+	if (route) {
+		return {
+			model: undefined,
+			thinkingLevel,
+			fallbackMessage: `Saved ACPx route "${route.id}" is unavailable. Select another with /model or --model.`,
+		};
 	}
 
 	// Preserve built-in priority, then consider custom providers in catalog order.
