@@ -267,8 +267,9 @@ export const acpV2: AcpFamily = {
 						configure: async (options, thinkingLevel) => {
 							if (levels && (thinkingLevel === undefined || !levels.includes(thinkingLevel)))
 								throw new Error("ACPv2 thinking level is not in this route's thinkingLevels");
+							const effort = levels ? thinkingLevel : (selectors.chosenEffort ?? thinkingLevel);
 							await selectors.configure(
-								{ ...desired, thought_level: desired?.thought_level ?? thinkingLevel },
+								{ ...desired, thought_level: desired?.thought_level ?? effort },
 								options,
 							);
 						},

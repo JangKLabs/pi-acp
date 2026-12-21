@@ -1,9 +1,17 @@
 import type { SendRequestOptions } from "@agentclientprotocol/sdk";
 import { type ClientContext, SessionConfigOption } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { THINKING_LEVEL_OPTIONS } from "../../core/defaults.ts";
 import type { AcpSessionOptions } from "./connection.ts";
 
 type ConfigOptions = SessionConfigOption[] | null | undefined;
 type ConfigValue = { type: "id"; value: string } | { type: "boolean"; value: boolean };
+
+/** The SDK's frozen wire format has no tag on grouped versus flat entries. */
+export function selectChoices(option: NonNullable<ReturnType<AcpSessionSelectors["selector"]>>) {
+	return option.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
+}
+
 /** Common values of boolean-like speed selectors. */
 const fastValues: Record<string, boolean> = { true: true, fast: true, on: true, false: false, off: false };
 
@@ -13,6 +21,8 @@ export class AcpSessionSelectors {
 	private readonly sessionId: string;
 	private options: ConfigOptions;
 	private selectedModel?: string;
+	private readonly efforts = new Map<string | undefined, string>();
+	private projection?: { levels: ModelThinkingLevel[]; nativeLevel?: string };
 
 	constructor(agent: ClientContext, sessionId: string, options: ConfigOptions) {
 		this.agent = agent;
@@ -22,6 +32,31 @@ export class AcpSessionSelectors {
 
 	update(options: ConfigOptions): void {
 		this.options = options;
+		this.projection = undefined;
+	}
+
+	get liveThinking() {
+		if (this.projection) return this.projection;
+		const option = this.selector("thought_level");
+		if (!option) return undefined;
+		const choices = selectChoices(option);
+		const levels = THINKING_LEVEL_OPTIONS.filter((level) => choices.some((c) => c.value === level));
+		const nativeLevel = levels.some((level) => level === option.currentValue) ? undefined : option.currentValue;
+		this.projection = { levels, nativeLevel };
+		return this.projection;
+	}
+
+	/** Explicit choices stay with this live model, including IDs outside Pi's vocabulary. */
+	get chosenEffort(): string | undefined {
+		const chosen = this.efforts.get(this.selector("model")?.currentValue);
+		if (chosen !== undefined) return chosen;
+		// The peer may change to a native-only level after model selection. A Pi
+		// default clamped to an earlier catalog is not a request to replace it.
+		return this.liveThinking?.nativeLevel;
+	}
+
+	set chosenEffort(value: string) {
+		this.efforts.set(this.selector("model")?.currentValue, value);
 	}
 
 	async selectModel(id: string, options: SendRequestOptions): Promise<void> {
@@ -54,9 +89,7 @@ export class AcpSessionSelectors {
 				!selector ||
 				selector.configId === "model" ||
 				selector.configId === this.selector("model")?.configId ||
-				!selector.options.some((entry) =>
-					"value" in entry ? entry.value === value : entry.options.some((choice) => choice.value === value),
-				)
+				!selectChoices(selector).some((choice) => choice.value === value)
 			)
 				throw new Error(`ACPv2 ${key}: ${JSON.stringify(value)} is not offered`);
 			if (selector.currentValue === value) continue;
@@ -87,7 +120,7 @@ export class AcpSessionSelectors {
 			return;
 		}
 		if (!SessionConfigOption.isSelect(selector)) throw new Error("ACPv2 speed is not a choice");
-		const choices = selector.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
+		const choices = selectChoices(selector);
 		const value =
 			choices.find((entry) => entry.value === speed) ??
 			choices.find((entry) => wanted !== undefined && fastValues[entry.value] === wanted);
@@ -110,7 +143,7 @@ export class AcpSessionSelectors {
 			{ sessionId: this.sessionId, configId, ...value },
 			options,
 		);
-		this.options = result.configOptions;
+		this.update(result.configOptions);
 	}
 
 	private confirm(key: string, value: string): void {

@@ -24,7 +24,7 @@ import {
 	type UserMessage,
 } from "@earendil-works/pi-ai";
 import { getModelProviderLabel } from "./model-display.ts";
-import type { SessionEntry } from "./session-manager.ts";
+import type { ReadonlySessionManager, SessionEntry } from "./session-manager.ts";
 
 /** API id of virtual catalog entries. Requests for it fail unless routed first. */
 export const VIRTUAL_MODEL_API = "pi-virtual";
@@ -107,6 +107,10 @@ export interface VirtualModelDefinition<TState = unknown> {
 	explicitOnly?: boolean;
 	/** Thinking levels offered for selection. Defaults to `["off"]`. */
 	thinkingLevels?: readonly ModelThinkingLevel[];
+	/** Session-specific choices, including a display-only name for a non-Pi level. No discovery or I/O. */
+	liveThinking?(
+		session: ReadonlySessionManager,
+	): { levels: readonly ModelThinkingLevel[]; nativeLevel?: string } | undefined;
 	/**
 	 * Limits shown before the first response. Afterwards, Pi uses the limits of the physical model
 	 * that answered. Unset limits are unknown (0).
@@ -189,11 +193,15 @@ export function getVirtualModelState(branch: readonly SessionEntry[], provider: 
 	return undefined;
 }
 
-/** Build the catalog entry of a virtual model. */
-export function createVirtualModel(definition: Omit<VirtualModelDefinition, "route">): Model<Api> {
-	const levels = definition.thinkingLevels ?? ["off"];
+/** Use the same explicit map for a virtual model's initial and live choices. */
+export function virtualThinking(levels: readonly ModelThinkingLevel[] = ["off"]) {
 	const thinkingLevelMap: ThinkingLevelMap = {};
 	for (const level of THINKING_LEVELS) thinkingLevelMap[level] = levels.includes(level) ? level : null;
+	return { reasoning: levels.some((level) => level !== "off"), thinkingLevelMap };
+}
+
+/** Build the catalog entry of a virtual model. */
+export function createVirtualModel(definition: Omit<VirtualModelDefinition, "route">): Model<Api> {
 	return {
 		id: definition.id,
 		name: definition.name,
@@ -201,8 +209,7 @@ export function createVirtualModel(definition: Omit<VirtualModelDefinition, "rou
 		api: VIRTUAL_MODEL_API,
 		provider: definition.provider,
 		baseUrl: "",
-		reasoning: levels.some((level) => level !== "off"),
-		thinkingLevelMap,
+		...virtualThinking(definition.thinkingLevels),
 		input: definition.input ?? ["text", "image"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: definition.contextWindow ?? 0,

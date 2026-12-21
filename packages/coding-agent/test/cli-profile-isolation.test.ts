@@ -69,6 +69,10 @@ test("the ACP CLI ignores the stock profile and honors its own profile overrides
 		expect(defaultProfile).not.toContain("profile-stock");
 		expect(list({ PI_ACP_CODING_AGENT_DIR: override })).toContain("profile-override");
 		expect(list({ PI_ACP_CODING_AGENT_DIR: fork }, ["--agent-dir", override])).toContain("profile-override");
+		// A copied bundle can lack the package manifest. Its profile still owns Roger route policy.
+		const detached = { PI_ACP_PACKAGE_DIR: join(home, "no-manifest") };
+		expect(list(detached)).toContain("profile-acp");
+		expect(list({ ...detached, PI_ACP_CODING_AGENT_DIR: override })).toContain("profile-override");
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

@@ -29,6 +29,7 @@ async function start(pinned = false, lazy = false, behavior = "") {
 					start: lazy ? "prompt" : "select",
 					modelId: lazy ? undefined : "fixture",
 					piTools: [],
+					capabilities: behavior === "live-effort" ? { thinkingLevels: ["xhigh"] } : undefined,
 					sessionOptions: pinned ? { config: { mode: "default" }, thinkingLevels: ["low", "high"] } : undefined,
 				});
 			},
@@ -195,6 +196,100 @@ describe("Live ACPx controls", () => {
 			await f.session.setModel(f.prior);
 			await f.session.prompt("/acpx-options");
 			expect(f.notices.at(-1)).toContain("No active ACPx session");
+		} finally {
+			await f.close();
+		}
+	});
+
+	it.each(["replace", "expand"])("uses confirmed live effort instead of the probe after %s", async (change) => {
+		const f = await start(false, false, "live-effort");
+		try {
+			const catalog = f.session.model!;
+			expect(f.session.thinkingLevel).toBe("xhigh");
+			await f.session.prompt(change);
+			await f.session.prompt("/acpx-options thought_level low");
+			expect(f.notices.at(-1)).toContain("not offered");
+			await f.session.prompt("/acpx-options thought_level high");
+			expect(f.session.thinkingLevel).toBe("high");
+			expect(f.session.getAvailableThinkingLevels()).toEqual(change === "expand" ? ["high", "xhigh"] : ["high"]);
+			expect(catalog.thinkingLevelMap?.high).toBeNull();
+			await f.session.prompt("second");
+			await f.session.prompt("third");
+			expect(f.trace().filter((frame) => frame.effort)).toEqual([
+				{ effort: "xhigh" },
+				{ effort: "high" },
+				{ effort: "high" },
+			]);
+			if (change === "expand") {
+				f.session.setThinkingLevel("xhigh");
+				await f.session.prompt("fourth");
+				expect(f.trace().at(-1)).toEqual({ effort: "xhigh" });
+			}
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("cycles the live choices without needing a prior ACP command or a fresh catalog", async () => {
+		const f = await start(false, false, "live-effort");
+		try {
+			await f.session.prompt("expand");
+			expect(f.session.cycleThinkingLevel()).toBe("high");
+			await f.session.prompt("second");
+			expect(f.trace().at(-1)).toEqual({ effort: "high" });
+			expect(f.session.cycleThinkingLevel()).toBe("xhigh");
+			await f.session.prompt("third");
+			expect(f.trace().at(-1)).toEqual({ effort: "xhigh" });
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("does not overwrite a native-only update with the catalog default", async () => {
+		const f = await start(false, false, "live-effort");
+		try {
+			await f.session.prompt("native");
+			expect(f.session.nativeThinkingLevel).toBe("native-max");
+			await f.session.prompt("after update");
+			expect(f.trace().at(-1)).toEqual({ effort: "native-max" });
+			await f.session.prompt("/acpx-options thought_level xhigh");
+			await f.session.prompt("explicit");
+			expect(f.session.nativeThinkingLevel).toBeUndefined();
+			expect(f.trace().at(-1)).toEqual({ effort: "xhigh" });
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("keeps a native-only choice across turns and refuses a withdrawn choice", async () => {
+		const f = await start(false, false, "live-effort");
+		try {
+			await f.session.prompt("expand");
+			await f.session.prompt("/acpx-options thought_level native-max");
+			expect(f.notices.at(-1)).toBe("thought_level: native-max");
+			await f.session.prompt("second");
+			await f.session.prompt("replace");
+			await f.session.prompt("do not dispatch");
+			expect(f.session.messages.at(-1)).toMatchObject({
+				stopReason: "error",
+				errorMessage: expect.stringMatching(/native-max.*not offered/),
+			});
+			expect(f.trace().filter((frame) => frame.effort)).toEqual([
+				{ effort: "xhigh" },
+				{ effort: "native-max" },
+				{ effort: "native-max" },
+			]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("does not widen an explicit route allowlist when the peer offers more", async () => {
+		const f = await start(true);
+		try {
+			await f.session.prompt("/acpx-options thought_level medium");
+			expect(f.notices.at(-1)).toContain("not offered by this Pi route");
+			expect(f.trace()).toHaveLength(2);
 		} finally {
 			await f.close();
 		}

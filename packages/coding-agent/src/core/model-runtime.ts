@@ -98,6 +98,7 @@ import {
 interface RegisteredVirtualModel {
 	model: Model<Api>;
 	route: VirtualModelDefinition["route"];
+	liveThinking?: VirtualModelDefinition["liveThinking"];
 	explicitOnly?: boolean;
 }
 
@@ -1074,6 +1075,7 @@ export class ModelRuntime implements Models {
 		const registration: RegisteredVirtualModel = {
 			model: createVirtualModel(definition),
 			route: (request) => definition.route(request),
+			liveThinking: definition.liveThinking,
 			explicitOnly: definition.explicitOnly,
 		};
 		models.set(id, registration);
@@ -1093,6 +1095,10 @@ export class ModelRuntime implements Models {
 			this.unregisterVirtualModel(providerId, id);
 			return true;
 		};
+	}
+
+	virtualThinkingFor(model: Model<Api>) {
+		return this.virtualModels.get(model.provider)?.get(model.id)?.liveThinking;
 	}
 
 	unregisterVirtualModel(providerId: string, id: string): void {

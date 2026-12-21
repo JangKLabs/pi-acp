@@ -8,6 +8,10 @@ const send = (frame) => console.log(JSON.stringify({jsonrpc:"2.0", ...frame}));
 const sessionId = "fixture-options";
 const values = {model:"other", mode:"default", thought_level:"low"};
 const allowed = {model:["other","fixture"], mode:["default","review"], thought_level:["low","medium","high"]};
+if (behavior === "live-effort") {
+	values.thought_level = "xhigh";
+	allowed.thought_level = ["xhigh"];
+}
 // Ring-1 fast-mode shapes: Pi's generic select, Codex's off/fast, Grok's false/true, Claude's boolean.
 if (scenario === "speed" || scenario === "speed-clobber") { values.speed = "slow"; allowed.speed = ["slow", "fast"]; }
 if (scenario === "speed-codex") { values["fast-mode"] = "off"; allowed["fast-mode"] = ["off", "fast"]; }
@@ -85,6 +89,19 @@ for await (const line of createInterface({input:process.stdin})) {
 		if (controls && input === "/compact") {
 			update("available_commands_update", {availableCommands:[]});
 			update("config_option_update", {configOptions:configOptions().filter((o) => o.configId !== "thought_level")});
+		}
+		if (behavior === "live-effort") {
+			trace({effort:values.thought_level});
+			if (input === "native") {
+				allowed.thought_level = ["xhigh", "native-max"];
+				values.thought_level = "native-max";
+				update("config_option_update", {configOptions:configOptions()});
+			}
+			if (input === "replace" || input === "expand") {
+				allowed.thought_level = input === "replace" ? ["high"] : ["xhigh", "high", "native-max"];
+				if (input === "replace") values.thought_level = "high";
+				update("config_option_update", {configOptions:configOptions()});
+			}
 		}
 		if (input === "drift") {
 			values.thought_level = "low";

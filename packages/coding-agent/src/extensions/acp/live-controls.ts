@@ -6,12 +6,21 @@ import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types
 import { raceWithAbortSignal } from "../../utils/abort.ts";
 import type { AcpConnection, AcpSessionOptions } from "./connection.ts";
 import { unseenHistory, unsentUserCount } from "./resume.ts";
+import { type AcpSessionSelectors, selectChoices } from "./session-options.ts";
 
 export interface ActiveRoute {
 	provider: string;
 	model: string;
 	config: AcpSessionOptions["config"];
+	/** Configured allowlist, not the possibly stale discovery snapshot. */
 	levels?: readonly ModelThinkingLevel[];
+	selectors?: AcpSessionSelectors;
+}
+
+/** Reflect confirmed, representable choices without changing any sibling model's catalog. */
+export function syncEffort(pi: ExtensionAPI, selectors: AcpSessionSelectors) {
+	const chosen = selectors.liveThinking?.levels.find((level) => level === selectors.chosenEffort);
+	if (chosen) pi.setThinkingLevel(chosen);
 }
 
 type Live = { connection: AcpConnection; active?: ActiveRoute; watermark?: string };
@@ -33,6 +42,13 @@ export function registerLiveControls(
 		return live;
 	}
 
+	pi.on("thinking_level_select", ({ level }, ctx) => {
+		const route = current(ctx)?.active;
+		if (!route || route.levels || route.config?.thought_level !== undefined) return;
+		const selectors = route.selectors;
+		if (selectors?.liveThinking?.levels.includes(level)) selectors.chosenEffort = level;
+	});
+
 	pi.registerCommand("acpx-options", {
 		description: "Show live ACPx settings or change mode / thought_level [value]",
 		handler: async (args, ctx) => {
@@ -48,9 +64,7 @@ export function registerLiveControls(
 				for (const category of ["model", "mode", "thought_level"]) {
 					const option = selectors.selector(category);
 					if (!option) continue;
-					const values = option.options.flatMap((entry) =>
-						"value" in entry ? [entry.value] : entry.options.map((item) => item.value),
-					);
+					const values = selectChoices(option).map((entry) => entry.value);
 					lines.push(replaceControlCharacters(`${category}: ${option.currentValue} (${values.join(", ")})`));
 				}
 				if (session.steer) lines.push("Steering: one text instruction during the current turn");
@@ -61,7 +75,7 @@ export function registerLiveControls(
 			if (route.config?.[key] !== undefined) return ctx.ui.notify(`${key} is fixed by this route`, "warning");
 			const option = selectors.selector(key);
 			if (!option) return ctx.ui.notify(`${key} is not offered`, "warning");
-			const choices = option.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
+			const choices = selectChoices(option);
 			let value = rest.join(" ");
 			if (!value) {
 				const rows = choices.map((c) =>
@@ -89,6 +103,10 @@ export function registerLiveControls(
 				await live.connection.setOption(key, value);
 				if (current(ctx)?.active !== route) return;
 				if (level) pi.setThinkingLevel(level);
+				else if (key === "thought_level") {
+					selectors.chosenEffort = value;
+					syncEffort(pi, selectors);
+				}
 				ctx.ui.notify(replaceControlCharacters(`${key}: ${value}`), "info");
 			} catch (error) {
 				ctx.ui.notify(replaceControlCharacters(error instanceof Error ? error.message : String(error)), "error");

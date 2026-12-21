@@ -164,6 +164,7 @@ import {
 	type ModelRoute,
 	VIRTUAL_MODEL_STATE_ENTRY,
 	type VirtualModelStateData,
+	virtualThinking,
 } from "./virtual-models.ts";
 
 /**
@@ -544,6 +545,7 @@ export class AgentSession {
 
 	private _modelRuntime: ModelRuntime;
 	private readonly _unavailableModel?: { placeholder: Model<Api>; message: string };
+	private _liveModel?: { catalog: Model<Api>; levels: readonly ThinkingLevel[]; model: Model<Api> };
 	private _cacheWarmer?: Pick<CacheWarmer, "cancel" | "status" | "onAgentSettled" | "onModeChanged" | "onWarmed">;
 
 	// Tool registry for extension getTools/setTools
@@ -953,7 +955,7 @@ export class AgentSession {
 				return { previous, context: previous?.context ?? canonicalContext, projection };
 			};
 			let { previous, context, projection } = await prepare();
-			const model = previous?.model ?? this.agent.state.model;
+			const model = previous?.model ?? this.model ?? this.agent.state.model;
 			const thinkingLevel = previous?.thinkingLevel ?? this.agent.state.thinkingLevel;
 			if (!isVirtualModel(model)) return { ...previous, context, model, thinkingLevel };
 
@@ -1633,7 +1635,25 @@ export class AgentSession {
 	/** Current model (may be undefined if not yet selected) */
 	get model(): Model<any> | undefined {
 		const model = this.agent.state.model;
-		return model === this._unavailableModel?.placeholder ? undefined : model;
+		if (model === this._unavailableModel?.placeholder) return undefined;
+		const levels = this._liveThinking()?.levels;
+		if (!levels?.length) return model;
+		// A catalog refresh may replace the selected row without changing the live
+		// conversation. Keep the shared row untouched and the projected identity stable.
+		if (this._liveModel?.catalog !== model || this._liveModel.levels !== levels) {
+			this._liveModel = { catalog: model, levels, model: { ...model, ...virtualThinking(levels) } };
+		}
+		return this._liveModel.model;
+	}
+
+	private _liveThinking() {
+		const model = this.agent.state.model;
+		if (model && isVirtualModel(model)) return this._modelRuntime.virtualThinkingFor(model)?.(this.sessionManager);
+	}
+
+	/** Peer-specific name for display only. It is not a Pi thinking level. */
+	get nativeThinkingLevel(): string | undefined {
+		return this._liveThinking()?.nativeLevel;
 	}
 
 	/** Current thinking level */

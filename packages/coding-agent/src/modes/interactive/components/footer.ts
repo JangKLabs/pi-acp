@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { type Component, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, replaceControlCharacters, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { AgentSession } from "../../../core/agent-session.ts";
 import { getBillingLabel } from "../../../core/billing.ts";
 import { areExperimentalFeaturesEnabled } from "../../../core/experimental.ts";
@@ -234,7 +234,10 @@ export class FooterComponent implements Component {
 
 		// Add thinking level indicator if model supports reasoning
 		let rightSideWithoutProvider = modelName;
-		if (state.model?.reasoning) {
+		const native = this.session.nativeThinkingLevel;
+		if (native) {
+			rightSideWithoutProvider += ` • ${replaceControlCharacters(native)}`;
+		} else if ((this.session.model ?? state.model)?.reasoning) {
 			const thinkingLevel = state.thinkingLevel || "off";
 			rightSideWithoutProvider =
 				thinkingLevel === "off" ? `${modelName} • thinking off` : `${modelName} • ${thinkingLevel}`;

@@ -30,6 +30,8 @@
 
 ### Fixed
 
+- `/acpx-options thought_level` accepts newly offered levels on unpinned routes. Pi keeps the choice with the live model, including native-only values, and blocks a send if the agent withdraws an explicit choice
+- A copied Pi-ACP bundle without package metadata now uses the fork's profile and Roger settings instead of stock Pi's
 - `--help` and `--list-models` no longer report an uncached ACPx route as unavailable when they skip discovery
 - `--model ACPx/<target>/<model>` looks up an uncached route without starting unrelated agents, including on session switches when the catalog cache is read-only. If an explicit or saved ACPx route is unavailable, Pi names it instead of sending the prompt to a different model
 - After an ACPx agent exits, `/acpx-options` and `/acpx-command` can reopen the selected session without sending a prompt. A failed resume no longer loses a pre-turn session or leaks its settings into a replacement session

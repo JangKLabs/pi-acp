@@ -14,7 +14,7 @@ import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
 import { AcpConnection, type AcpFamily, type AcpPrompt, type Launch, type ModelCapabilities } from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
-import { type ActiveRoute, registerLiveControls } from "./live-controls.ts";
+import { type ActiveRoute, registerLiveControls, syncEffort } from "./live-controls.ts";
 import { AcpNativePermissions } from "./native-permissions.ts";
 import { DEFAULT_LENT_TOOLS, PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
@@ -333,7 +333,9 @@ export function registerAgent(
 	async function select(live: LiveEndpoint, signal?: AbortSignal) {
 		live.active = undefined;
 		await live.connection.selectModel(launch.modelId, signal);
-		live.active = { provider: family.provider, model: id, config, levels };
+		const { selectors } = await live.connection.ready;
+		live.active = { provider: family.provider, model: id, config, levels: thinkingLevels, selectors };
+		return selectors;
 	}
 	const routes = registrations.get(pi) ?? new Map<string, typeof connectSelected>();
 	const routeId = `${family.provider}/${id}`;
@@ -345,7 +347,17 @@ export function registerAgent(
 		if (ctx.model?.provider !== family.provider || ctx.model.id !== id) return;
 		const live = await open(ctx);
 		try {
-			await select(live);
+			const selectors = await select(live);
+			if (
+				selectors &&
+				!thinkingLevels &&
+				config?.thought_level === undefined &&
+				endpoints.get(ctx.sessionManager) === live &&
+				ctx.model?.provider === family.provider &&
+				ctx.model.id === id
+			) {
+				syncEffort(pi, selectors);
+			}
 		} catch (error) {
 			if (endpoints.get(ctx.sessionManager) === live) {
 				ctx.ui.notify(`${name}: ${error instanceof Error ? error.message : String(error)}`, "error");
@@ -377,6 +389,18 @@ export function registerAgent(
 		explicitOnly: family.explicitOnly ?? false,
 		input: imageCapable(launch.capabilities) ? ["text", "image"] : ["text"],
 		thinkingLevels: levels,
+		liveThinking(manager) {
+			if (thinkingLevels || config?.thought_level !== undefined) return;
+			const live = endpoints.get(manager);
+			if (
+				!live ||
+				live.connection.disconnected ||
+				live.active?.model !== id ||
+				live.active.provider !== family.provider
+			)
+				return;
+			return live.active.selectors?.liveThinking;
+		},
 		contextWindow: launch.capabilities?.contextWindow,
 		route({ model, reason, signal, thinkingLevel: requestedLevel }, ctx) {
 			const current = endpoints.get(ctx.sessionManager);
@@ -396,7 +420,11 @@ export function registerAgent(
 				if (loan.awaitingResult)
 					return { model, thinkingLevel, stream: (messages) => loan.continue(messages), ...deferred };
 			}
-			const thinkingLevel = levels ? requestedLevel : "off";
+			const liveChoice =
+				current?.active?.model === id &&
+				current.active.provider === family.provider &&
+				current.active.selectors?.chosenEffort;
+			const thinkingLevel = levels || liveChoice ? requestedLevel : "off";
 			if (reason === "direct")
 				return {
 					model,
