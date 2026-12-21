@@ -800,7 +800,12 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	const trustPromptMode: AppMode = parsed.help || parsed.listModels !== undefined ? "print" : appMode;
 	const projectTrustByCwd = new Map<string, boolean>();
 
+	// A CLI override applies to replacement sessions too. Recheck it against the
+	// current catalog even when an earlier targeted probe couldn't write its cache.
 	const route = parsed.help || parsed.listModels !== undefined ? undefined : acpxRoute(parsed.provider, parsed.model);
+	const runtimeExtensions = route
+		? [...builtInExtensions(route.id), ...(options?.extensionFactories ?? [])]
+		: extensionFactories;
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	const resolvedSkillPaths = resolveCliPaths(cwd, parsed.skills);
 	const resolvedPromptTemplatePaths = resolveCliPaths(cwd, parsed.promptTemplates);
@@ -877,10 +882,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 				noContextFiles: parsed.noContextFiles,
 				systemPrompt: parsed.systemPrompt,
 				appendSystemPrompt: parsed.appendSystemPrompt,
-				extensionFactories:
-					route && isInitialRuntime
-						? [...builtInExtensions(route.id), ...(options?.extensionFactories ?? [])]
-						: extensionFactories,
+				extensionFactories: runtimeExtensions,
 			},
 		});
 		const { settingsManager, modelRuntime, resourceLoader } = services;

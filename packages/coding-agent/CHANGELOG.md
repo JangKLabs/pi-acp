@@ -30,7 +30,7 @@
 
 ### Fixed
 
-- `--model ACPx/<target>/<model>` looks up an uncached route without starting unrelated agents. If an explicit or saved ACPx route is unavailable, Pi names it instead of sending the prompt to a different model
+- `--model ACPx/<target>/<model>` looks up an uncached route without starting unrelated agents, including on session switches when the catalog cache is read-only. If an explicit or saved ACPx route is unavailable, Pi names it instead of sending the prompt to a different model
 - After an ACPx agent exits, `/acpx-options` and `/acpx-command` can reopen the selected session without sending a prompt. A failed resume no longer loses a pre-turn session or leaks its settings into a replacement session
 - `/acpx-command` waits up to one second for the first command list when browsing. An explicit empty list clears the picker immediately
 - Roger targets that open without a model list now appear in `/model` as “Agent default”. Pi saves that choice as `ACPx/@agent/<target>`, distinct from a model named `default`. Refreshing the picker no longer strands a restored route before its first prompt

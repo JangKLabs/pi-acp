@@ -23,6 +23,7 @@ import roger from "../../src/extensions/roger/index.ts";
 import { ModelSelectorComponent } from "../../src/modes/interactive/components/model-selector.ts";
 import { getModelProviderLabel } from "../../src/modes/interactive/model-search.ts";
 import { initTheme } from "../../src/modes/interactive/theme/theme.ts";
+import { RpcClient } from "../../src/modes/rpc/rpc-client.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
 import { createHarness, createTestUiContext, getAssistantTexts, type Harness } from "./harness.ts";
 
@@ -624,6 +625,45 @@ esac\n`,
 			}
 		},
 	);
+
+	it("rechecks an explicit CLI route on session replacement when Roger cannot cache the result", async () => {
+		// The shim does not update its --no-probe snapshot after a successful targeted lookup.
+		writeFileSync(join(dir, "target"), JSON.stringify({ version: 1, models: [muse] }));
+		const client = new RpcClient({
+			cliPath: fileURLToPath(new URL("../../src/cli.ts", import.meta.url)),
+			cwd: dir,
+			model: "ACPx/muse/hydrogen",
+			args: ["--no-session"],
+			env: {
+				HOME: dir,
+				XDG_CONFIG_HOME: join(dir, "config"),
+				XDG_STATE_HOME: join(dir, "state"),
+				XDG_CACHE_HOME: join(dir, "cache"),
+				PI_ACP_OFFLINE: "1",
+				NODE_OPTIONS: `--import=${new URL("../../src/experimental/source-resolver.ts", import.meta.url).href}`,
+			},
+		});
+		const start = log().length;
+		try {
+			await client.start();
+			const selected = { provider: "ACPx", id: "muse/hydrogen" };
+			expect((await client.getState()).model).toMatchObject(selected);
+			await client.newSession();
+			expect((await client.getState()).model).toMatchObject(selected);
+			writeFileSync(join(dir, "target"), JSON.stringify({ version: 1, models: [] }));
+			await client.newSession();
+			expect((await client.getState()).model).toBeUndefined();
+			await expect(client.prompt("blocked")).rejects.toThrow("muse/hydrogen");
+			const lookup = ["acp list --json --no-probe", "acp list --json --target muse"];
+			expect(
+				log()
+					.slice(start)
+					.map((line) => line.replace(/^\d+ /, "")),
+			).toEqual([...lookup, ...lookup, ...lookup]);
+		} finally {
+			await client.stop();
+		}
+	}, 30_000);
 
 	it("does not substitute a saved session model after a CLI override disappears", async () => {
 		const sessionManager = SessionManager.inMemory(dir);
