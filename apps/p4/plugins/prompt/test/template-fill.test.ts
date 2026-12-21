@@ -97,15 +97,15 @@ async function startSession(): Promise<void> {
 	);
 }
 
-/** Writes template `name` with `text` in `folder`: the working folder's `.pi/prompts` unless given. */
-async function putTemplate(name: string, text: string, folder = join(work, ".pi/prompts")): Promise<void> {
+/** Writes template `name` with `text` in `folder`: the working folder's `.pi-acp/prompts` unless given. */
+async function putTemplate(name: string, text: string, folder = join(work, ".pi-acp/prompts")): Promise<void> {
 	await mkdir(folder, { recursive: true });
 	await writeFile(join(folder, `${name}.md`), text);
 }
 
-/** Writes project skill `name` in the working folder's `.pi/skills` with `body`. */
+/** Writes project skill `name` in the working folder's `.pi-acp/skills` with `body`. */
 async function putSkill(name: string, body: string): Promise<void> {
-	const folder = join(work, ".pi/skills", name);
+	const folder = join(work, ".pi-acp/skills", name);
 	await mkdir(folder, { recursive: true });
 	await writeFile(join(folder, "SKILL.md"), `---\ndescription: Does ${name}.\n---\n${body}`);
 }

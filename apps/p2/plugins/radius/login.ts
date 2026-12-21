@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { readRadiusConfig, writeRadiusConfig } from "@p2/app/v1/node";
 import { loginToRadius, newServerId, radiusGatewayFromEnv } from "./brain.ts";
 
-const directory = process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+const directory = process.env.P2_DATA_DIR ?? join(homedir(), ".pi-acp", "p2");
 await mkdir(directory, { recursive: true, mode: 0o700 });
 const existing = await readRadiusConfig(directory);
 const gateway = radiusGatewayFromEnv();

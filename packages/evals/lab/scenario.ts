@@ -13,7 +13,7 @@ export type Scenario = {
 	prompt: string;
 	/**
 	 * Fake MCP servers from the catalog: "all" (42 servers, about 1,200 tools) or server names. Without it the run uses
-	 * the real MCP servers of ~/.pi/agent/mcp.json (and their accounts).
+	 * the real MCP servers of ~/.pi-acp/agent/mcp.json (and their accounts).
 	 */
 	catalog?: "all" | readonly string[];
 	/** More fake servers, for tools the catalog does not have. */

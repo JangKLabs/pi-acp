@@ -77,7 +77,7 @@ const LeaseViewSchema = obj({ session: str(), location: LocationSchema, instance
 export const PROJECT_FILE_MAX_CHARS = 256 * 1024;
 
 /**
- * A project's `<cwd>/.pi/mcp.json` at one of the locations, as the worker read it there: its text (checked by the
+ * A project's `<cwd>/.pi-acp/mcp.json` at one of the locations, as the worker read it there: its text (checked by the
  * manager: a trust boundary), or why it could not be read.
  */
 const ProjectFileSchema = union([

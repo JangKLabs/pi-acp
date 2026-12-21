@@ -275,7 +275,7 @@ async function main(args: readonly string[]): Promise<void> {
 		return index === -1 ? undefined : args[index + 1];
 	};
 	// As the server finds it.
-	const dataDir = option("--data") ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+	const dataDir = option("--data") ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi-acp", "p2");
 	const summary = await migrateData({ dataDir, dryRun: args.includes("--dry-run") });
 	console.log(JSON.stringify(summary, null, "\t"));
 	if (summary.sessions.failed.length) process.exitCode = 1;

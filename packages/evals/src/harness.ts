@@ -285,7 +285,7 @@ async function runPiCodingAgent<TOutput extends JsonValue>(
 	const root = await mkdtemp(join(tmpdir(), "pi-eval-"));
 	const workspace = join(root, "workspace");
 	const isolatedHome = join(root, "home");
-	const agentDir = join(isolatedHome, ".pi", "agent");
+	const agentDir = join(isolatedHome, ".pi-acp", "agent");
 	const extensionFactories: InlineExtension[] = [...(options.extensions ?? [])];
 	let forcedSystemPrompt: string | undefined;
 	if (options.transformSystemPrompt) {

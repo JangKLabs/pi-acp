@@ -393,42 +393,42 @@ describe("SettingsManager", () => {
 	});
 
 	describe("project settings directory creation", () => {
-		it("should not create .pi folder when only reading project settings", () => {
-			// Create agent dir with global settings, but NO .pi folder in project
+		it("should not create .pi-acp folder when only reading project settings", () => {
+			// Create agent dir with global settings, but NO .pi-acp folder in project
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ theme: "dark" }));
 
-			// Delete the .pi folder that beforeEach created
+			// Delete the .pi-acp folder that beforeEach created
 			rmSync(join(projectDir, ".pi-acp"), { recursive: true });
 
 			// Create SettingsManager (reads both global and project settings)
 			const manager = SettingsManager.create(projectDir, agentDir);
 
-			// .pi folder should NOT have been created just from reading
+			// .pi-acp folder should NOT have been created just from reading
 			expect(existsSync(join(projectDir, ".pi-acp"))).toBe(false);
 
 			// Settings should still be loaded from global
 			expect(manager.getTheme()).toBe("dark");
 		});
 
-		it("should create .pi folder when writing project settings", async () => {
-			// Create agent dir with global settings, but NO .pi folder in project
+		it("should create .pi-acp folder when writing project settings", async () => {
+			// Create agent dir with global settings, but NO .pi-acp folder in project
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ theme: "dark" }));
 
-			// Delete the .pi folder that beforeEach created
+			// Delete the .pi-acp folder that beforeEach created
 			rmSync(join(projectDir, ".pi-acp"), { recursive: true });
 
 			const manager = SettingsManager.create(projectDir, agentDir);
 
-			// .pi folder should NOT exist yet
+			// .pi-acp folder should NOT exist yet
 			expect(existsSync(join(projectDir, ".pi-acp"))).toBe(false);
 
 			// Write a project-specific setting
 			manager.setProjectPackages([{ source: "npm:test-pkg" }]);
 			await manager.flush();
 
-			// Now .pi folder should exist
+			// Now .pi-acp folder should exist
 			expect(existsSync(join(projectDir, ".pi-acp"))).toBe(true);
 
 			// And settings file should be created

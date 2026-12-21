@@ -294,9 +294,9 @@ describe("the agent's plugins", () => {
 			writeFileSync(join(root, "notes", path), content);
 		}
 		// The project's skill of the same name wins over the plugin's.
-		mkdirSync(join(fixture.workspace, ".pi/skills/clashing"), { recursive: true });
+		mkdirSync(join(fixture.workspace, ".pi-acp/skills/clashing"), { recursive: true });
 		writeFileSync(
-			join(fixture.workspace, ".pi/skills/clashing/SKILL.md"),
+			join(fixture.workspace, ".pi-acp/skills/clashing/SKILL.md"),
 			"---\nname: clashing\ndescription: The project's clashing skill.\n---\n",
 		);
 		assert.match(textOf(await call(chat, "reload_plugins", {})), /^notes: applied$/m);

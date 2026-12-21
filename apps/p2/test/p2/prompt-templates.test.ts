@@ -95,13 +95,13 @@ test("loader: global then project templates, invalid ones skipped, every skill i
 	t.after(() => rmSync(directory, { recursive: true, force: true }));
 	const cwd = join(directory, "project");
 	await mkdir(join(directory, "prompts"), { recursive: true });
-	await mkdir(join(cwd, ".pi", "prompts"), { recursive: true });
+	await mkdir(join(cwd, ".pi-acp", "prompts"), { recursive: true });
 	await mkdir(join(directory, "skills", "hidden"), { recursive: true });
 	writeFileSync(join(directory, "prompts", "fix.md"), "Fix $@");
 	writeFileSync(join(directory, "prompts", "broken.md"), "---\n: : bad\n---\nx");
 	writeFileSync(join(directory, "prompts", "notes.txt"), "not a template");
-	writeFileSync(join(cwd, ".pi", "prompts", "fix.md"), "Project fix");
-	writeFileSync(join(cwd, ".pi", "prompts", "plan.md"), "---\ndescription: Plan it\n---\nPlan $1");
+	writeFileSync(join(cwd, ".pi-acp", "prompts", "fix.md"), "Project fix");
+	writeFileSync(join(cwd, ".pi-acp", "prompts", "plan.md"), "---\ndescription: Plan it\n---\nPlan $1");
 	writeFileSync(
 		join(directory, "skills", "hidden", "SKILL.md"),
 		"---\nname: hidden\ndescription: Only by name\ndisable-model-invocation: true\n---\nSecret steps",
@@ -158,8 +158,8 @@ test("PromptResources on the worker: participants only, live templates, expand w
 	assert.equal(await expandComposerText(web, session.id, 1, "/greet web"), "Hello web!");
 	assert.equal(await expandComposerText(web, session.id, 1, "no command"), "no command");
 	// The project's templates appear live.
-	await mkdir(join(fixture.workspace, ".pi", "prompts"), { recursive: true });
-	await writeFile(join(fixture.workspace, ".pi", "prompts", "plan.md"), "Plan $@");
+	await mkdir(join(fixture.workspace, ".pi-acp", "prompts"), { recursive: true });
+	await writeFile(join(fixture.workspace, ".pi-acp", "prompts", "plan.md"), "Plan $@");
 	await until(resources.templates, (value) => value?.some((entry) => entry.name === "plan") === true);
 	// A view-only guest cannot hold it.
 	const sharing = owner.hold(Sharing, { session: session.id }, BACKGROUND_CONTEXT);

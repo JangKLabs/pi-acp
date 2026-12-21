@@ -6,7 +6,7 @@ keyed by the tool's name. A tool without any registration still shows, with the 
 
 Paths are relative to `apps/p2`. Plugins import p2 only through `@p2/app/v1` and its per-kind modules
 (`/worker`, `/web`, `/tui`); see `docs/handoff.md` and Chord's plugin guide (`packages/chord/docs/
-plugin-authoring.md`) for plugins in general, `.pi/skills/p2-ui.md` for p2's UI rules.
+plugin-authoring.md`) for plugins in general, `.pi-acp/skills/p2-ui.md` for p2's UI rules.
 
 ## The parts
 
@@ -312,7 +312,7 @@ Briefly; each is a keyed registry a facet contributes to (`docs/plugin-hooks.md`
 - **Composer expanders** (`ComposerExpanders`, `src/runtime/composer.ts`): rewrite the composer's text before it is
   sent (the prompt plugin expands `/template` and `/skill:`).
 - **Sheets**: a component in a slot opens a route layer with `openLayer({ kind: "sheet", name, locator })` and
-  renders `Sheet` while `useSheet(name)` is its own (`.pi/skills/p2-ui.md`, Back navigation).
+  renders `Sheet` while `useSheet(name)` is its own (`.pi-acp/skills/p2-ui.md`, Back navigation).
 - **Viewers**: `OpenViewer` with a `ViewerItem` (a sent file) from a `Result` or `Detail`.
 - **Transcript entries** (`TranscriptEntries`, the chat plugin's contract): what a plugin adds to the display of its
   entry kind's messages (the message it answers, a note), in the chat and the TUI.
@@ -336,4 +336,4 @@ Briefly; each is a keyed registry a facet contributes to (`docs/plugin-hooks.md`
 - **The TUI** (Node 26): draw a transcript with `transcriptComponent(transcript, false, expanded, { renderers })`
   from `src/tui/messages.ts` and match the stripped lines; add your renderers to `PLUGIN_TUI_RENDERERS` in
   `test/fixtures/tui-tools.ts`.
-- Browser tests run with `CHROMIUM_BIN` set (`.pi/skills/p2-ui.md`, Tests).
+- Browser tests run with `CHROMIUM_BIN` set (`.pi-acp/skills/p2-ui.md`, Tests).

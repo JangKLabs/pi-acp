@@ -18,7 +18,7 @@ For most native Windows users, installing [Git for Windows](https://git-scm.com/
 
 Pi resolves Bash in this order:
 
-1. `shellPath` from `~/.pi/agent/settings.json`
+1. `shellPath` from `~/.pi-acp/agent/settings.json`
 2. Git Bash at `%ProgramFiles%\Git\bin\bash.exe`
 3. Git Bash at `%ProgramFiles(x86)%\Git\bin\bash.exe`
 4. Git Bash of the Git for Windows installation whose `git.exe` is on `PATH`, wherever it is installed (Git 2.47 or later)
@@ -43,7 +43,7 @@ PowerShell discovery checks these locations in order:
 3. `powershell.exe` on `PATH`
 4. `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`
 
-To replace the model-facing `bash` tool with `powershell`, add this to `~/.pi/agent/settings.json`:
+To replace the model-facing `bash` tool with `powershell`, add this to `~/.pi-acp/agent/settings.json`:
 
 ```json
 {

@@ -224,7 +224,7 @@ function ResourceFields({
 					checked={access.projectMcp}
 					onChange={(event) => update({ projectMcp: event.target.checked })}
 				/>
-				The project's MCP servers (.pi/mcp.json)
+				The project's MCP servers (.pi-acp/mcp.json)
 			</label>
 			<label className="check">
 				<input

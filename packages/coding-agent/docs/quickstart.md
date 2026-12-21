@@ -6,36 +6,14 @@ For native Windows setup, read [Windows Setup](windows.md). For Android, read [T
 
 ## 1. Install Pi
 
-Install Pi with the installer on macOS, Linux, or Windows:
+Use a Pi-ACP standalone build for your platform and put its `pi-acp` executable on `PATH`. From this checkout, `./pi-test.sh` runs the fork from source after `npm ci --ignore-scripts`; on macOS or Linux with Nix, `nix run .` builds and runs the checkout. To produce a local standalone build and npm artifacts, run `npm run release:local` from the repository root.
 
-```bash tab="macOS / Linux"
-curl -fsSL https://pi.dev/install.sh | sh
-```
+The installers on pi.dev, the upstream Nix flake, and the published `@earendil-works/pi-coding-agent` package install stock `pi`, not the fork. Use separate install prefixes if you install both variants from npm; they share a package name.
 
-```powershell tab="Windows"
-powershell -c "irm https://pi.dev/install.ps1 | iex"
-```
-
-Both installers pin all dependencies and update Pi with `pi update`. Alternatively, install Pi from npm, which does not pin transitive dependencies. This requires Node.js 22.19 or newer:
+Verify that the fork is on `PATH`:
 
 ```bash
-npm install -g --ignore-scripts @earendil-works/pi-coding-agent
-```
-
-Pi does not require dependency lifecycle scripts for a normal npm installation.
-
-With Nix on macOS or Linux, install the latest release from Pi's flake. Nix builds Pi from source:
-
-```bash
-nix profile add github:earendil-works/pi/stable
-```
-
-Older Nix versions use `nix profile install` instead. Update with `nix profile upgrade pi`; `pi update` cannot update a Nix installation. To pin a release, use a tag such as `github:earendil-works/pi/v1.0.0`.
-
-Verify the installation:
-
-```bash
-pi --version
+pi-acp --version
 ```
 
 ## 2. Start Pi
@@ -44,7 +22,7 @@ Change to the folder you want Pi to work with, then start it:
 
 ```bash
 cd /path/to/folder
-pi
+pi-acp
 ```
 
 The working folder helps Pi discover relevant files, instructions, and configuration. Pi also uses it to group saved sessions.
@@ -92,7 +70,7 @@ Type `@` in the editor to search for a file instead of entering its full path. W
 Pi saves sessions automatically. Exit Pi, then resume the most recent session for the same working folder with:
 
 ```bash
-pi --continue
+pi-acp --continue
 ```
 
 Use `/resume` to choose another saved session. See [Continue or branch a session](sessions.md) for session naming, branching, compaction, export, and sharing.
@@ -119,22 +97,4 @@ Start with the least powerful mechanism that meets your need:
 
 ## Uninstall Pi
 
-If you installed Pi with npm, run:
-
-```bash
-npm uninstall -g @earendil-works/pi-coding-agent
-```
-
-If you used the installer, run it again and choose **Uninstall Pi**:
-
-```bash
-curl -fsSL https://pi.dev/install.sh | sh
-```
-
-If you installed Pi with Nix, run:
-
-```bash
-nix profile remove pi
-```
-
-None of these methods removes configuration, credentials, sessions, or installed Pi packages from `~/.pi/agent/`.
+Remove the Pi-ACP build and any launcher you added to `PATH`. If you used a package manager, remove the fork from the same install prefix. This leaves configuration, credentials, sessions, and installed Pi packages in `~/.pi-acp/agent/`.

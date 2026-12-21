@@ -1,5 +1,5 @@
 // The code mode lab: runs scenarios against real models through pi's CLI (this checkout's source, the user's
-// ~/.pi/agent sign-ins), records what the model did, and renders `api()` answers over the real MCP catalog.
+// ~/.pi-acp/agent sign-ins), records what the model did, and renders `api()` answers over the real MCP catalog.
 // See README.md.
 
 import { spawn } from "node:child_process";
@@ -166,7 +166,7 @@ async function runOnce(
 		const child = spawn(pi, piArgs, {
 			cwd,
 			env,
-			// pi -p reads piped stdin as part of the prompt and would wait for it to end.
+			// pi-acp -p reads piped stdin as part of the prompt and would wait for it to end.
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		child.stdout.pipe(createWriteStream(eventsPath));

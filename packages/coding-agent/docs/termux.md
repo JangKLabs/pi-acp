@@ -22,23 +22,19 @@ Install Termux from [GitHub or F-Droid](https://github.com/termux/termux-app#ins
    pkg install nodejs git
    ```
 
-3. Install Pi:
-
-   ```bash
-   npm install -g --ignore-scripts @earendil-works/pi-coding-agent
-   ```
+3. Install or build the fork as described in [Quickstart](quickstart.md#1-install-pi). The registry package installs stock `pi`, not `pi-acp`. If you use the checkout's source launcher, substitute its absolute `pi-test.sh` path in the commands below.
 
 4. Verify the installation:
 
    ```bash
-   pi --version
+   pi-acp --version
    ```
 
 5. Open the folder you want to work in and start Pi:
 
    ```bash
    cd /path/to/working-folder
-   pi
+   pi-acp
    ```
 
 Continue with the main [Quickstart](quickstart.md#3-choose-a-model) to connect a model and run your first task.
@@ -76,7 +72,7 @@ The Termux clipboard API supports text only. Pi's clipboard-paste shortcut inser
 
 ## Add Termux-specific instructions
 
-Pi detects that it is running in Termux, but it cannot infer how you want it to interact with Android. Add only the environment details relevant to your work to `~/.pi/agent/AGENTS.md`:
+Pi detects that it is running in Termux, but it cannot infer how you want it to interact with Android. Add only the environment details relevant to your work to `~/.pi-acp/agent/AGENTS.md`:
 
 ````markdown
 # Termux environment
@@ -111,7 +107,7 @@ Open a new Termux shell and run:
 
 ```bash
 npm prefix -g
-command -v pi
+command -v pi-acp
 ```
 
 Confirm that the global npm binary directory is on `PATH`, then reinstall Pi if the package is missing.

@@ -157,7 +157,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	const resume: unknown = dev ? JSON.parse(process.env.P2_DEV_RESUME ?? "[]") : [];
 	if (!Array.isArray(resume) || !resume.every((id: unknown) => typeof id === "string"))
 		throw new Error("Invalid dev resume list");
-	const dataDir = options.dataDir ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+	const dataDir = options.dataDir ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi-acp", "p2");
 	// The user plugin root (`<data>/plugins/`): created here, so the plugin watcher watches it from the start.
 	const userRoot = userPluginsDirectory(dataDir);
 	mkdirSync(userRoot, { recursive: true, mode: 0o700 });

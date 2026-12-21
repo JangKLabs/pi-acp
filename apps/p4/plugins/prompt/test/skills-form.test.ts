@@ -53,8 +53,8 @@ async function put(path: string, text: string): Promise<string> {
 /** The world at `viewport`, signed in as the owner. */
 async function skillsWorld(viewport: Viewport): Promise<SkillsWorld> {
 	const work = await realpath(await mkdtemp(join(tmpdir(), "p4-skills-form-")));
-	const review = await put(join(work, ".pi/skills/review/SKILL.md"), "---\ndescription: Reviews code.\n---\n");
-	const bare = await put(join(work, ".pi/skills/bare/SKILL.md"), "# No description\n");
+	const review = await put(join(work, ".pi-acp/skills/review/SKILL.md"), "---\ndescription: Reviews code.\n---\n");
+	const bare = await put(join(work, ".pi-acp/skills/bare/SKILL.md"), "# No description\n");
 	const made = { path: [] as WorkspaceId[] };
 	const page = await openPage(
 		{

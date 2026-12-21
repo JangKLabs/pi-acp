@@ -33,7 +33,7 @@ const TEMPLATES = byLocation<FoundTemplates>(
 				name: "review",
 				description: "Review the staged changes.",
 				argumentHint: "[focus]",
-				path: `${WORK}/.pi/prompts/review.md`,
+				path: `${WORK}/.pi-acp/prompts/review.md`,
 				source: "project",
 			},
 			REVISE,

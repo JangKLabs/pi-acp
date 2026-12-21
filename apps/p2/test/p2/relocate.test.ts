@@ -88,8 +88,8 @@ describe("session relocation (fake provider)", () => {
 			status = await holdWith(owner, SessionStatus, {}, "statuses");
 		const session = await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT);
 		// A project template that exists only at the destination: the prompt resources load from the new cwd.
-		mkdirSync(join(target, ".pi", "prompts"), { recursive: true });
-		writeFileSync(join(target, ".pi", "prompts", "moved.md"), "Moved here: $@");
+		mkdirSync(join(target, ".pi-acp", "prompts"), { recursive: true });
+		writeFileSync(join(target, ".pi-acp", "prompts", "moved.md"), "Moved here: $@");
 		writeFileSync(join(target, "only-at-destination.txt"), "x");
 		const chat = await holdWith(owner, Chat, { session: session.id, conversation: 1 }, ...CHAT_PARTICIPANT);
 		const prompts = owner.hold(PromptResources, { session: session.id, conversation: 1 }, BACKGROUND_CONTEXT);
@@ -138,8 +138,8 @@ describe("session relocation (fake provider)", () => {
 			[own, "mine"],
 			[next, "theirs"],
 		] as const) {
-			mkdirSync(join(directory, ".pi", "prompts"), { recursive: true });
-			writeFileSync(join(directory, ".pi", "prompts", `${name}.md`), `${name}: $@`);
+			mkdirSync(join(directory, ".pi-acp", "prompts"), { recursive: true });
+			writeFileSync(join(directory, ".pi-acp", "prompts", `${name}.md`), `${name}: $@`);
 		}
 		const session = await sessions.create({ cwd: start }, BACKGROUND_CONTEXT);
 		const root = await holdWith(owner, Chat, { session: session.id, conversation: 1 }, ...CHAT_PARTICIPANT);

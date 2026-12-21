@@ -29,7 +29,7 @@ import { mcpPlugin } from "./plugin.ts";
 export const SWITCHES = {
 	/** The machine's own file, `~/.config/pi/mcp.json` on the session's machine. */
 	machineFile: bool(),
-	/** The project's file, `.pi/mcp.json` in the working folder. */
+	/** The project's file, `.pi-acp/mcp.json` in the working folder. */
 	projectFile: bool(),
 };
 

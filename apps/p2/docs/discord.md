@@ -113,7 +113,7 @@ Linking locks the session (`SessionLock`, kept by the sessions plugin as `p2.ses
 session's Durable state as `p2.session-lock`). Everyone who may wake Pi can use everything the lock allows, so it lists
 exactly what the owner picked:
 
-- **MCP servers:** only the picked servers of `mcp.json`; the project's `.pi/mcp.json` servers only when picked.
+- **MCP servers:** only the picked servers of `mcp.json`; the project's `.pi-acp/mcp.json` servers only when picked.
 - **Instructions:** the global AGENTS.md, skills and prompt templates only when picked (the project's own always).
 - **Capabilities:** `ports` (forwarding) and `conversations` (messaging other sessions) only when picked. Other
   tools pass: what they reach is already confined (location tools, bash and `reload_plugins` by the sandbox).

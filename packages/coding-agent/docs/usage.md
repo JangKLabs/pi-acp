@@ -1,6 +1,6 @@
 # Use Pi in the terminal
 
-Run `pi` from the folder you want to work in. Pi uses that folder to discover files, instructions, and configuration, and to group saved sessions. If you have not installed Pi or chosen a model yet, follow the [Quickstart](quickstart.md).
+Run `pi-acp` from the folder you want to work in. Pi uses that folder to discover files, instructions, and configuration, and to group saved sessions. If you have not installed Pi or chosen a model yet, follow the [Quickstart](quickstart.md).
 
 Pi may ask whether you trust the working folder before loading its project resources. See [Project trust](security.md#understand-project-trust).
 
@@ -63,7 +63,7 @@ Pi saves sessions automatically unless session persistence is disabled.
 
 Use `/tree`, `/fork`, or `/clone` when you want to explore another approach without losing existing work. Use `/compact` to reduce the conversation history sent to the model. See [Sessions and Context](sessions.md) for these workflows.
 
-After leaving Pi, run `pi --continue` from the same folder to resume its most recent session.
+After leaving Pi, run `pi-acp --continue` from the same folder to resume its most recent session.
 
 ## Run a terminal command
 

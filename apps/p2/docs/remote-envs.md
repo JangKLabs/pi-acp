@@ -60,11 +60,11 @@ starts, stops and deletes sandboxes, in the Envs sheet; plugins pick an existing
 ```
 
 - **What the VM sees:** its own disk and the listed host folders; nothing else of the host. A writable folder must not
-  contain or be inside `~/.pi` (p2's launcher runs from there on the host) or pi-env's folders on the host (its
+  contain or be inside the host's `~/.pi-acp` (p2 and Pi-ACP), `~/.pi` (stock Pi and older state), or pi-env's folders (its
   installed agent, credentials and deployed daemons: `~/Library/Application Support/Pi` and `~/Library/Logs/Pi/env` on
   macOS, `~/.local/share/pi/env`, `~/.local/share/pi/tools` and `~/.local/state/pi/env` elsewhere; pi-env's
   `docs/paths.md`). `/opt/pi-env` (the daemon) and `/.p2-vfs` (Gondolin's own mount point) are reserved in the VM.
-- **Disk:** each sandbox has its own disk, `~/.pi/p2/sandbox/disks/<key>.qcow2` on the host: a qcow2 layer over the
+- **Disk:** each sandbox has its own disk, `~/.pi-acp/p2/sandbox/disks/<key>.qcow2` on the host: a qcow2 layer over the
   guest image it was created from, so it takes only the space written. It holds the whole root file system, home and
   caches included (only `/tmp` is in memory), so what is installed in the VM stays across restarts, crashes and host
   reboots. Its size is `diskGb` (default 32; it only grows): the supervisor grows the file before boot and the file
@@ -84,11 +84,11 @@ starts, stops and deletes sandboxes, in the Envs sheet; plugins pick an existing
   running VM is older, and offers **Save and restart**.
 - **Connection:** the worker connects to the host over SSH as for the host itself, deploys pi-env's daemon there
   (the same Linux binary runs in the VM) and p2's launcher (`plugins/envs/sandbox/`, under the host's
-  `~/.pi/p2/sandbox/<content hash>/`, checked by hash at every deployment; versions of other p2 installations stay
+  `~/.pi-acp/p2/sandbox/<content hash>/`, checked by hash at every deployment; versions of other p2 installations stay
   until unused for 30 days). It runs `p2-sandbox.sh start` (which may take minutes the first time: `npm ci` of Gondolin
   from the shipped lockfile, guest image download, boot) and then `p2-sandbox.sh daemon <key> <config> <daemon> --
   serve --token …`. The launcher starts the sandbox's supervisor if needed (`p2-sandbox.mjs serve`, one process holding
-  the VM; socket and log under `~/.pi/p2/sandbox/run/<key>/`, `<key>` being the sandbox's name prefixed by a hash of this
+  the VM; socket and log under `~/.pi-acp/p2/sandbox/run/<key>/`, `<key>` being the sandbox's name prefixed by a hash of this
   p2 installation's machine and data directory), copies the daemon into the VM and passes its stdin and stdout through.
   Tools, the workspace, terminals, uploads and `send_file` then work as on any remote environment. Hosts must be
   Linux. Connections to a sandbox are keyed by its configuration and its host's: editing either opens new ones.
@@ -204,11 +204,11 @@ which verifies its content-addressed daemon before each start. The package deplo
 Tools folder (`~/Library/Application Support/Pi/tools` on macOS, `~/.local/share/pi/tools` on Linux and Android,
 `%LOCALAPPDATA%\Pi\tools` on Windows; pi-env's `docs/paths.md`).
 
-Attachments are copied to remote `~/.pi/p2/uploads/<session>/` on the machine of the receiving conversation before
+Attachments are copied to remote `~/.pi-acp/p2/uploads/<session>/` on the machine of the receiving conversation before
 prompt admission. The message lists remote paths; inline images still read the private local upload copy.
 `send_file`, workspace reads/uploads and coding tools use the conversation's environment. Global `<data>/AGENTS.md`
 remains local; project instructions are read from the conversation's cwd ancestors, and skills from its machine's
-`~/.pi/p2/skills/` and `<cwd>/.pi/skills/`. Prompt watches run through
+`~/.pi-acp/p2/skills/` and `<cwd>/.pi-acp/skills/`. Prompt watches run through
 the same environment; remote prompt loading is background work so an offline host does not block worker startup.
 
 The terminals plugin opens a terminal at the viewed conversation's location (the server reads it from the catalog

@@ -46,9 +46,9 @@ The files you can write for this, on the machine you work on:
   `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`.
 - Skills: a folder holding a `SKILL.md` (frontmatter `name`, else the folder's name; `description`, required;
   `disable-model-invocation: true` offers it only when mentioned). User skills in `~/.config/pi/skills` and
-  `~/.agents/skills`; project skills in the working folder's `.pi/skills`, and `.agents/skills` in it and each folder
+  `~/.agents/skills`; project skills in the working folder's `.pi-acp/skills`, and `.agents/skills` in it and each folder
   above it up to the git root. Project ones come first; of one name the first is kept.
-- Prompt templates: the direct `.md` files of `~/.config/pi/prompts` (user) and the working folder's `.pi/prompts`
+- Prompt templates: the direct `.md` files of `~/.config/pi/prompts` (user) and the working folder's `.pi-acp/prompts`
   (project); the name is the file's less `.md`; frontmatter `description` (else the first line) and `argument-hint`;
   the body takes `$1`, `$@`, `$ARGUMENTS`, `${@:N}` and `${N:-default}`.
 
@@ -86,7 +86,7 @@ description: Cut a release: bump the version, write the changelog, tag.
   require `pi.files`.
 - A template named `compact` is left out: `/compact` is the composer's own command. A name with a space is never
   offered. An unknown template, a file that can't be read or no machine: the text is sent as typed.
-- Not read: pi's `~/.pi/agent/skills` and `~/.pi/agent/prompts`, settings' paths, packages, ignore files.
+- Not read: pi's `~/.pi-acp/agent/skills` and `~/.pi-acp/agent/prompts`, settings' paths, packages, ignore files.
 
 ## Configuration
 

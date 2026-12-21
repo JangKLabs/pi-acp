@@ -24,9 +24,9 @@ import { isWSL } from "./tui-wsl.ts";
 const MAX_THEME_BYTES = 1024 * 1024;
 
 export type LocalPreferenceSources = {
-	/** pi's agent directory (`PI_ACP_CODING_AGENT_DIR` or `~/.pi/agent`). */
+	/** pi's agent directory (`PI_ACP_CODING_AGENT_DIR` or `~/.pi-acp/agent`). */
 	agentDir: string;
-	/** p2's launcher directory (`P2_TUI_CONFIG_DIR` or `~/.pi/p2-tui`), holding `prefs.json`. */
+	/** p2's launcher directory (`P2_TUI_CONFIG_DIR` or `~/.pi-acp/p2-tui`), holding `prefs.json`. */
 	configDir: string;
 	/** `--theme`: this run's theme setting. */
 	theme?: string;
@@ -43,7 +43,7 @@ export function localPreferenceSources(
 		? configured === "~" || configured.startsWith("~/")
 			? join(homedir(), configured.slice(1))
 			: configured
-		: join(homedir(), ".pi", "agent");
+		: join(homedir(), ".pi-acp", "agent");
 	return { agentDir, configDir: configDirectory(), ...options };
 }
 
@@ -169,7 +169,7 @@ export function watchLocalPreferences(
 		for (const watcher of watchers) watcher.close();
 		watchers = [];
 		const directories = new Set<string>();
-		// A missing directory (a first prefs.json save creates ~/.pi/p2-tui) is noticed through its parent.
+		// A missing directory (a first prefs.json save creates ~/.pi-acp/p2-tui) is noticed through its parent.
 		for (const directory of [sources.agentDir, join(sources.agentDir, "themes"), sources.configDir])
 			directories.add(existsSync(directory) ? directory : dirname(directory));
 		for (const directory of directories) {

@@ -60,7 +60,7 @@ export type LauncherActionOptions = {
 	};
 	/** Where the launcher's file picker starts (default: the launcher's working directory). */
 	pickerStart?: string;
-	/** The directory of p2's own `prefs.json` (default: `P2_TUI_CONFIG_DIR` or `~/.pi/p2-tui`). */
+	/** The directory of p2's own `prefs.json` (default: `P2_TUI_CONFIG_DIR` or `~/.pi-acp/p2-tui`). */
 	prefsDirectory?: string;
 	/** Stops this process group (SIGTSTP) and resolves on SIGCONT. */
 	suspendProcess?: () => Promise<void>;

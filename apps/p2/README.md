@@ -27,7 +27,7 @@ ship it in `packages/env/bin/`; a source checkout has none and uses the newest b
 pulling daemon changes; running sessions keep the daemon they started until the server restarts.
 
 Open http://127.0.0.1:8788 and paste the sign-in token the server prints at startup (`p2: sign-in token (…): <token>`).
-`PORT` changes the port; `P2_DATA_DIR` changes the default data directory `~/.pi/p2`.
+`PORT` changes the port; `P2_DATA_DIR` overrides the default data directory `~/.pi-acp/p2`. Existing p2 data is not moved automatically. To keep using an older directory, set `P2_DATA_DIR` to its path.
 `P2_FAKE=1 npm start` uses a fake provider for demos, but tools still act on real files.
 See [development notes](docs/p2-notes.md) for dev mode, architecture and testing.
 Code mode scripts can orchestrate one-shot agents (`tools.agent`); [docs/workflows.md](docs/workflows.md) has workflow
@@ -46,7 +46,7 @@ whoever can read the server's private data directory (0700; its `owner-key` is 0
   cookie lasts 30 days and each app load renews it, so a browser in use stays signed in. A browser without it gets the
   sign-in page (`/health` stays open).
 - **TUI, `npm run owner-link`, `scripts/verify-sessions.ts`:** they sign in by themselves with the owner key of the data
-  directory (`P2_DATA_DIR`, default `~/.pi/p2`), which must be the running server's: run them as the server's user,
+  directory (`P2_DATA_DIR`, default `~/.pi-acp/p2`), which must be the running server's: run them as the server's user,
   with its `P2_DATA_DIR`. Otherwise they say which directory did not match (the TUI then asks for an owner link). The
   key never leaves the client: the server sends a one-time challenge, and the client answers with an HMAC of it and the
   server's port, so whatever listens on that port (another user's process while p2 is down) cannot replay the answer.
@@ -150,7 +150,7 @@ npm run tui -- --radius               # through Radius: your only online server,
 ```
 
 With `--radius` the TUI reaches a server signed in with `npm run radius:login`, from anywhere and without a tunnel or
-owner link. The first run signs the TUI in to Radius by device code (saved in `~/.pi/p2-tui/radius.json`); Radius
+owner link. The first run signs the TUI in to Radius by device code (saved in `~/.pi-acp/p2-tui/radius.json`); Radius
 admits only the server's owner. For now each request is its own Radius connection, so a new server bundle shows up
 within 10 seconds rather than one (see [p2 notes](docs/p2-notes.md#tui-through-radius)).
 
@@ -158,7 +158,7 @@ On loopback the TUI signs in as the local owner with the data directory's owner 
 machine](#signing-in-on-this-machine)), without a link prompt, and saves nothing. Without a readable key, or against
 a server with another data directory, it says why and asks for an owner link; a proxy marker cannot use local
 sign-in. For remote URLs (HTTPS required), get an owner link on the host, then pass `--owner-link` or paste it at the prompt.
-The TUI stores only its cookie per origin in `~/.pi/p2-tui/config.json` (0600, directory 0700;
+The TUI stores only its cookie per origin in `~/.pi-acp/p2-tui/config.json` (0600, directory 0700;
 `P2_TUI_CONFIG_DIR` overrides it). It never stores the consumed invitation. `P2_TUI_OWNER_LINK` is an optional
 alternative to an argument. Links must match the selected origin and put the token in the fragment only.
 Expired/revoked credentials prompt again on the next launch. Basic-auth flags, environment and saved passwords
@@ -180,8 +180,8 @@ from an in-memory data URL. Worker stdout/stderr are captured and discarded. Hea
 worker environment-data/BroadcastChannel access, parentPort exposure and process-signaling/report controls are also
 disabled. The entire worker fs/fs-promises function facade is closed: inherited numeric descriptors must not read
 stdin or bypass stdout/stderr capture. Permission drops still protect JSON/require/file module loading.
-Keybindings, theme and display settings are the visitor's own: the launcher reads pi's `~/.pi/agent/keybindings.json`,
-`settings.json` and `themes/*.json` plus `~/.pi/p2-tui/prefs.json`, validates a whitelisted subset and posts it to the
+Keybindings, theme and display settings are the visitor's own: the launcher reads pi's `~/.pi-acp/agent/keybindings.json`,
+`settings.json` and `themes/*.json` plus `~/.pi-acp/p2-tui/prefs.json`, validates a whitelisted subset and posts it to the
 worker as data (no paths, env or commands); the server's `TuiPreferences` (`<P2_DATA_DIR>/tui.json`) only supplies
 defaults below them and never privileged bindings. The worker never reads files. Clipboard writes, opening URLs, downloads,
 the external editor and Ctrl+Z are launcher actions under a grant (the visitor's own key, or a confirmation in a

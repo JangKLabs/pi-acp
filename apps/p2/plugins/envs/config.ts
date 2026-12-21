@@ -40,11 +40,11 @@ function sshField(value: string | undefined): boolean {
 const RESERVED = ["/opt/pi-env", "/.p2-vfs"];
 
 /**
- * Host folders of programs and credentials no writable folder may hold or be inside, in their default places: ~/.pi
- * (p2's launcher) and pi-env's folders (its installed agent, credentials and deployed daemons, pi-env's
- * docs/paths.md) on macOS and Linux.
+ * Host folders of programs and credentials that cannot be mounted writable: Pi-ACP's and stock Pi's home roots
+ * and pi-env's installed agent, credentials and daemon folders (pi-env's docs/paths.md) on macOS and Linux.
  */
 const PROTECTED = [
+	"~/.pi-acp",
 	"~/.pi",
 	"~/Library/Application Support/Pi",
 	"~/Library/Logs/Pi/env",

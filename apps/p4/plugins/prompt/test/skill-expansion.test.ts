@@ -65,14 +65,14 @@ afterEach(async () => {
 });
 
 /**
- * Writes skill `name` with `frontmatter`'s lines and `body` in `skills`, the working folder's `.pi/skills` unless given;
+ * Writes skill `name` with `frontmatter`'s lines and `body` in `skills`, the working folder's `.pi-acp/skills` unless given;
  * its file's path.
  */
 async function putSkill(
 	name: string,
 	frontmatter: string,
 	body = "Do it.\n",
-	skills = join(work, ".pi/skills"),
+	skills = join(work, ".pi-acp/skills"),
 ): Promise<string> {
 	const path = join(skills, name, "SKILL.md");
 	await mkdir(dirname(path), { recursive: true });

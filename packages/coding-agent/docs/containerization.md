@@ -20,7 +20,7 @@ The method changes where extensions run. When the complete Pi process runs insid
 An isolated process can still affect resources you expose to it:
 
 - A read-write host mount lets Pi modify those host files.
-- Mounting `~/.pi/agent` exposes your Pi credentials, settings, extensions, and sessions.
+- Mounting `~/.pi-acp/agent` exposes your Pi credentials, settings, extensions, and sessions.
 - Environment variables passed into a container are available to processes inside it.
 - Network access may allow code or tool output to leave the environment.
 - Tool-only isolation does not constrain the host Pi process or extension tools that do not use the isolated backend.
@@ -33,7 +33,7 @@ Plain Docker provides the simplest whole-process container boundary.
 
 ### Build the image
 
-Create `Dockerfile.pi`:
+Unpack a Linux Pi-ACP standalone archive for your container's architecture into an otherwise empty build directory. It contains a `pi-acp/` directory. Create `Dockerfile.pi` alongside it:
 
 ```dockerfile
 FROM node:24-bookworm-slim
@@ -41,10 +41,10 @@ FROM node:24-bookworm-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends bash ca-certificates git ripgrep \
   && rm -rf /var/lib/apt/lists/*
-RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+COPY pi-acp/ /opt/pi-acp/
 
 WORKDIR /workspace
-ENTRYPOINT ["pi"]
+ENTRYPOINT ["/opt/pi-acp/pi-acp"]
 ```
 
 Build it from the directory containing the file:
@@ -61,13 +61,13 @@ From the working folder you want Pi to access, run:
 docker run --rm -it \
   -e ANTHROPIC_API_KEY \
   -v "$PWD:/workspace" \
-  -v pi-agent-home:/root/.pi/agent \
+  -v pi-agent-home:/root/.pi-acp/agent \
   pi-sandbox
 ```
 
 Replace `ANTHROPIC_API_KEY` with the credential required by your provider. The named `pi-agent-home` volume keeps container-local settings, credentials, and sessions between runs.
 
-Do not mount the host's `~/.pi/agent` unless the container should have access to your host Pi configuration and credentials.
+Do not mount the host's `~/.pi-acp/agent` unless the container should have access to your host Pi configuration and credentials.
 
 ### Verify the workspace
 
@@ -104,7 +104,7 @@ For an Anthropic API key, use `sbx secret set anthropic` instead.
 
 ### Start Pi
 
-Run this from the working folder you want mounted:
+The upstream sandbox kit ships stock `pi`, not Pi-ACP. Run this from the working folder you want mounted:
 
 ```bash
 sbx run --kit "docker.io/sbx/pi-kit:latest" pi
@@ -132,6 +132,8 @@ openshell gateway select <name>
 ```
 
 ### Create the sandbox
+
+The upstream `pi` template runs stock Pi:
 
 ```bash
 openshell sandbox create --name pi-sandbox --from pi -- pi
@@ -163,9 +165,9 @@ Gondolin requires Node.js 23.6 or newer and QEMU installed through your operatin
 From a Pi source checkout:
 
 ```bash
-mkdir -p ~/.pi/agent/extensions
-cp -R packages/coding-agent/examples/extensions/gondolin ~/.pi/agent/extensions/gondolin
-cd ~/.pi/agent/extensions/gondolin
+mkdir -p ~/.pi-acp/agent/extensions
+cp -R packages/coding-agent/examples/extensions/gondolin ~/.pi-acp/agent/extensions/gondolin
+cd ~/.pi-acp/agent/extensions/gondolin
 npm install --ignore-scripts
 ```
 
@@ -175,7 +177,7 @@ Run Pi from the working folder you want mounted:
 
 ```bash
 cd /path/to/working-folder
-pi -e ~/.pi/agent/extensions/gondolin
+pi-acp -e ~/.pi-acp/agent/extensions/gondolin
 ```
 
 The extension mounts the host working folder at `/workspace` in the VM and overrides `read`, `write`, `edit`, `bash`, `grep`, `find`, and `ls`. File changes under `/workspace` write through to the host.

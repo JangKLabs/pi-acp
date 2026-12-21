@@ -14,7 +14,7 @@
  *   /ir https://github.com/earendil-works/pi/issues/123
  *   /ir https://example.com/path/session.jsonl
  *
- *   pi "/ir <gist-id>"
+ *   pi-acp "/ir <gist-id>"
  */
 
 import { Buffer } from "node:buffer";

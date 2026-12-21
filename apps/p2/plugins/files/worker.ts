@@ -56,7 +56,7 @@ export default defineFacet((host) => {
 				);
 				if (isLocalEnvironment(env)) return attachments;
 				const paths = env instanceof RemoteExecutionEnv ? await remotePaths(env.connection) : posix;
-				const directory = paths.join(value(await env.absolutePath("~/.pi/p2/uploads", context)), session);
+				const directory = paths.join(value(await env.absolutePath("~/.pi-acp/p2/uploads", context)), session);
 				value(await env.createDir(directory, { recursive: true }, context));
 				return Promise.all(
 					attachments.map(async (attachment, index) => {

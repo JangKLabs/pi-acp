@@ -200,7 +200,7 @@ first apply; a release records none, its code changes by an upgrade).
   `mcp` (the MCP server kind: a Model Context Protocol server Pi's server connects to over HTTP or as a program on This
   device, its status and tools, its alias naming its tools, an HTTP server's OAuth sign-in kept in Secrets, its tools in
   the agents' code mode; the MCP files kind ("mcp.json" in Settings): the servers of `mcp.json` files, the session's
-  machine's `~/.config/pi/mcp.json` and the project's `.pi/mcp.json`, run where the agents work (a program started there,
+  machine's `~/.config/pi/mcp.json` and the project's `.pi-acp/mcp.json`, run where the agents work (a program started there,
   or an address reached from there, its sign-in the MCP files thing's, made from the session's Settings, an MCP server
   added in Settings for the same server used instead), by two switches, one seeded in Pi; a session's Settings lists
   them with their status, and the entries not loaded with why; for both, a server whose tools are still coming is

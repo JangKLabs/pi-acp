@@ -180,8 +180,8 @@ async function machineFile(servers: Record<string, object>): Promise<void> {
 
 /** Writes the project's file at `location` with `servers`. */
 async function projectFile(location: Location, servers: Record<string, object>): Promise<void> {
-	await mkdir(join(location.folder, ".pi"), { recursive: true });
-	await writeFile(join(location.folder, ".pi/mcp.json"), JSON.stringify({ mcpServers: servers }));
+	await mkdir(join(location.folder, ".pi-acp"), { recursive: true });
+	await writeFile(join(location.folder, ".pi-acp/mcp.json"), JSON.stringify({ mcpServers: servers }));
 }
 
 /** The process ids of the fake servers started so far. */

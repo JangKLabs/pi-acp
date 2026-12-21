@@ -100,7 +100,7 @@ export function agentsCandidates(paths: Pick<PlatformPath, "join" | "dirname" | 
 
 /**
  * Instructions and skills for a session: the global `AGENTS.md` of the data directory (always local), then the
- * project's `AGENTS.md` files and skills under `<directory>/skills` and `<cwd>/.pi/skills` on the local filesystem,
+ * project's `AGENTS.md` files and skills under `<directory>/skills` and `<cwd>/.pi-acp/skills` on the local filesystem,
  * then the plugins' skills (`pluginSkillRoots`, given only where they are files of `files`: the server's own machine).
  * The first skill of a name wins: the environment's and the project's before a plugin's.
  */
@@ -129,7 +129,7 @@ export async function loadPromptResources(
 		if (globalFile === undefined || (await canonical(path)) !== globalFile) await read(path, files);
 	const skills = new Map<string, Skill>();
 	const environmentSkills = await skillFiles(files, skillsRoot);
-	const projectSkills = await skillFiles(files, files.paths.join(cwd, ".pi", "skills"));
+	const projectSkills = await skillFiles(files, files.paths.join(cwd, ".pi-acp", "skills"));
 	const pluginSkills = (await Promise.all(pluginSkillRoots.map((root) => skillFiles(files, root)))).flat();
 	// Plugins' skills count as global ones: a locked session gets them only with the global instructions.
 	const globalSkills = new Set([...environmentSkills, ...pluginSkills]);
@@ -167,7 +167,7 @@ export async function loadPromptResources(
 	const templates: PromptTemplate[] = [];
 	for (const [root, source] of [
 		[promptsRoot, "global"],
-		[files.paths.join(cwd, ".pi", "prompts"), "project"],
+		[files.paths.join(cwd, ".pi-acp", "prompts"), "project"],
 	] as const) {
 		const entries = (await files.entries(root)) ?? [];
 		for (const entry of entries

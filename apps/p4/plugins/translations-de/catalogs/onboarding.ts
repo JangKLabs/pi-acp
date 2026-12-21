@@ -64,7 +64,7 @@ export const catalog = {
 		skillsUser: "Deine",
 		skillsUserNote: "~/.config/pi/skills und ~/.agents/skills auf dem Rechner, auf dem eine Sitzung arbeitet.",
 		skillsProject: "Die deiner Projekte",
-		skillsProjectNote: ".pi/skills im Ordner einer Sitzung und .agents/skills von dort bis zur Git-Wurzel.",
+		skillsProjectNote: ".pi-acp/skills im Ordner einer Sitzung und .agents/skills von dort bis zur Git-Wurzel.",
 		thingsText:
 			"Dein Pi besteht aus Dingen: einem Modellanbieter, einer Maschine, Anweisungen, Skills. Dinge liegen an Orten, und Global ist dein erster.",
 		placesText: "Dinge liegen an Orten. Global ist dein erster.",

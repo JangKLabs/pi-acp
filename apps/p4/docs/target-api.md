@@ -2627,7 +2627,7 @@ which a watchdog kills when the worker dies without its close; on Windows only w
 - **mcp.json** (`pi.mcp.files`, the mcp plugin; an `override` kind seeded in Pi, its title and the seeded thing
   "mcp.json"; version 2): while the agents hold one with Read, the servers of two `mcp.json` files run at each location
   the session's conversations work at, on the session's worker: the machine's own `~/.config/pi/mcp.json` (`machineFile`,
-  on unless set) and the project's `.pi/mcp.json` in the working folder (`projectFile`, off unless set: a folder's file
+  on unless set) and the project's `.pi-acp/mcp.json` in the working folder (`projectFile`, off unless set: a folder's file
   starts programs as soon as a session works there). A stdio entry runs as a program started through
   `MachineProcesses`; an entry by URL (`url`) speaks Streamable HTTP through `MachineFetches` at the location, so its
   requests leave from the location's machine (no port forwarding). The files are untrusted: credentials (`auth`,
@@ -6908,16 +6908,16 @@ instructions for specific tasks.", "Use the read tool to load a skill's file whe
 the line on relative paths, then `<available_skills>` with each skill's `name`, `description` and `location` (its
 `SKILL.md`'s full path); the agent loads a skill with `read`, no tool of its own. Skills come only from the machine the
 conversation works on (never the server's, unless that is the machine): user skills from `~/.config/pi/skills` and
-`~/.agents/skills` there; project skills from the working folder's `.pi/skills`, and `.agents/skills` in the working
+`~/.agents/skills` there; project skills from the working folder's `.pi-acp/skills`, and `.agents/skills` in the working
 folder and each folder above it up to the git root (the nearest folder holding `.git`), else up to `/` (the home's
 `.agents/skills` counting as the user's only); in pi's order, project ones first. The server lists every one, also
 several of one name; whoever holds the list applies the switches first, then keeps the first of each name, a later one
 left out, its name taken by the kept one's file (`offered.ts`): so with the project switch off a user skill of a
 project skill's name is offered. In each folder pi's discovery: a folder holding a `SKILL.md`
 is a skill (nothing below it looked at); others are looked into, entries starting with `.` and `node_modules` skipped,
-links followed; a loose `.md` file counts right in a `.pi` skills folder and below the top of an `.agents` one. The
+links followed; a loose `.md` file counts right in a `.pi-acp` skills folder and below the top of an `.agents` one. The
 frontmatter gives `name` (else the folder's name), `description` (a `SKILL.md` without one is left out, saying so) and
-`disable-model-invocation`. Not read: pi's `~/.pi/agent/skills`, settings' paths, packages, ignore files; no trust is
+`disable-model-invocation`. Not read: pi's `~/.pi-acp/agent/skills`, settings' paths, packages, ignore files; no trust is
 asked. The list comes from the server (things-decisions 248): the worker holds the prompt plugin's `SkillsList {
 workspace, machine, folder }` (`pi.prompt.skills-list`, not in `/v1`; `folder` `""` for the machine's home) for each
 place a conversation works at now (`OpenHarness.locations`), as the session's agents, in the part's effect context. It
@@ -6951,11 +6951,11 @@ the skills thing the agents hold offers there (its switches, one per name: the s
 there (no skills thing held too) is unavailable, saying so. Prompt templates' two switches (`user`, `project`) are given by their Read tick, as skills'
 are, and turned in their Settings part the same way; a template is a person's to pick, so no section reaches the
 agents' prompt. Templates come only from the machine the conversation works on: user templates from `~/.config/pi/prompts`
-there, project templates from the working folder's `.pi/prompts`; in each only the folder's direct `.md` files (pi's
+there, project templates from the working folder's `.pi-acp/prompts`; in each only the folder's direct `.md` files (pi's
 rule), links followed; the name is the file's less `.md`, the frontmatter gives `description` (else the body's first
 non-empty line, cut to 60 characters with `...`, as pi) and `argument-hint`, read by the frontmatter reader skills share
 (`frontmatter.ts`). Project ones come first; a name clash is settled after the switches, as for skills (the
-project's kept, the user's left out naming its file; with the project switch off the user's is offered). pi's `~/.pi/agent/prompts`, settings' paths and packages are not read. The list comes from the server
+project's kept, the user's left out naming its file; with the project switch off the user's is offered). pi's `~/.pi-acp/agent/prompts`, settings' paths and packages are not read. The list comes from the server
 as the skills' does: `TemplatesList { workspace, machine, folder }` (`pi.prompt.templates-list`, not in `/v1`), admitted
 as the skills' is, version 2: `status` as the skills' and `templates`
 a list of each template (its place, name, description, argument hint when given, full path, source), several of one

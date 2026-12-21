@@ -12,7 +12,7 @@ export type LockCapability = (typeof LOCK_CAPABILITIES)[number];
 export const SessionLockSchema = obj({
 	/** Picked MCP servers of the owner's mcp.json, by name. */
 	mcp: arr(str({ maxLength: 200 }), { maxItems: 200 }),
-	/** Servers of `.pi/mcp.json` at the session's locations. */
+	/** Servers of `.pi-acp/mcp.json` at the session's locations. */
 	projectMcp: bool(),
 	/** The global AGENTS.md, skills and prompt templates. */
 	instructions: bool(),

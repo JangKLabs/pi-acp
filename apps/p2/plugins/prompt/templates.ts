@@ -9,7 +9,7 @@ export type PromptTemplate = {
 	description: string;
 	argumentHint?: string;
 	content: string;
-	/** Where it came from: p2's data directory (`global`) or the project's `.pi/prompts`. */
+	/** Where it came from: p2's data directory (`global`) or the project's `.pi-acp/prompts`. */
 	source: "global" | "project";
 	path: string;
 };

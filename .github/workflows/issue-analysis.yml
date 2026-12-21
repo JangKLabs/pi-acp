@@ -11,8 +11,8 @@
 #
 # Setup required before this works:
 #   1. Create a `pi-analyze` GitHub environment on the repo and add a
-#      `PI_AUTH_JSON` secret containing the contents of a pi auth.json
-#      (~/.pi/agent/auth.json).
+#      `PI_AUTH_JSON` secret containing the contents of a Pi auth.json
+#      (~/.pi-acp/agent/auth.json).
 #   2. Create the `pi-analyze` label.
 #   3. Add a repository secret `EARENDIL_ORG_READ_TOKEN` with permission to
 #      read `earendil-works` org membership. The authorization job uses it to
@@ -42,8 +42,8 @@
 #
 # The session runs in a high-entropy checkout directory so the recorded cwd is
 # a unique string. Import the session into a local checkout with the
-# /ir extension command (.pi/extensions/import-repro.ts):
-#   pi "/ir <gist-id | gist-url | pi.dev/session URL>"
+# /ir extension command (.pi-acp/extensions/import-repro.ts):
+#   pi-acp "/ir <gist-id | gist-url | pi.dev/session URL>"
 
 name: Issue Analysis
 
@@ -370,7 +370,7 @@ jobs:
             const workdir = path.join(process.env.GITHUB_WORKSPACE, process.env.WORKDIR);
             const promptsDir = path.join(process.env.PI_ACP_CODING_AGENT_DIR, 'prompts');
             fs.mkdirSync(promptsDir, { recursive: true });
-            fs.copyFileSync(path.join(workdir, '.pi', 'prompts', 'is.md'), path.join(promptsDir, 'is.md'));
+            fs.copyFileSync(path.join(workdir, '.pi-acp', 'prompts', 'is.md'), path.join(promptsDir, 'is.md'));
             const outDir = path.join(process.env.RUNNER_TEMP, 'pi-out');
             const sessionDir = path.join(outDir, 'session');
             fs.mkdirSync(sessionDir, { recursive: true });
@@ -632,7 +632,7 @@ jobs:
               'Continue locally from a checkout with:',
               '',
               '```sh',
-              `pi "/ir ${gistId}"`,
+              `pi-acp "/ir ${gistId}"`,
               '```',
               '',
               '<details>',

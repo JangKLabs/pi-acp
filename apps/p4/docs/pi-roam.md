@@ -46,7 +46,7 @@ Pi Roam (their Pi). Pi Roam is the product and platform.
   code mode: `api("<namespace>")` describes a namespace's tools; `pi__things__workspace__things` and `__workspaces`
   find things and places.
 - The agents' own files on a machine: `~/.config/pi/AGENTS.md`, `~/.config/pi/mcp.json`, `~/.config/pi/skills/` and
-  `~/.config/pi/prompts/` for every folder, and `AGENTS.md`, `.pi/mcp.json`, `.pi/skills/` and `.pi/prompts/` in a
+  `~/.config/pi/prompts/` for every folder, and `AGENTS.md`, `.pi-acp/mcp.json`, `.pi-acp/skills/` and `.pi-acp/prompts/` in a
   project's folder.
 - People talk to the agents in the session's composer, name things, files and people with `@`, and watch files and
   terminals in panes beside the chat.

@@ -62,7 +62,7 @@ export const messages = onboardingPlugin.messages({
 		skillsUser: "Yours",
 		skillsUserNote: "~/.config/pi/skills and ~/.agents/skills on the machine a session works on.",
 		skillsProject: "Your projects'",
-		skillsProjectNote: ".pi/skills in a session's folder, and .agents/skills from it up to the git root.",
+		skillsProjectNote: ".pi-acp/skills in a session's folder, and .agents/skills from it up to the git root.",
 		thingsText:
 			"Your Pi is made of things: a model provider, a machine, instructions, skills. Things live in places, and Global is your first.",
 		placesText: "Things live in places. Global is your first.",

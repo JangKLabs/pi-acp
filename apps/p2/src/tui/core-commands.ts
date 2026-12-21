@@ -32,7 +32,7 @@ import { formatKeyText } from "./render-context.ts";
 import { openKeybindings, openSettings } from "./settings.ts";
 
 /** Config locations as display text only: the worker never reads files (the launcher does). */
-export const KEYBINDING_SOURCES = ["~/.pi/agent/keybindings.json", "~/.pi/p2-tui/prefs.json (keybindings)"];
+export const KEYBINDING_SOURCES = ["~/.pi-acp/agent/keybindings.json", "~/.pi-acp/p2-tui/prefs.json (keybindings)"];
 
 const border = (ctx: TuiContext, width: number) => ctx.theme.current.fg("border", "─".repeat(Math.max(1, width)));
 

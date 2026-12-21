@@ -39,7 +39,7 @@ offers appear under the same provider. To find a server advertising only in
 Pi registers models only for live ACP advertisements. Selecting a model does not
 claim the offer. Both Wilco endpoints need identity-targeted ACP connections.
 
-Optional user settings in `~/.pi/agent/roger.json`:
+Optional user settings in `~/.pi-acp/agent/roger.json`:
 
 ```json
 {
@@ -74,7 +74,7 @@ For direct ACPv2 agents, `acp/<name>` and `acpx/<name>` still work in saved sess
 To use a server on the same Wilco socket, set `peer` to `"local"` or the home peer's ID. Start Wilco, run `roger acp serve -- agy acp` in a separate terminal, then launch Pi:
 
 ```sh
-env PI_ACP_V1_AGENTS='{"agy":{"peer":"local","cwd":"/work"}}' pi --model acp-v1/agy
+env PI_ACP_V1_AGENTS='{"agy":{"peer":"local","cwd":"/work"}}' pi-acp --model acp-v1/agy
 ```
 
 Pi starts `roger acp connect --local`. Wilco connects the two clients through `peer.sock` without pairing. The server starts a fresh agent for each connection. Use `PI_ACP_AGENTS` and `ACPx/<name>` for a v2 agent. Both clients need the same socket; the server, not Pi, chooses the program.
@@ -83,7 +83,7 @@ For a paired Wilco peer running `roger acp serve -- <agent> [args...]`, put `rog
 
 ```sh
 export PI_ACP_AGENTS='{"worker":{"peer":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","cwd":"/work"}}'
-pi --model ACPx/worker
+pi-acp --model ACPx/worker
 ```
 
 Optional `dataDir` and `socket` are absolute paths on Pi's host, passed to `roger acp connect` as `--data-dir` and `--socket`.
@@ -92,7 +92,7 @@ For a local stdio agent, use `command` instead of `peer`. Pi launches the argume
 
 ```sh
 export PI_ACP_V1_AGENTS='{"worker":{"command":["agy","acp"],"cwd":"/work"}}'
-pi --model acp-v1/worker
+pi-acp --model acp-v1/worker
 ```
 
 Pi sends new user text, not its system prompt or previous transcript. The agent owns the conversation and executes its tools. Pi displays thought updates as thinking blocks, separately from the answer. Pi declines permission requests and delegates only explicitly configured MCP servers.

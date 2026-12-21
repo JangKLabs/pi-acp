@@ -1,8 +1,8 @@
 # Builds and runs Pi.app in the foreground (Ctrl-C quits it and stops a server it started). See README.md.
 #
-#   make run          own server, local only: port 8798, data in ~/.pi/p2-mac/local (FAKE=1: faux provider)
-#   make run-radius   own server connected to Radius: port 8799, data in ~/.pi/p2-mac/radius (signs in on first use)
-#   make attach       the p2 already running on 127.0.0.1:8788 with ~/.pi/p2 (ATTACH_PORT, ATTACH_DATA_DIR)
+#   make run          own server, local only: port 8798, data in ~/.pi-acp/p2-mac/local (FAKE=1: faux provider)
+#   make run-radius   own server connected to Radius: port 8799, data in ~/.pi-acp/p2-mac/radius (signs in on first use)
+#   make attach       the p2 already running on 127.0.0.1:8788 with ~/.pi-acp/p2 (ATTACH_PORT, ATTACH_DATA_DIR)
 #
 # p2 runs one server per data directory and Radius is on exactly when <data>/radius.json exists, so each own-server
 # target gets its own data directory and port and leaves the server on 8788 alone.
@@ -11,11 +11,11 @@ CHECKOUT ?= $(abspath ../p2)
 APP_BIN := build/Pi.app/Contents/MacOS/Pi
 
 LOCAL_PORT ?= 8798
-LOCAL_DATA_DIR ?= $(HOME)/.pi/p2-mac/local
+LOCAL_DATA_DIR ?= $(HOME)/.pi-acp/p2-mac/local
 RADIUS_PORT ?= 8799
-RADIUS_DATA_DIR ?= $(HOME)/.pi/p2-mac/radius
+RADIUS_DATA_DIR ?= $(HOME)/.pi-acp/p2-mac/radius
 ATTACH_PORT ?= 8788
-ATTACH_DATA_DIR ?= $(HOME)/.pi/p2
+ATTACH_DATA_DIR ?= $(HOME)/.pi-acp/p2
 FAKE ?=
 
 # `-source own` overrides a server chosen in the menu (saved as `source=attached`, which wins over P2MAC_PORT) for this

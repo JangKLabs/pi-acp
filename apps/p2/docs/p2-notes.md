@@ -22,12 +22,12 @@ how p2 uses it: **Chord v2** below.
 
 ```sh
 cd apps/p2
-P2_FAKE=1 npm start          # http://127.0.0.1:8788, data in ~/.pi/p2
+P2_FAKE=1 npm start          # http://127.0.0.1:8788, data in ~/.pi-acp/p2
 ```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `P2_DATA_DIR` | `~/.pi/p2` | data directory: `server/` and `sessions/<id>/` (see **Host stores and files**), `settings.json`, `models.json`, `envs.json`, `projects.json` (imported once, see Projects), `mcp.json`, `mcp-auth.json`, `auth.json`, `radius.json`, `forwards.json` |
+| `P2_DATA_DIR` | `~/.pi-acp/p2` | data directory: `server/` and `sessions/<id>/` (see **Host stores and files**), `settings.json`, `models.json`, `envs.json`, `projects.json` (imported once, see Projects), `mcp.json`, `mcp-auth.json`, `auth.json`, `radius.json`, `forwards.json` |
 | `PORT` | `8788` | listen port (loopback only), so p2 never collides with pi-mobile on 8787 |
 | `P2_FAKE` | unset | `1`: the faux provider (`faux/faux-1`, echoes the prompt; `slow …` streams long; `rename-session <title>` calls the tool; `subagent`, `subagent-bad`, `subagent-answer`, `subagent-configure`, `subagent-send`, `subagent-archive`, `subagent-status` exercise subagents, `subagent <json>` calls the tool with those arguments, as do `team <json>`, `history_search|read|handoff <json>`, `location_envs|dirs|move <json>`, `tool_search <json>`, `terminal <json>` and `mcp__<server>__<tool> <json>`; `codemode` runs a script calling bash and read, `codemode-restart` one whose slow middle call a restart interrupts, `codemode <script>` runs that script; `artifact` runs a script writing the html artifact `demo` and showing it; `view_<name> <json>` and `artifact_<name> <json>` call those tools directly (refused: they are code mode only); `steps` makes a turn of thinking, calls and words, `inline-steps` one with an inline artifact between two calls; `json <text>` answers exactly `<text>`; a one-shot agent whose task is not `json …`/`slow…` answers a small value matching its schema) |
 | `P2_IDLE_MS` | `300000` | idle time before a session worker stops |
@@ -73,7 +73,7 @@ P2_FAKE=1 npm start          # http://127.0.0.1:8788, data in ~/.pi/p2
   conversations with their entry counts and newest entry IDs, subagents, share modes, artifacts, uploads and
   downloads, plus environment and forward names; never secrets. `--compare before.json` lists differences (exit 1).
   `scripts/verify-sessions.ts [url]` checks a running p2 against it as the local owner (signed in with the data
-  directory's owner key: `--data`, P2_DATA_DIR or ~/.pi/p2): the session list, and the
+  directory's owner key: `--data`, P2_DATA_DIR or ~/.pi-acp/p2): the session list, and the
   newest entry of every conversation through `Chat` for the 10 newest sessions and all with subagents or shares
   (stopping workers it started). `test/fixtures/v1-data` is a data directory p2 wrote on Chord v1 (generated at
   aee97d3a9; the generator went with v1); `v1-data.test.ts` opens a copy and checks both tools and the contracts.
@@ -111,7 +111,7 @@ cd /home/badlogic/pi/apps/p2
 export PATH=/home/badlogic/node-v24.4.1-linux-x64/bin:$PATH
 # The proxy sets X-P2-Proxy-Secret: 1 on every request (never an owner grant).
 P2_ALLOWED_HOSTS=p2.mariozechner.at P2_PUBLIC_URL=https://p2.mariozechner.at \
-  P2_DATA_DIR="$HOME/.pi/p2" PORT=8788 npm run dev
+  P2_DATA_DIR="$HOME/.pi-acp/p2" PORT=8788 npm run dev
 ```
 
 Do not launch this beside another server using the same data directory or port. Moving a standalone server into
@@ -153,7 +153,7 @@ Use a temporary `P2_DATA_DIR` and a different `PORT` for experiments.
 
 ### Agents: apply edits explicitly
 
-Run from `apps/p2`, with `P2_DATA_DIR` matching the running server (default `~/.pi/p2`):
+Run from `apps/p2`, with `P2_DATA_DIR` matching the running server (default `~/.pi-acp/p2`):
 
 ```sh
 npm run reload                       # all dirty plugins, including additions/removals
@@ -194,7 +194,7 @@ npm run owner-link -- https://pi.example   # on the server machine, print a priv
 ```
 
 On direct HTTP loopback the launcher first tries a valid saved owner cookie, then signs in as the local owner with
-the owner key of `P2_DATA_DIR` (default `~/.pi/p2`; `src/runtime/local-owner.ts`) and saves nothing. Without a
+the owner key of `P2_DATA_DIR` (default `~/.pi-acp/p2`; `src/runtime/local-owner.ts`) and saves nothing. Without a
 readable key, against a server with another data directory, or behind a proxy marker, it prints why and prompts for a
 link. When every owner is signed out while it runs, a local sign-in signs in again with the new key. The default is always `http://127.0.0.1:$PORT` (8788 unset), not `P2_PUBLIC_URL`.
 Remote URLs require HTTPS. `--owner-link <link>` (or `P2_TUI_OWNER_LINK`) redeems only a same-origin `/owner#<token>`
@@ -203,11 +203,11 @@ the prompt) asks for a display name and redeems it with `POST /join`; the guest 
 owner cookie and reused after a `HEAD /__p2_tui` check. If the server stops admitting it (link reset, guest removed,
 session archived) the TUI exits with a notice and forgets it. Loopback stays the local owner unless `--join` is given.
 Basic-auth options/environment/passwords are removed. Prefer the prompt to command-line credentials, which can
-appear in shell history/process listings. Only the cookie is saved per origin in `~/.pi/p2-tui/config.json`
+appear in shell history/process listings. Only the cookie is saved per origin in `~/.pi-acp/p2-tui/config.json`
 (0600, directory 0700); the consumed invitation is never saved. Local configuration stores only cookies;
 `P2_TUI_CONFIG_DIR` isolates tests. No provider credentials are read by the launcher. Keybindings, theme and display
 settings are the visitor's (p2-tui-port.md 4.3): the launcher reads pi's `keybindings.json`, `settings.json` and
-`themes/*.json` (`PI_ACP_CODING_AGENT_DIR` or `~/.pi/agent`, never written) and `prefs.json` beside `config.json`, keeps a
+`themes/*.json` (`PI_ACP_CODING_AGENT_DIR` or `~/.pi-acp/agent`, never written) and `prefs.json` beside `config.json`, keeps a
 validated whitelist and posts it as data; it watches them, so custom themes and bindings hot-reload. `--theme` and
 `--no-themes` work as in pi. The launcher also queries the terminal's colors (OSC 10/11/4, mode 2031) and posts
 them with its color depth and platform. `<P2_DATA_DIR>/tui.json` (`TuiPreferences`) only holds server defaults, e.g.
@@ -524,7 +524,7 @@ so every such plugin is edited anyway, and a shim would only keep half-ported co
 | stub `[C, () => ({ variant: "x", ...members })]` (tests) | `[C, () => members, grants?]` (`grants`, tick names, for a contract with ticks) |
 
 Find the sites with `grep -rnE "variants:|variant:|liveIn|keptIn|expectVariant|inVariant|useVariant|HeldIn|RefIn|withHeld\([^,]+, \"" <root>`.
-The owner's device root (`/data/data/com.termux/files/home/.pi/p2/plugins`) has `calendar`, `context-reminder` and
+The owner's device root (`/data/data/com.termux/files/home/.pi-acp/p2/plugins`) has `calendar`, `context-reminder` and
 `mail` (2026-11-25); slayer has no user plugins. Migrate them after this merge reaches the device's p2, then
 `reload_plugins`.
 
@@ -616,7 +616,7 @@ calls carry `withoutRadius`).
 ### TUI through Radius
 
 `npm run tui -- --radius [<server-id>]` reaches the server through Radius, without a tunnel or owner link. The
-launcher signs in to Radius itself (device code, saved in `~/.pi/p2-tui/radius.json`, separate from any server's
+launcher signs in to Radius itself (device code, saved in `~/.pi-acp/p2-tui/radius.json`, separate from any server's
 `radius.json`), picks the given server or the user's only online one (`GET /v1/servers`), and connects to
 `/v1/servers/<id>/connect` with its bearer token (`pi-server.client.v2`). Radius admits only the server's owner and
 opens a `ws` channel without a request; the brain ("Client channels" in `brain.ts`) reads the request from the
@@ -1541,8 +1541,8 @@ call, hold, method, relay and activation; nothing is measured or walked for it. 
   upload is cancelled) and answers `{ id, name, size, mimeType? }`. `Chat.send({ attachments: [ids] })` resolves IDs
   through the worker's `Attachments` local (only uploads of that session): each is materialized before admission into
   the data directory's `uploads/<session>/` on this machine (for the default data directory that is
-  `~/.pi/p2/uploads/<session>/`) and, when the receiving conversation works on another environment, into
-  `~/.pi/p2/uploads/<session>/` there. The message's text places its files: a reference
+  `~/.pi-acp/p2/uploads/<session>/`) and, when the receiving conversation works on another environment, into
+  `~/.pi-acp/p2/uploads/<session>/` there. The message's text places its files: a reference
   `![name](attachment:<upload id>)` (images) or `[name](attachment:<upload id>)` (other files) counts when its ID is one
   of the message's attachments (`src/runtime/references.ts`). The model reads each file where it is referenced, marked
   as Codex marks local images: `<image name=[Image #N] path="<copy>">`, the image (from this machine's copy, when the
@@ -1606,10 +1606,10 @@ call, hold, method, relay and activation; nothing is measured or walked for it. 
   ones included. Valid edits stop idle workers using the environment; busy ones keep their captured environment until
   idle. `HarnessEnvironments` supplies a lazy machine per environment (`open(env)`: environments at its directories
   over one connection); missing/unreachable envs never use local tools. Attachments copy to remote
-  `~/.pi/p2/uploads/<session>/` of the machine where the receiving conversation works, before admission; inline
+  `~/.pi-acp/p2/uploads/<session>/` of the machine where the receiving conversation works, before admission; inline
   images retain the local upload copy. Project instructions, skills, workspace and downloads use the conversation's
   environment. The local global AGENTS.md stays
-  local; remote skills use `~/.pi/p2/skills/`. New-session Browse directories and environment editors use route-owned
+  local; remote skills use `~/.pi-acp/p2/skills/`. New-session Browse directories and environment editors use route-owned
   locators (Back/reload); read/write remote shares require explicit confirmation at the API and in the browser.
   `envs.test.ts` uses a fake provider and disposable loopback sshd with private fixture keys/HOME (skips without sshd
   or a daemon). It covers host trust, key storage, directories, no local fallback, tools, workspace, uploads, prompt
@@ -1959,7 +1959,7 @@ call, hold, method, relay and activation; nothing is measured or walked for it. 
   `cmd.exe` with cross-spawn's quoting, the line passed in a variable (`windows-command.ts`); a daemon without the
   `process` operation fails for good with "update it"; an environment missing from `envs.json` shows `failed`. A lease
   gets servers only on an environment its session works on as the server records it (the catalog's session, the
-  subagent store's own locations; else "not where this session works"). Projects: the worker reads `<cwd>/.pi/mcp.json`
+  subagent store's own locations; else "not where this session works"). Projects: the worker reads `<cwd>/.pi-acp/mcp.json`
   at each location through that location's environment and sends the text with `setLocations` (256 KiB at most); the
   manager checks it (`project.ts`): stdio servers only, run at that location for that session alone (no `runOn`,
   `shared`, `auth`, `oauth`, no HTTP, `${VAR}` never expanded), an entry without `command`/`url`/`type` only sets

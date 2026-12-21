@@ -3,7 +3,7 @@
  *
  * Connections never start a browser flow on their own. They send the stored access token and, after
  * a 401, try the stored refresh token. When that is not possible they fail with
- * `McpOAuthAuthorizationRequiredError`, and the user signs in through `/mcp` or `pi mcp login`, which
+ * `McpOAuthAuthorizationRequiredError`, and the user signs in through `/mcp` or `pi-acp mcp login`, which
  * run pi-mcp's sign-in (PKCE, pi's Client ID Metadata Document or dynamic client registration) against
  * a loopback callback or a pasted redirect URL.
  *

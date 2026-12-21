@@ -1,4 +1,4 @@
-// A project's MCP configuration, `<cwd>/.pi/mcp.json` as a session's worker read it at one location (a trust boundary:
+// A project's MCP configuration, `<cwd>/.pi-acp/mcp.json` as a session's worker read it at one location (a trust boundary:
 // a repository wrote it, and the agent can edit it). It may add stdio servers, which run at that location only, and
 // turn the owner's servers on or off there; everything else is refused and reported.
 
@@ -33,7 +33,7 @@ export type ProjectConfig = {
 export function parseProjectConfig(text: string, owner: OwnerConfig): ProjectConfig {
 	let entries: Record<string, unknown>;
 	try {
-		entries = serverEntries(text, ".pi/mcp.json");
+		entries = serverEntries(text, ".pi-acp/mcp.json");
 	} catch (error) {
 		return { servers: [], enabled: new Map(), errors: [error instanceof Error ? error.message : String(error)] };
 	}
@@ -43,12 +43,12 @@ export function parseProjectConfig(text: string, owner: OwnerConfig): ProjectCon
 	const namespaces = new Map(owner.servers.map((server) => [mcpNamespace(server.name), server.name]));
 	for (const [name, raw] of Object.entries(entries)) {
 		const entry = projectEntry(name, raw, owner);
-		if (entry.kind === "invalid") errors.push(`.pi/mcp.json: ${entry.error}`);
+		if (entry.kind === "invalid") errors.push(`.pi-acp/mcp.json: ${entry.error}`);
 		else if (entry.kind === "override" && entry.enabled !== undefined) enabled.set(name, entry.enabled);
 		if (entry.kind !== "server") continue;
 		const taken = namespaces.get(mcpNamespace(name));
 		if (taken !== undefined) {
-			errors.push(`.pi/mcp.json: server "${name}": its tools would be named like those of "${taken}"`);
+			errors.push(`.pi-acp/mcp.json: server "${name}": its tools would be named like those of "${taken}"`);
 			continue;
 		}
 		namespaces.set(mcpNamespace(name), name);

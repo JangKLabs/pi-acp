@@ -93,8 +93,13 @@ afterEach(async () => {
 	}
 });
 
-/** Writes template `name` with `text` in `folder`'s templates folder `prompts` (`.pi/prompts`), answering its path. */
-async function putTemplate(folder: string, name: string, text = `The ${name} template.\n`, prompts = ".pi/prompts") {
+/** Writes template `name` with `text` in `folder`'s templates folder `prompts` (`.pi-acp/prompts`), answering its path. */
+async function putTemplate(
+	folder: string,
+	name: string,
+	text = `The ${name} template.\n`,
+	prompts = ".pi-acp/prompts",
+) {
 	const path = join(folder, prompts, `${name}.md`);
 	await mkdir(dirname(path), { recursive: true });
 	await writeFile(path, text);

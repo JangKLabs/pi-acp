@@ -23,7 +23,7 @@ const { values } = parseArgs({
 	},
 });
 
-const dataDir = values.data ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+const dataDir = values.data ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi-acp", "p2");
 const attributes = Object.fromEntries(
 	(values.attr ?? []).map((pair) => {
 		const at = pair.indexOf("=");

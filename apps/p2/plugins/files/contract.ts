@@ -10,7 +10,7 @@ export const Attachments = local("p2.attachments", {
 	params: {},
 	members: {
 		/**
-		 * The files for a message to `conversation`, written to `~/.pi/p2/uploads/<session>/` of the machine where it
+		 * The files for a message to `conversation`, written to `~/.pi-acp/p2/uploads/<session>/` of the machine where it
 		 * works (this machine: the data directory's `uploads/<session>/`), before the message is admitted. Throws
 		 * "Unknown attachment" for an ID that is not an upload of this session.
 		 */

@@ -1,5 +1,5 @@
 // The `savePrefs` launcher action (p2-tui-port.md sections 3.2, P10): a worker proposes a patch of the visitor's
-// `~/.pi/p2-tui/prefs.json`; the launcher validates it (privileged bindings and launcher-only keys such as the editor
+// `~/.pi-acp/p2-tui/prefs.json`; the launcher validates it (privileged bindings and launcher-only keys such as the editor
 // command are refused before anything is shown), shows the exact change as a diff and writes atomically after a local
 // confirmation. pi's own files are never written.
 

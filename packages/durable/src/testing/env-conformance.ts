@@ -319,16 +319,16 @@ export function createEnvConformance(options: EnvConformanceOptions): readonly E
 		}),
 
 		watchCase("watch keeps watching a path whose parent is renamed and recreated", async (env) => {
-			getOrThrow(await env.writeFile("proj/.pi/skills/x.md", "x", context));
-			await watching(env, [{ path: "proj/.pi/skills", recursive: true }], async ({ expectChange }) => {
-				await expectChange("proj/.pi/skills", async () => {
-					getOrThrow(await env.renameFile("proj/.pi", "proj/old", context));
+			getOrThrow(await env.writeFile("proj/.pi-acp/skills/x.md", "x", context));
+			await watching(env, [{ path: "proj/.pi-acp/skills", recursive: true }], async ({ expectChange }) => {
+				await expectChange("proj/.pi-acp/skills", async () => {
+					getOrThrow(await env.renameFile("proj/.pi-acp", "proj/old", context));
 				});
-				await expectChange("proj/.pi/skills/y.md", async () => {
-					getOrThrow(await env.writeFile("proj/.pi/skills/y.md", "y", context));
+				await expectChange("proj/.pi-acp/skills/y.md", async () => {
+					getOrThrow(await env.writeFile("proj/.pi-acp/skills/y.md", "y", context));
 				});
-				await expectChange("proj/.pi/skills/y.md", async () => {
-					getOrThrow(await env.writeFile("proj/.pi/skills/y.md", "yy", context));
+				await expectChange("proj/.pi-acp/skills/y.md", async () => {
+					getOrThrow(await env.writeFile("proj/.pi-acp/skills/y.md", "yy", context));
 				});
 			});
 		}),

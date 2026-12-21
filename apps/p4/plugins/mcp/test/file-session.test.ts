@@ -395,8 +395,8 @@ describe("a session following changes to Pi's MCP files thing", () => {
 	beforeEach(async () => startSession(await startPi()));
 
 	it("runs the project's file's servers with Pi's MCP files' project switch on", async () => {
-		await mkdir(join(location.folder, ".pi"));
-		await writeFile(join(location.folder, ".pi/mcp.json"), JSON.stringify({ mcpServers: { local: fake() } }));
+		await mkdir(join(location.folder, ".pi-acp"));
+		await writeFile(join(location.folder, ".pi-acp/mcp.json"), JSON.stringify({ mcpServers: { local: fake() } }));
 		await echo();
 		const one = await t.host.get(OneThing, { kind: McpFilesKind.name }, context);
 		// The seeded thing of the MCP files kind.

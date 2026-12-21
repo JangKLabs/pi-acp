@@ -44,9 +44,9 @@
 | function | data | Dur | Who | Where | depends on |
 |---|---|---|---|---|---|
 | Global AGENTS.md (data directory, always local) plus AGENTS.md from the filesystem root down to cwd, read in the session's environment | ≤ tens of KB | R | S | Wk, RE | environment files |
-| Discover skills: `<data>/skills` or `~/.pi/p2/skills` on a remote, plus `<cwd>/.pi/skills`. Rules: a SKILL.md directory is one skill; root `.md` files count; frontmatter name and description; skip hidden and node_modules; first of a name wins | list of skills | R | S | Wk, RE | environment |
+| Discover skills: `<data>/skills` or `~/.pi-acp/p2/skills` on a remote, plus `<cwd>/.pi-acp/skills`. Rules: a SKILL.md directory is one skill; root `.md` files count; frontmatter name and description; skip hidden and node_modules; first of a name wins | list of skills | R | S | Wk, RE | environment |
 | Skills block in the system prompt; `disable-model-invocation` skills hidden from the model | KB | R | S | Wk | discovery |
-| Prompt templates: global and `<cwd>/.pi/prompts` `.md` files, `description`, `argument-hint` | list | R | S | Wk, RE | environment |
+| Prompt templates: global and `<cwd>/.pi-acp/prompts` `.md` files, `description`, `argument-hint` | list | R | S | Wk, RE | environment |
 | Watch all of these (recursive, directory creation); poll fallback 30 s remote, 2 s local; 60 s load timeout; keep the last valid state plus an error | — | R | S | Wk, RE | file watch |
 | Reload from the new cwd and machine after a relocation | — | R | S | Wk | location |
 | A local session's first message waits for the first load | — | E | S | Wk | input gate |

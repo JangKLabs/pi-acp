@@ -7,7 +7,7 @@ export const TemplateInfoSchema = obj({
 	name: str(),
 	description: str(),
 	argumentHint: opt(str()),
-	/** p2's data directory (`~/.pi/p2/prompts` on a remote environment) or the project's `.pi/prompts`. */
+	/** p2's data directory (`~/.pi-acp/p2/prompts` on a remote environment) or the project's `.pi-acp/prompts`. */
 	source: union([literal("global"), literal("project")]),
 });
 export type TemplateInfo = Static<typeof TemplateInfoSchema>;

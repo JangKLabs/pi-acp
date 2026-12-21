@@ -95,7 +95,7 @@ export const AgentsFilesId = str<AgentsFilesId>();
 export const SKILLS_SWITCHES = {
 	/** The user's skills on the session's machine: `~/.config/pi/skills` and `~/.agents/skills`. */
 	user: bool(),
-	/** The project's skills: the working folder's `.pi/skills`, `.agents/skills` from it up to the git root. */
+	/** The project's skills: the working folder's `.pi-acp/skills`, `.agents/skills` from it up to the git root. */
 	project: bool(),
 };
 
@@ -140,7 +140,7 @@ export const SkillsId = str<SkillsId>();
 export const TEMPLATES_SWITCHES = {
 	/** The user's templates on the session's machine: `~/.config/pi/prompts`. */
 	user: bool(),
-	/** The project's templates: the working folder's `.pi/prompts`. */
+	/** The project's templates: the working folder's `.pi-acp/prompts`. */
 	project: bool(),
 };
 

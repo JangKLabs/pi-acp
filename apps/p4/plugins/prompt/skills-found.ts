@@ -97,7 +97,7 @@ async function rootsOf({ env, home, folder }: Where, context: Context): Promise<
 		(await upToGitRoot(env, folder, context)).map((above) => join([above, ".agents", "skills"])),
 	);
 	return [
-		{ path: await join([folder, ".pi", "skills"]), source: "project", loose: "top" },
+		{ path: await join([folder, ".pi-acp", "skills"]), source: "project", loose: "top" },
 		...walked
 			.filter((path) => path !== userAgents)
 			.map((path) => ({ path, source: "project", loose: "below" }) as const),

@@ -17,7 +17,15 @@ describe("hidden names", () => {
 	});
 
 	it("shows a project's own dotfiles, by name and by a tool's prefix", () => {
-		for (const name of [".gitignore", ".github", ".env", ".env.local", ".editorconfig", ".prettierrc.json", ".pi"])
+		for (const name of [
+			".gitignore",
+			".github",
+			".env",
+			".env.local",
+			".editorconfig",
+			".prettierrc.json",
+			".pi-acp",
+		])
 			assert.equal(hiddenName(name), false, name);
 	});
 

@@ -7,8 +7,8 @@ Pi saves a conversation as a session. The active branch of that session supplies
 Pi saves sessions automatically unless you start it with `--no-session`.
 
 ```bash
-pi --continue
-pi --resume
+pi-acp --continue
+pi-acp --resume
 ```
 
 `--continue` opens the most recent session for the current directory. `--resume` opens the session picker. In interactive mode, `/resume` opens the same picker and `/new` starts a new session.
@@ -63,7 +63,7 @@ See [Compaction Reference](compaction.md) for thresholds, retained boundaries, b
 
 ## Control session storage
 
-By default, Pi stores sessions under `~/.pi/agent/sessions/`, grouped by working directory. Use `--session-dir`, `PI_ACP_CODING_AGENT_SESSION_DIR`, or the `sessionDir` setting to choose another location. The CLI option has highest precedence.
+By default, Pi stores sessions under `~/.pi-acp/agent/sessions/`, grouped by working directory. Use `--session-dir`, `PI_ACP_CODING_AGENT_SESSION_DIR`, or the `sessionDir` setting to choose another location. The CLI option has highest precedence.
 
 Without one of these, a session opened by path or with another working directory still saves new sessions (`/new`, `/fork`, `/clone`) in the default folder of its working directory, not in the folder the opened file is in.
 

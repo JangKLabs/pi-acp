@@ -24,6 +24,12 @@ Use Pi [interactively](docs/usage.md), automate it in [print or JSON mode](docs/
 
 Install the command-line interface:
 
+This checkout builds the `pi-acp` command. See the [Pi-ACP quickstart](docs/quickstart.md) to run the fork.
+
+### Stock Pi
+
+To install upstream Pi instead:
+
 ```bash
 curl -fsSL https://pi.dev/install.sh | sh
 ```

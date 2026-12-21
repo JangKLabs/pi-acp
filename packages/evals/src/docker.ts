@@ -68,7 +68,7 @@ export function requireEvalAuthFile(provider: string): string {
 	const path = join(
 		process.env.PI_ACP_CODING_AGENT_DIR
 			? resolve(process.env.PI_ACP_CODING_AGENT_DIR)
-			: join(homedir(), ".pi", "agent"),
+			: join(homedir(), ".pi-acp", "agent"),
 		"auth.json",
 	);
 	if (!existsSync(path) || !statSync(path).isFile())

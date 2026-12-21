@@ -141,7 +141,7 @@ function projectOf(lease: Lease, config: OwnerConfig): ProjectConfig {
 	return {
 		servers: [],
 		enabled: new Map(),
-		errors: project.kind === "unreadable" ? [`.pi/mcp.json: ${project.error}`] : [],
+		errors: project.kind === "unreadable" ? [`.pi-acp/mcp.json: ${project.error}`] : [],
 	};
 }
 

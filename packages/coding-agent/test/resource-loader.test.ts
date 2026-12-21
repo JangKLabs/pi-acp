@@ -109,7 +109,7 @@ describe("DefaultResourceLoader", () => {
 		});
 
 		// #11088
-		it("should point temporary extension sources at the source instead of pi remove", async () => {
+		it("should point temporary extension sources at the source instead of pi-acp remove", async () => {
 			vi.stubEnv("PI_ACP_OFFLINE", "");
 			const loader = new DefaultResourceLoader({
 				cwd,
@@ -126,11 +126,11 @@ describe("DefaultResourceLoader", () => {
 			expect(warnings).toHaveLength(1);
 			expect(warnings[0].path).toBe("npm:broken-package");
 			expect(warnings[0].warning).toContain("Check the source and try again.");
-			expect(warnings[0].warning).not.toContain("pi remove");
+			expect(warnings[0].warning).not.toContain("pi-acp remove");
 		});
 
 		// #11088
-		it("should point project extension packages at pi remove --local", async () => {
+		it("should point project extension packages at pi-acp remove --local", async () => {
 			vi.stubEnv("PI_ACP_OFFLINE", "");
 			writeFileSync(
 				join(agentDir, "settings.json"),
@@ -572,7 +572,7 @@ Content`,
 			expect(agentsFiles).toEqual([]);
 		});
 
-		it("should discover SYSTEM.md from cwd/.pi", async () => {
+		it("should discover SYSTEM.md from cwd/.pi-acp", async () => {
 			const piDir = join(cwd, ".pi-acp");
 			mkdirSync(piDir, { recursive: true });
 			writeFileSync(join(piDir, "SYSTEM.md"), "You are a helpful assistant.");

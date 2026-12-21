@@ -1,4 +1,4 @@
-// JSON mode: stream one prompt's run as JSON lines, like `pi --mode json`. Two modes, both of the ConversationView:
+// JSON mode: stream one prompt's run as JSON lines, like `pi-acp --mode json`. Two modes, both of the ConversationView:
 //   --ops (default): the raw frames, starting with the view itself; each later line holds the ops of the commits since.
 //   --state: per call, the entries appended since the previous one and the current `pi.live`, state a renderer draws.
 // --storage sqlite (default) | jsonl | memory: sqlite writes a temporary database file, jsonl a temporary directory;

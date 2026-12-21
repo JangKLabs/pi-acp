@@ -781,7 +781,7 @@ Response:
 }
 ```
 
-The current session name is available via `get_state` in the `sessionName` field. To set the initial name when starting RPC mode, pass `--name <name>` or `-n <name>` to the `pi --mode rpc` process.
+The current session name is available via `get_state` in the `sessionName` field. To set the initial name when starting RPC mode, pass `--name <name>` or `-n <name>` to the `pi-acp --mode rpc` process.
 
 ## Discoverable commands
 
@@ -806,7 +806,7 @@ Response:
         "description": "Fix failing tests",
         "source": "prompt",
         "sourceInfo": {
-          "path": "/home/user/myproject/.pi/agent/prompts/fix-tests.md",
+          "path": "/home/user/myproject/.pi-acp/agent/prompts/fix-tests.md",
           "source": "local",
           "scope": "project",
           "origin": "top-level"

@@ -900,7 +900,7 @@ if (process.platform !== "win32") fs.chmodSync(piPath, 0o755);
 				kind: "pi-managed-install",
 				schemaVersion: 1,
 				layout: "releases-v1",
-				entrypoint: { type: "script", path: "C:\\Users\\user\\.pi\\agent\\bin\\pi.cmd" },
+				entrypoint: { type: "script", path: "C:\\Users\\user\\.pi-acp\\agent\\bin\\pi-acp.cmd" },
 			})}\r\n`,
 		);
 		const fetchMock = vi.fn();
@@ -929,7 +929,7 @@ if (process.platform !== "win32") fs.chmodSync(piPath, 0o755);
 		chmodSync(shimPath, 0o755);
 	}
 
-	/** Put a `pi-wrapper` update command and a `pi` that prints `piVersion` first on PATH. */
+	/** Put a `pi-wrapper` update command and a `pi-acp` that prints `piVersion` first on PATH. */
 	function prepareSelfUpdateCommand(piVersion: string, exitCode = 0): { scriptPath: string; recordPath: string } {
 		const binDir = join(tempDir, "self-update-bin");
 		const scriptPath = join(tempDir, "self-update.cjs");

@@ -1,4 +1,4 @@
-// The same prompt against the real Radius MCP server of ~/.pi/agent/mcp.json and its signed-in account (read-only
+// The same prompt against the real Radius MCP server of ~/.pi-acp/agent/mcp.json and its signed-in account (read-only
 // calls). The check only asks for a plausible member list of the earendil org.
 
 import type { Scenario } from "../scenario.ts";

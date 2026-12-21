@@ -126,7 +126,7 @@ public instance at p2.mariozechner.at is gone). Node 24: `~/node-v24.4.1-linux-x
 and plugin facets) comes from the server as one bundle and runs in a worker that drops every Node permission first.
 Output passes a strict escape-sequence allowlist; privileged actions (copy, open URL, download, external editor,
 attach, saving preferences, sign-out) need launcher grants, mostly with a launcher-drawn consent screen. Preferences
-(keybindings, theme, display settings) are the visitor's own (`~/.pi/agent`, `~/.pi/p2-tui/prefs.json`). Threat
+(keybindings, theme, display settings) are the visitor's own (`~/.pi-acp/agent`, `~/.pi-acp/p2-tui/prefs.json`). Threat
 model: `DEV.md` and `README.md` (TUI isolation). Design and as-built notes: `docs/p2-tui-port.md`.
 
 ## Rules
@@ -166,7 +166,7 @@ From `AGENTS.md` and this project's history:
    serves `bytes=-` whole, workspace answers 416; body readers: sharing answers 400 past the limit, devices 413);
    decide one behavior each.
 4. **MCP:** `plugins/mcp` (WP6-8 of `docs/mcp-durable.md`: owner `mcp.json`, host stdio and HTTP, code mode
-   tools (`tool_search` without code mode), servers on environments, project `.pi/mcp.json`, OAuth sign-in); code mode
+   tools (`tool_search` without code mode), servers on environments, project `.pi-acp/mcp.json`, OAuth sign-in); code mode
    namespaces are done (one composing `mcp` extension whose wraps show each conversation the servers of its
    location's lease, each namespace `mcp__<server>` with pi's one-line summary; `mcp_servers` only without code mode;
    design and the Durable alternative: Radius artifact `01m7czh2mtetn9n716pzqnd7mk`); owner and account qualifiers for

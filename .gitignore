@@ -41,9 +41,13 @@ packages/env/bin/
 packages/env/daemon/target/
 todo.md
 plans/
-.pi/hf-sessions/
-.pi/hf-sessions-backup/
-.pi/settings.json
+/.pi-acp/hf-sessions/
+/.pi-acp/hf-sessions-backup/
+/.pi-acp/settings.json
+# Stock Pi can still create local state in this checkout.
+/.pi/hf-sessions/
+/.pi/hf-sessions-backup/
+/.pi/settings.json
 collect.sh
 packages/agent/docs/extensions/pi-server-artifact/index.md
 

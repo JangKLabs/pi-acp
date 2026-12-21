@@ -249,14 +249,14 @@ Section 17 lists conflicts between the documents found while writing this.
 ## 19. Plugin loading (`plugin-loading.md`, revision 4)
 
 - Sources: built-in, global (`<data>/plugins`), global packages (npm/git, `--ignore-scripts`), project
-  (`<cwd>/.pi/p2/plugins`, worker/web/tui only, never server).
+  (`<cwd>/.pi-acp/p2/plugins`, worker/web/tui only, never server).
 - Discovery = directory listing, never parses code; server selects, workers scan nothing; dependencies resolved by
   contract name at runtime; missing provider fails at activation with the consumer's name.
 - Names: `<plugin>.<name>` for contracts, registries, Durable extensions, entry kinds; tools `<plugin>_<name>`.
 - Loader D: one base bundle per surface + one script per facet, host packages passed in, no module map (GC reclaims old
   generations); stable filename per (facet, digest), V8 compilation cache off. Vite removed after web D.
 - Project trust: `trust.json` per directory, `ask`/`never`, pin-to-content mode; content-addressed snapshots; approved
-  bytes = executed bytes; change → dirty → owner Reload. Project `.pi/skills`/`.pi/prompts` gated too.
+  bytes = executed bytes; change → dirty → owner Reload. Project `.pi-acp/skills`/`.pi-acp/prompts` gated too.
 - Scopes: a page/TUI worker holds one scope; `ClientBundle` pushes bundle hashes; TUI snapshots partitioned per scope.
 - Leaving a scope: provenance map, fallback renderers, blocked tasks with Abort.
 - Security table: trusting a project grants the owner's OS account and owner rights in the browser.

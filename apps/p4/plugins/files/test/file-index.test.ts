@@ -105,12 +105,12 @@ describe("a search through the daemon", () => {
 	});
 
 	it("answers folders alone: those matched and those above a match, on their own paths, shallower first", async () => {
-		await files(["dev/pi/README.md", "dev/pi-tools/x.ts", "notes/pi.md", ".pi/config.json"]);
+		await files(["dev/pi/README.md", "dev/pi-tools/x.ts", "notes/pi.md", ".pi-acp/config.json"]);
 		const found = await index.search(host(counted().env), dir, "pi", context, "folders");
 		assert.ok(found !== undefined, "the daemon's search answered");
 		assert.deepEqual(
 			found.files.map(({ path, kind }) => `${kind}:${path}`),
-			["directory:dev/pi", "directory:dev/pi-tools", "directory:.pi"],
+			["directory:dev/pi", "directory:dev/pi-tools", "directory:.pi-acp"],
 			"no files, no folder whose path doesn't match, dotted last",
 		);
 	});

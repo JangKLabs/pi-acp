@@ -12,7 +12,7 @@ added in Settings, by an agent, or by an `mcp.json` file, gives its tools to the
   by someone who may use This device (a person's Use, the agents' Work there). Agents never sign in: they ask a person
   to (`ask_sign_in`). A configuration thing: its tools reach every session where it applies.
 - **mcp.json** (kind `pi.mcp.files`): the switches saying whether the agents' own `mcp.json` files run where they work:
-  the machine's file (`~/.config/pi/mcp.json`, on unless set) and the project's (`.pi/mcp.json` in the working folder,
+  the machine's file (`~/.config/pi/mcp.json`, on unless set) and the project's (`.pi-acp/mcp.json` in the working folder,
   off unless set: a folder's file starts programs as soon as a session works there). Pi has one at Global, "mcp.json";
   a place overrides it with its own (people at Editor, agents at Admin). It also keeps the sign-ins of the files'
   servers by address.
@@ -90,7 +90,7 @@ if (status === "signIn") await tools.pi__mcp__server__ask_sign_in({ server, why:
   the tools are named. Sign in runs in the browser. A local return address is offered when a server refuses HTTPS
   registration, and pasting the return address works either way. Changing the address needs signing in again.
 - **mcp.json** in a place's Settings: two switches, "The machine's file (~/.config/pi/mcp.json)" and "The project's file
-  (.pi/mcp.json)". Seen from a session it also lists each location's files and servers with their status and tools,
+  (.pi-acp/mcp.json)". Seen from a session it also lists each location's files and servers with their status and tools,
   the entries left out ("Not loaded", with why), and a file's server by address with its own Sign in. It never starts
   a session's worker: a session not running says so.
 - **An agent's ask to sign in** ("Sign in to <server>"): a card in the agent's conversation and a row in Waiting for
@@ -152,7 +152,7 @@ if (status === "signIn") await tools.pi__mcp__server__ask_sign_in({ server, why:
   `"enabled": false` turns it off. `headers`, `oauth` and `env` aren't supported in this file yet, and Pi expands no
   `${NAME}`. `pi-roam config` shows each server's name only; `pi-roam config check` says, without values, why an entry
   wasn't applied.
-- **The agents' `mcp.json`** (`~/.config/pi/mcp.json`, and a project's `.pi/mcp.json` behind its switch): read by a
+- **The agents' `mcp.json`** (`~/.config/pi/mcp.json`, and a project's `.pi-acp/mcp.json` behind its switch): read by a
   session's worker on each machine it works on. Its servers are programs or addresses for that session, not things
   (Settings, "mcp.json"). The files are untrusted: credentials (`auth`, `oauth`, `headers`, or in an address), placement
   (`runOn`, `shared`) and `${NAME}` (but `"NAME": "${NAME}"` under `env`, the machine's own variable inherited) are

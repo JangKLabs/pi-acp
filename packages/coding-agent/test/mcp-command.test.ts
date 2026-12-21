@@ -8,7 +8,7 @@ import { startOAuthMcpServer } from "./suite/mcp-oauth-server.ts";
 
 const FIXTURE = resolve(import.meta.dirname, "../../mcp/test/fixtures/stdio-server.mjs");
 
-describe("pi mcp", () => {
+describe("pi-acp mcp", () => {
 	const dirs: string[] = [];
 
 	afterEach(() => {
@@ -101,7 +101,7 @@ describe("pi mcp", () => {
 			expect(signedIn).toMatchObject({ exitCode: 0, output: expect.stringContaining("radius: connected, 1 tool") });
 			expect(requested).toContain("radius");
 
-			// Without the provider's credentials the hint names the provider's /login, not `pi mcp login`.
+			// Without the provider's credentials the hint names the provider's /login, not `pi-acp mcp login`.
 			const signedOut = await run(["list"], radius, undefined, async () => undefined);
 			expect(signedOut.exitCode).toBe(1);
 			expect(signedOut.output).toContain("radius: needs sign-in (codemode, global)");

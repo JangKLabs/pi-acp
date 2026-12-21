@@ -26,13 +26,13 @@ node lab.ts eval "codemode, contract in description" --reps 3
 
 `run` starts `pi-test.sh` from `--pi-root` (default: this checkout) in an empty temp directory with
 `--no-session -p --mode json`, no context files, skills, prompt templates or extensions except `builtin:codemode`,
-and the scenario's tools. Models and sign-ins come from `~/.pi/agent` (`auth.json`), as for pi itself.
+and the scenario's tools. Models and sign-ins come from `~/.pi-acp/agent` (`auth.json`), as for pi itself.
 
 - **Fake scenarios** (`catalog` or `servers` set) add `--no-mcp -e extension.ts`: the extension registers the catalog's
   servers exactly as pi's MCP extension registers real ones (names, namespaces with summaries and instructions, result
   schemas, `deferred` exposure) and answers from the scenario's `handlers`; other tools fail with "not connected".
   `--tools codemode,mcp__*` keeps `bash` out, so the model cannot check the fake world against the real web.
-- **Live scenarios** (no `catalog`) load `builtin:mcp` with `~/.pi/agent/mcp.json`: real servers, real accounts.
+- **Live scenarios** (no `catalog`) load `builtin:mcp` with `~/.pi-acp/agent/mcp.json`: real servers, real accounts.
 
 Each run writes `results/<time>-<scenario>-<model>[-tag]/`: `meta.json` (the pi arguments), `run-N.jsonl` (pi's JSON
 events), `run-N.err`, and `runs.jsonl` (one record per run). A record has the answer and the check's verdict, the

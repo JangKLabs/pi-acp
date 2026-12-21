@@ -318,5 +318,5 @@ when the user speaks; speak text before tool calls; choppy audio); deploy throug
   and `/tmp/observers/vitest.chord.config.ts` (alias pi-ai and pi-telemetry to src). The phone dev session `d602d653-61f1-4f99-aa54-99267e9dbf4e` deploys p2
   to the phone on request (only from owner-initiated turns).
 - Radius artifacts: always `visibility=private` (mcporter usage in `/home/badlogic/AGENTS.md`). Explainer build:
-  `node /home/badlogic/.pi/p2/skills/explainer/build.mjs <md> -o <html>`; the store book and walkthrough are
+  `node /home/badlogic/.pi-acp/p2/skills/explainer/build.mjs <md> -o <html>`; the store book and walkthrough are
   published as private artifacts (book `01m5g0jztafkrvk6kq8w88h6hx`, walkthrough `01m5g0ms6demgtyyfdznhxnfre`).

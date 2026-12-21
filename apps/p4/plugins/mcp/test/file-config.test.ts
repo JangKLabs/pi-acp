@@ -181,7 +181,7 @@ describe("the reasons a file's entries are refused", () => {
 	});
 });
 
-describe("a project's .pi/mcp.json", () => {
+describe("a project's .pi-acp/mcp.json", () => {
 	const machine = parseMachineFile(
 		file({ shared: { command: "shared-mcp" }, sleepy: { command: "s", enabled: false } }),
 	);

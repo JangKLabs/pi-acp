@@ -3165,7 +3165,7 @@ builds it.
        `AgentsFilesKind`), an `override` kind seeded in Pi, as AGENTS.md files: two switches, user skills and project
        skills, each on by default. It replaces the planned kind with one `folder` per thing.
      - **From the session's machine only** (Mario, 2026-12-07: skills come from the env): `~/.pi/p4/skills` and
-       `~/.agents/skills` there; the working folder's `.pi/skills` and `.agents/skills` from it up to the git root. pi's
+       `~/.agents/skills` there; the working folder's `.pi-acp/skills` and `.agents/skills` from it up to the git root. pi's
        own `~/.pi/agent/skills`, other agents' folders, settings' paths and packages are not read, and no trust is
        asked. pi's discovery and frontmatter rules; project skills win a name, as in pi, but only among those the
        switches turn on: the server lists every skill either switch could give, several of one name too, and whoever

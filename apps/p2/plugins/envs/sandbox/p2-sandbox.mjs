@@ -149,12 +149,12 @@ function parseConfig(text) {
 }
 
 function runDir(name) {
-	return join(homedir(), ".pi", "p2", "sandbox", "run", name);
+	return join(homedir(), ".pi-acp", "p2", "sandbox", "run", name);
 }
 
 /** The sandbox's own disk: a qcow2 layer over the guest image it was created from (the image stays its base). */
 function diskPath(name) {
-	return join(homedir(), ".pi", "p2", "sandbox", "disks", `${name}.qcow2`);
+	return join(homedir(), ".pi-acp", "p2", "sandbox", "disks", `${name}.qcow2`);
 }
 
 /**
@@ -207,19 +207,20 @@ function hostPath(path, readonly) {
 }
 
 /**
- * The host's folders of programs and credentials: ~/.pi, where p2 runs this launcher from, and pi-env's folders where
+ * The host's folders of programs and credentials: ~/.pi-acp (p2 and Pi-ACP), ~/.pi (stock Pi and older state), and pi-env's folders where
  * the host's system puts them (pi-env's docs/paths.md): its data (the installed agent and its credentials) and state,
  * and the Tools folder p2 deploys its daemons to. On macOS all of ~/Library/Application Support/Pi, which holds them
  * and p4's Pis.
  */
 function protectedFolders(home) {
+	const piHomes = [join(home, ".pi-acp"), join(home, ".pi")];
 	if (process.platform === "darwin") {
 		const library = join(home, "Library");
-		return [join(home, ".pi"), join(library, "Application Support", "Pi"), join(library, "Logs", "Pi", "env")];
+		return [...piHomes, join(library, "Application Support", "Pi"), join(library, "Logs", "Pi", "env")];
 	}
 	// pi-env follows no XDG variable: its folders are the defaults below the home.
 	const data = join(home, ".local", "share", "pi");
-	return [join(home, ".pi"), join(data, "env"), join(data, "tools"), join(home, ".local", "state", "pi", "env")];
+	return [...piHomes, join(data, "env"), join(data, "tools"), join(home, ".local", "state", "pi", "env")];
 }
 
 // --- Clients ---------------------------------------------------------------------------------------------------------

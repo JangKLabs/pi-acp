@@ -306,9 +306,9 @@ test(
 		assert.equal(session.cwd, join(home, "project"));
 		await writeFile(join(fixture.dataDir, "AGENTS.md"), "LOCAL GLOBAL sentinel");
 		await writeFile(join(session.cwd, "AGENTS.md"), "REMOTE PROJECT sentinel");
-		await mkdir(join(home, ".pi", "p2", "skills", "remote"), { recursive: true });
+		await mkdir(join(home, ".pi-acp", "p2", "skills", "remote"), { recursive: true });
 		await writeFile(
-			join(home, ".pi", "p2", "skills", "remote", "SKILL.md"),
+			join(home, ".pi-acp", "p2", "skills", "remote", "SKILL.md"),
 			"---\nname: remote\ndescription: Remote skill sentinel.\n---\nRemote instructions.",
 		);
 		const chat = await holdWith(owner, Chat, { session: session.id, conversation: 1 }, ...CHAT_PARTICIPANT);
@@ -333,7 +333,7 @@ test(
 			BACKGROUND_CONTEXT,
 		);
 		await until(chat.view, (view) => answered(view, "Echo: see attachment"));
-		const remoteUploads = join(home, ".pi", "p2", "uploads", session.id);
+		const remoteUploads = join(home, ".pi-acp", "p2", "uploads", session.id);
 		const files = await readdir(remoteUploads);
 		assert.equal(files.length, 1);
 		assert.equal(await readFile(join(remoteUploads, files[0]!), "utf8"), "remote attachment");
@@ -359,7 +359,7 @@ test(
 		const cwdSection = `${session.cwd}\nTools run on the remote environment "box" (SSH host 127.0.0.1), not on the machine running p2.`;
 		assert.ok(sections.cwd?.includes(cwdSection), sections.cwd);
 		assert.doesNotMatch(system, /box:\//);
-		assert.match(sections.app ?? "", /skills: "~\/\.pi\/p2\/skills" on the remote environment "box"/);
+		assert.match(sections.app ?? "", /skills: "~\/\.pi-acp\/p2\/skills" on the remote environment "box"/);
 		assert.match(sections.app ?? "", /owner keys\/tokens/);
 		assert.match(system, /REMOTE PROJECT sentinel/);
 		assert.match(system, /LOCAL GLOBAL sentinel/);

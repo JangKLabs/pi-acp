@@ -49,11 +49,11 @@ import { expandPrompt } from "./templates.ts";
 /**
  * What the agent should know about the app it runs in, and where its private data lives (Pi Mobile's app guide,
  * adapted). `app` is p2's own directory (`WorkerInit.app`): its documentation and source, for questions about p2
- * itself. A remote session loads its skills from its environment's `~/.pi/p2/skills`.
+ * itself. A remote session loads its skills from its environment's `~/.pi-acp/p2/skills`.
  */
 export function appGuide(app: string, dataDir: string, env?: string | null): string {
 	const skills = env
-		? `${JSON.stringify("~/.pi/p2/skills")} on the remote environment "${env}"`
+		? `${JSON.stringify("~/.pi-acp/p2/skills")} on the remote environment "${env}"`
 		: JSON.stringify(join(dataDir, "skills"));
 	return `You are running inside Pi (p2, the plugin-based Pi Mobile).
 Application source and documentation: ${JSON.stringify(app)} (not the session cwd). For app changes, first read docs/handoff.md and docs/p2-notes.md there; plugins live in plugins/<name>/. Read them only when working on the app itself.
@@ -116,14 +116,14 @@ function promptLoads(
 				paths: async () => (env instanceof RemoteExecutionEnv ? remotePaths(env.connection) : nodePath),
 				skillsRoot: async () =>
 					remote
-						? await env.absolutePath("~/.pi/p2/skills", BACKGROUND_CONTEXT).then((result) => {
+						? await env.absolutePath("~/.pi-acp/p2/skills", BACKGROUND_CONTEXT).then((result) => {
 								if (!result.ok) throw new Error(result.error.message);
 								return result.value;
 							})
 						: join(dataDir, "skills"),
 				promptsRoot: async () =>
 					remote
-						? await env.absolutePath("~/.pi/p2/prompts", BACKGROUND_CONTEXT).then((result) => {
+						? await env.absolutePath("~/.pi-acp/p2/prompts", BACKGROUND_CONTEXT).then((result) => {
 								if (!result.ok) throw new Error(result.error.message);
 								return result.value;
 							})

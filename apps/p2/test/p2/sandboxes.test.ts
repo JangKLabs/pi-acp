@@ -187,13 +187,15 @@ test("sandbox secrets: stored 0600, listed without values, sent only to allowed 
 	}
 });
 
-// Writable folders must not hold or be inside the host's programs and credentials: ~/.pi and pi-env's folders. The
-// configuration refuses their default places at once; readable ones are fine.
+// Writable folders must not hold or be inside the host's programs and credentials. Both Pi home roots and
+// pi-env's folders are protected; readable mounts are fine.
 for (const host of [
 	"~",
 	"/",
+	"~/.pi-acp",
+	"~/.pi-acp/p2",
 	"~/.pi",
-	"~/.pi/p2",
+	"~/.pi/agent",
 	"~/Library",
 	"~/Library/Application Support/Pi/env",
 	"~/Library/Application Support/Pi/tools/",
@@ -212,9 +214,13 @@ test("sandbox configuration: a writable folder beside pi-env's is fine", () => {
 
 // The launcher resolves them on the host, by its home; a temporary home stands in for it, with XDG variables pi-env
 // follows nowhere. Each run loads Gondolin (a few seconds): one folder of each kind.
-for (const host of process.platform === "darwin"
-	? ["Library/Application Support/Pi", "Library/Logs/Pi/env/logs"]
-	: [".local/share/pi", ".local/state/pi/env"])
+for (const host of [
+	".pi-acp",
+	".pi",
+	...(process.platform === "darwin"
+		? ["Library/Application Support/Pi", "Library/Logs/Pi/env/logs"]
+		: [".local/share/pi", ".local/state/pi/env"]),
+])
 	test(`the launcher refuses a writable ~/${host}`, () => {
 		const home = mkdtempSync(join(tmpdir(), "p2-sandbox-home-"));
 		try {
@@ -570,8 +576,8 @@ test(
 				rmSync(root, { recursive: true, force: true });
 				for (const sandbox of ["sbx", "spare"]) {
 					const key = sandboxKey(fixture.dataDir, sandbox);
-					rmSync(join(homedir(), ".pi", "p2", "sandbox", "run", key), { recursive: true, force: true });
-					rmSync(join(homedir(), ".pi", "p2", "sandbox", "disks", `${key}.qcow2`), { force: true });
+					rmSync(join(homedir(), ".pi-acp", "p2", "sandbox", "run", key), { recursive: true, force: true });
+					rmSync(join(homedir(), ".pi-acp", "p2", "sandbox", "disks", `${key}.qcow2`), { force: true });
 				}
 			}
 		});
@@ -608,7 +614,7 @@ test(
 		await envs.sandboxStart({ name: "spare" }, BACKGROUND_CONTEXT);
 		await envs.delete({ name: "spare" }, BACKGROUND_CONTEXT);
 		assert(
-			!existsSync(join(homedir(), ".pi", "p2", "sandbox", "run", sandboxKey(fixture.dataDir, "spare"), "sock")),
+			!existsSync(join(homedir(), ".pi-acp", "p2", "sandbox", "run", sandboxKey(fixture.dataDir, "spare"), "sock")),
 			"the VM's supervisor is gone",
 		);
 		const vm = await envs.test({ name: "sbx" }, BACKGROUND_CONTEXT);

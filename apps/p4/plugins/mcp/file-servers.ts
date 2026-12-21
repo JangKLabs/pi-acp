@@ -628,7 +628,7 @@ class Place {
 		await this.#unbind();
 		const own = this.#scope.context;
 		const machine = await env.absolutePath(MACHINE_FILE, own);
-		const project = await env.joinPath([this.location.folder, ".pi", "mcp.json"], own);
+		const project = await env.joinPath([this.location.folder, ".pi-acp", "mcp.json"], own);
 		const binding: Binding = {
 			fileSystemId: env.id,
 			paths: { machine: machine.ok ? machine.value : MACHINE_FILE, project: project.ok ? project.value : "" },

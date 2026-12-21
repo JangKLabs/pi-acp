@@ -291,13 +291,13 @@ describe("the MCP files seen from a session", { skip: BROWSER_SKIP }, () => {
 	it("says the project's file is there but unread while its switch is off", async () => {
 		const w = await filesWorld(DESKTOP, { fake: fake() });
 		try {
-			await mkdir(join(w.work, ".pi"));
-			await writeFile(join(w.work, ".pi/mcp.json"), JSON.stringify({ mcpServers: { local: fake() } }));
+			await mkdir(join(w.work, ".pi-acp"));
+			await writeFile(join(w.work, ".pi-acp/mcp.json"), JSON.stringify({ mcpServers: { local: fake() } }));
 			await openFromSettings(w, 2);
 			await shows(w, '[data-mcp-file-off="project"]');
 			assert.match(
 				await textOf(w, '[data-mcp-file-off="project"]'),
-				/\.pi\/mcp\.json is there but isn't read here: turn on "The project's file"/,
+				/\.pi-acp\/mcp\.json is there but isn't read here: turn on "The project's file"/,
 			);
 			noErrors(w);
 		} finally {

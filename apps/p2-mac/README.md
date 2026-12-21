@@ -18,9 +18,9 @@ open build/Pi.app
 Or use the Makefile, which builds and runs the app in the foreground against this repository's `apps/p2`:
 
 ```sh
-make run          # its own server, local only: port 8798, data in ~/.pi/p2-mac/local (FAKE=1: faux provider)
-make run-radius   # its own server connected to Radius: port 8799, data in ~/.pi/p2-mac/radius (signs in on first use)
-make attach       # the p2 already running on 127.0.0.1:8788 with ~/.pi/p2
+make run          # its own server, local only: port 8798, data in ~/.pi-acp/p2-mac/local (FAKE=1: faux provider)
+make run-radius   # its own server connected to Radius: port 8799, data in ~/.pi-acp/p2-mac/radius (signs in on first use)
+make attach       # the p2 already running on 127.0.0.1:8788 with ~/.pi-acp/p2
 ```
 
 A development build carries no p2. On first launch, choose a checkout in the menu bar item (**Choose p2 Checkout…**). It can be a pi-mono root or its `apps/p2`, with dependencies installed. The app then runs `node --import ./src/source.ts src/hosts/server.ts` there.
@@ -59,7 +59,7 @@ Each setting is a user default (`defaults write com.earendil.pi <key> <value>`).
 | `checkout` | `P2MAC_CHECKOUT` | the app's own copy of p2 (packaged builds), else none |
 | `node` | `P2MAC_NODE` | the app's own Node with its own p2, else `node` on the login shell's PATH |
 | `port` | `P2MAC_PORT` | 8788 |
-| `dataDir` | `P2MAC_DATA_DIR` | `~/.pi/p2` |
+| `dataDir` | `P2MAC_DATA_DIR` | `~/.pi-acp/p2` |
 | `mode` | `P2MAC_MODE` | `start` (`dev`: the dev supervisor) |
 | `fake` | `P2MAC_FAKE` | off (`1`: the faux provider) |
 | `source`, `attachedPort`, `attachedDataDir` | `P2MAC_ATTACH` (a port; `P2MAC_DATA_DIR` is then its data directory) | the app's own server |

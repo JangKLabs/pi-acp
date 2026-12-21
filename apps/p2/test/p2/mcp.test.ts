@@ -680,8 +680,8 @@ test("a project's mcp.json: its servers run at its location for its session, it 
 	);
 	const errors = s1.errors.value.join("\n");
 	assert.equal(s1.errors.value.length, 2, errors);
-	assert.match(errors, /: \.pi\/mcp\.json: server "remote": HTTP servers are for the owner's mcp\.json/);
-	assert.match(errors, /: \.pi\/mcp\.json: permission denied/);
+	assert.match(errors, /: \.pi-acp\/mcp\.json: server "remote": HTTP servers are for the owner's mcp\.json/);
+	assert.match(errors, /: \.pi-acp\/mcp\.json: permission denied/);
 	// Another session at the same location without a project: the owner's servers only; the owner sees every error.
 	assert.deepEqual(
 		(await until(s2.servers, isUp("files"))).map((instance) => instance.server),

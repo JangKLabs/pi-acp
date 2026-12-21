@@ -59,7 +59,7 @@ Non-goals (v1):
   (`@p2/app/v1`, re-exporting the part of Chord v2 plugins use, with per-kind modules), `@earendil-works/pi-ai`, `pi-codemode`, `pi-durable`, `pi-env`, `pi-tui`, `pi-schema` (all `@earendil-works/`),
   `react`, `react-dom` (with subpaths such as `react/jsx-runtime`, `react-dom/client`), and p2 itself
   (`@earendil-works/p2/runtime/*`, `@earendil-works/p2/plugins/*`).
-- **Data directory:** `P2_DATA_DIR` (default `~/.pi/p2`), written `<data>` below.
+- **Data directory:** `P2_DATA_DIR` (default `~/.pi-acp/p2`), written `<data>` below.
 
 ## 3. Sources
 
@@ -68,15 +68,15 @@ Non-goals (v1):
 | Built-in | the app's `plugins/` | the app | all | none |
 | Global | `<data>/plugins/<name>/` | files present | all | the owner put them there |
 | Global package | `<data>/packages/…` (8) | `packages` in `<data>/settings.json` | all | the owner installed it |
-| Project | `<cwd>/.pi/p2/plugins/<name>/` | files present | worker, web, tui | project trust (6) |
+| Project | `<cwd>/.pi-acp/p2/plugins/<name>/` | files present | worker, web, tui | project trust (6) |
 
 - **Server facets never come from a project.** The server serves every session. A project plugin with a `server`
   module is refused as a whole (owner notice); loading its other facets would leave it half-working.
 - **Disabling:** `plugins.disabled` in `<data>/settings.json` lists names not to load, built-ins included. A plugin
   that holds a disabled plugin's contracts fails at activation with a notice naming it and the type (4.2).
-  `<cwd>/.pi/p2/settings.json` (part of the project snapshot) may only disable **project** plugins; any other key is
+  `<cwd>/.pi-acp/p2/settings.json` (part of the project snapshot) may only disable **project** plugins; any other key is
   ignored with a notice.
-- **Project skills and prompts:** `<cwd>/.pi/skills` and `<cwd>/.pi/prompts`, which p2 loads today without asking
+- **Project skills and prompts:** `<cwd>/.pi-acp/skills` and `<cwd>/.pi-acp/prompts`, which p2 loads today without asking
   (`plugins/prompt/context-files.ts`), move under the same directory trust decision (pi parity). **Behavior
   change:** they no longer load in untrusted directories. `AGENTS.md` files stay ungated, as in pi.
 
@@ -240,7 +240,7 @@ not isolation**: project web code can do anything same-origin code can (11).
 
 ### 6.1 Trust decisions
 
-- `<data>/trust.json` (p2's own, separate from pi's `~/.pi/agent/trust.json`) stores decisions per canonical
+- `<data>/trust.json` (p2's own, separate from pi's `~/.pi-acp/agent/trust.json`) stores decisions per canonical
   directory `(env, path)`; the closest saved decision of the directory or a parent applies, as in pi.
 - `defaultProjectTrust`: `"ask"` (default) or `"never"`. There is no `"always"` (A.2).
 - Modes per trusted directory:
@@ -254,7 +254,7 @@ not isolation**: project web code can do anything same-origin code can (11).
 ### 6.2 Snapshots
 
 A snapshot is an immutable, content-addressed copy of a project's plugin inputs on the p2 host:
-`<data>/project-snapshots/<digest>/` with `plugins/**` and `settings.json` from `<cwd>/.pi/p2/`.
+`<data>/project-snapshots/<digest>/` with `plugins/**` and `settings.json` from `<cwd>/.pi-acp/p2/`.
 
 - **Capture:** the session worker reads the files through its environment (local or remote, as it reads
   `AGENTS.md`), bounded (initial limits: 500 files, 8 MiB total, 1 MiB per file; regular files only, symlinks
@@ -267,7 +267,7 @@ A snapshot is an immutable, content-addressed copy of a project's plugin inputs 
 
 ### 6.3 Change flow
 
-1. The worker watches `<cwd>/.pi/p2/` through its environment (`runtime/observe.ts`, including directory creation
+1. The worker watches `<cwd>/.pi-acp/p2/` through its environment (`runtime/observe.ts`, including directory creation
    and rescans after overflow or reconnect). A change only **marks the scope dirty**; the worker captures a candidate
    snapshot.
 2. The owner sees "Project plugins changed: Reload" with a **change summary**: files added/removed/changed, facets
@@ -511,10 +511,10 @@ Step 5 acceptance:
   running everywhere; a worker facet that throws at load yields a notice and the other project plugins load.
 - **Name clash:** a project plugin named like a global plugin, or a project tool without prefix, is refused with a
   notice; the session works.
-- **Trust change:** an agent (or guest-prompted) write to `.pi/p2/plugins` only marks dirty; approving loads exactly
+- **Trust change:** an agent (or guest-prompted) write to `.pi-acp/p2/plugins` only marks dirty; approving loads exactly
   the summarized digest (a file changed after capture is not executed); revocation applies the base scope like a new
   revision (7.4), refusing while tasks of the leaving plugin are live; pin mode requires the review for a one-byte
-  change; project `.pi/skills` do not load in an untrusted directory.
+  change; project `.pi-acp/skills` do not load in an untrusted directory.
 - **TUI:** A→B swap does not replay A's pending send into B; B→A restores A's draft.
 - **Relocation:** moving a session between two project directories switches pages and TUIs via `ClientBundle`.
 
@@ -550,7 +550,7 @@ D removes `nodeLoader`'s module copy per reload.
 
 | Question | Decision |
 | --- | --- |
-| Project plugin directory | `<cwd>/.pi/p2/plugins` (pi ignores `.pi/p2`; mirrors `<data>/plugins`) |
+| Project plugin directory | `<cwd>/.pi-acp/p2/plugins` (pi ignores `.pi-acp/p2`; mirrors `<data>/plugins`) |
 | Project packages | not in v1 |
 | Trust granularity | per directory, changes only by explicit Reload with summary; optional pin to content (6) |
 | Project web facets for guests | no in v1; base bundle with fallback renderers; TUI likewise (5.1) |
@@ -564,13 +564,13 @@ D removes `nodeLoader`'s module copy per reload.
 | Dev loop | runtime changes restart the affected hosts; plugin changes reload in place (4.1) |
 | Scope selection | catalog scope, bootstrap script, TUI `?session=`, launcher-owned snapshots (5.2) |
 | Names | prefixes, checked at load; per-plugin loading (4.3) |
-| Project `.pi/skills`, `.pi/prompts` | gated by project trust (behavior change; 3) |
+| Project `.pi-acp/skills`, `.pi-acp/prompts` | gated by project trust (behavior change; 3) |
 | Global plugin dependencies | own `package.json`/`node_modules`; cycles keep current order rules; `.js` allowed for packages |
 
 ### 13.2 Open
 
 1. **Skills of base plugins on remote sessions.** Their files are on the host. Recommended: upload bounded,
-   content-addressed copies (`~/.pi/p2/plugin-skills/<plugin>/<hash>/` on the remote, like the daemon deployment)
+   content-addressed copies (`~/.pi-acp/p2/plugin-skills/<plugin>/<hash>/` on the remote, like the daemon deployment)
    and offer the skill only after the upload succeeded. Until then: local sessions only, listed as unavailable on
    remote sessions (not hidden).
 2. **Publishing:** whether and when `apps/p2` leaves the private tree, and which modules `exports` makes public.
@@ -579,7 +579,7 @@ D removes `nodeLoader`'s module copy per reload.
    with B's code. Options: include a per-project plugin identity in provenance and treat a mismatch as "not available
    here", or accept it as the owner's choice.
 4. **Guest opt-in per share** for project web facets: disclosure and consent design.
-5. **Project root:** the session cwd only (as pi), or the nearest ancestor with `.pi/p2` (sessions in subdirectories
+5. **Project root:** the session cwd only (as pi), or the nearest ancestor with `.pi-acp/p2` (sessions in subdirectories
    of a repository would then share its plugins).
 6. **Browser compile cache** (14.2): whether Blink/V8 keeps every classic script it compiled, as Node does; measure
    before web D, else bound in-place web reloads (a full reload after N generations).
@@ -682,7 +682,7 @@ Drop: restart when idle, variants A and B, C's hook.
 Every finding was checked against the code; the claims cited above were confirmed (Chord `not_coordinator` and
 longest-prefix module lists; name-based binding; `discoverPluginTypes` importing every facet, since removed;
 `/version` on `visibilitychange` only; the fixed TUI manifest and cross-identity snapshots; global `no-store`; Durable
-silently skipping extensions and blocking tasks; ungated `.pi/skills`/`.pi/prompts`; `?url` wasm; `import.meta.url`
+silently skipping extensions and blocking tasks; ungated `.pi-acp/skills`/`.pi-acp/prompts`; `?url` wasm; `import.meta.url`
 users).
 Where this design deviates from a reviewer or the owner's brief:
 
@@ -699,7 +699,7 @@ Where this design deviates from a reviewer or the owner's brief:
    passing host packages in and injects `import.meta.url` (7.1, 14.2).
 5. **esbuild metafile instead of the TypeScript parser** (Opus I4): moot. Discovery no longer parses anything (owner
    decision); dependencies resolve at runtime (4.2).
-6. **Project packages under `~/.pi/p2/project-packages`** (Fable B3, Opus I7, Astra/Sol §13.2): deferred with
+6. **Project packages under `~/.pi-acp/p2/project-packages`** (Fable B3, Opus I7, Astra/Sol §13.2): deferred with
    project packages (not in v1).
 7. **Guests get approved project web facets** (Fable, Astra §13.4): overridden by the owner decision (base scope only).
 8. **Directory trust with automatic in-place reload** (Fable B4): overridden; changes apply only by Reload.
