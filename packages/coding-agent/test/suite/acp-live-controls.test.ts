@@ -9,7 +9,7 @@ import { createHarness, createTestUiContext, getAssistantTexts } from "./harness
 
 const peer = fileURLToPath(new URL("../fixtures/acp-session-options-agent.mjs", import.meta.url));
 
-async function start(pinned = false, lazy = false) {
+async function start(pinned = false, lazy = false, behavior = "") {
 	const dir = mkdtempSync(join(tmpdir(), "acp-controls-"));
 	const wire = join(dir, "wire");
 	const notices: string[] = [];
@@ -24,7 +24,7 @@ async function start(pinned = false, lazy = false) {
 				pi.registerCommand("review", { handler: local });
 				registerAgent(pi, acpV2, "guest", {
 					command: process.execPath,
-					args: [peer, wire, lazy ? "mode-only" : "controls"],
+					args: [peer, wire, lazy ? "mode-only" : "controls", behavior],
 					cwd: dir,
 					start: lazy ? "prompt" : "select",
 					modelId: lazy ? undefined : "fixture",
@@ -84,6 +84,23 @@ describe("Live ACPx controls", () => {
 			expect(f.drafts).toEqual(["/acpx-command review "]);
 			await f.session.prompt("/acpx-options mode review");
 			expect(f.trace()).toEqual([{ setup: "session/new" }, { set: "approval", type: "id", value: "review" }]);
+			expect(f.session.messages).toEqual([]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("clears stale commands after EOF and reopens the selected route on inspection, not on its own", async () => {
+		const f = await start(false, true, "exit-after-set");
+		try {
+			await f.session.prompt("/acpx-options");
+			expect(f.statuses.get("acp-commands")).toContain("(5)");
+			await f.session.prompt("/acpx-options mode review");
+			await vi.waitFor(() => expect(f.statuses.get("acp-commands")).toBeUndefined());
+			expect(f.trace()).toHaveLength(2);
+			await f.session.prompt("/acpx-options");
+			expect(f.notices.at(-1)).toBe("mode: default (default, review)");
+			expect(f.trace().slice(2)).toEqual([{ setup: "session/resume" }]);
 			expect(f.session.messages).toEqual([]);
 		} finally {
 			await f.close();

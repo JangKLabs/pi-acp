@@ -2,7 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
-const [wire, scenario] = process.argv.slice(2);
+const [wire, scenario, behavior] = process.argv.slice(2);
 const trace = (frame) => appendFileSync(wire, `${JSON.stringify(frame)}\n`);
 const send = (frame) => console.log(JSON.stringify({jsonrpc:"2.0", ...frame}));
 const sessionId = "fixture-options";
@@ -53,6 +53,10 @@ for await (const line of createInterface({input:process.stdin})) {
 		if (configId === "mode") values.thought_level = "low";
 		if (configId === "speed" && scenario === "speed-clobber") values.mode = "default";
 		reply(id, {configOptions:configOptions()});
+		if (behavior === "exit-after-set") {
+			process.stdin.destroy();
+			break;
+		}
 	} else if (method === "session/prompt") {
 		const messageId = `input-${++count}`;
 		const input = params.prompt[0].text;

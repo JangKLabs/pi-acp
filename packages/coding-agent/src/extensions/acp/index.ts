@@ -30,7 +30,8 @@ export default function acp(pi: ExtensionAPI): void {
 		pi,
 		(ctx) => endpoints.get(ctx.sessionManager),
 		async (ctx) => {
-			if (!endpoints.has(ctx.sessionManager) && ctx.isIdle() && !ctx.hasPendingMessages()) {
+			const live = endpoints.get(ctx.sessionManager);
+			if ((!live || live.connection.disconnected) && ctx.isIdle() && !ctx.hasPendingMessages()) {
 				await selectedRoutes.get(ctx.sessionManager)?.(ctx);
 			}
 		},
