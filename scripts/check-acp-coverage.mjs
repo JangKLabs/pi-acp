@@ -31,7 +31,7 @@ await Promise.all(["v1", "v2"].map(async (version) => {
 }));
 
 const doc = readFileSync(new URL("../docs/acp-coverage.md", import.meta.url), "utf8");
-const stamps = new Set([...doc.matchAll(/^\| \[([RPC]\d+)\] \| `[a-f0-9]{7,40}` \| \d{4}-\d\d-\d\d \|/gm)].map((m) => m[1]));
+const stamps = new Set([...doc.matchAll(/^\| \[([RP]\d+)\] \| `[a-f0-9]{7,40}` \| \d{4}-\d\d-\d\d \|/gm)].map((m) => m[1]));
 const missing = new Set(expected.keys());
 for (const line of doc.split("\n")) {
 	if (!line.startsWith("| `v")) continue;
@@ -39,10 +39,10 @@ for (const line of doc.split("\n")) {
 	const key = label.slice(1, -1);
 	if (!missing.delete(key)) fail(`Unexpected or duplicate message: ${label}`);
 	if (expected.get(key) !== stability) fail(`${label}: expected stability ${expected.get(key)}`);
-	if (cells.length !== 3) fail(`Expected three component cells: ${label}`);
-	for (const [i, name] of ["Roger", "Pi-ACP", "Cellar"].entries()) {
+	if (cells.length !== 2) fail(`Expected two component cells: ${label}`);
+	for (const [i, name] of ["Roger", "Pi-ACP"].entries()) {
 		const cell = cells[i] ?? "";
-		const stamp = /\[([RPC]\d+)\]$/.exec(cell)?.[1];
+		const stamp = /\[([RP]\d+)\]$/.exec(cell)?.[1];
 		if (!/^\*\*[^*]+\*\* .+ `[^`]+:[1-9]\d*[^`]*` /.test(cell) || stamp?.[0] !== name[0] || !stamps.has(stamp)) {
 			fail(`${label} / ${name}: expected status, behavior, file:line and verification stamp`);
 		}
@@ -51,7 +51,7 @@ for (const line of doc.split("\n")) {
 for (const key of missing) fail(`Missing message: ${key}`);
 if (!process.exitCode) {
 	if (process.argv.includes("--keys")) console.log([...expected.keys()].sort().join("\n"));
-	else console.log(`${expected.size} ACP rows × 3 components`);
+	else console.log(`${expected.size} ACP rows × 2 components`);
 }
 
 function fail(message) {
