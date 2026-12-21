@@ -65,6 +65,14 @@ function topMetaThinkingLevel(model: Model<"openai-responses">): ModelThinkingLe
 	return levels.length > 0 ? levels[levels.length - 1]! : "high";
 }
 
+/**
+ * Contributor routing is selected by the "-contributor" model slug; mirror the
+ * header Muse Code clients (and CLIProxyAPI) attach for those requests.
+ */
+function isMetaContributorModel(model: Pick<Model<"openai-responses">, "id">): boolean {
+	return /-contributor$/i.test(model.id.trim());
+}
+
 function isMetaModel(model: Pick<Model<"openai-responses">, "provider" | "baseUrl">): boolean {
 	return model.provider === "meta" || model.baseUrl.includes("api.meta.ai");
 }
@@ -385,6 +393,9 @@ function createClient(
 	} else if (isMeta) {
 		if (!hasHeader(headers, "x-api-version")) headers["x-api-version"] = "1.0.0";
 		if (!hasHeader(headers, "x-client-id")) headers["x-client-id"] = "tbh:tui";
+	}
+	if (isMeta && isMetaContributorModel(model)) {
+		setHeaderCaseInsensitive(headers, "x-tbh-contributor-mode", "1");
 	}
 
 	if (sessionId) {

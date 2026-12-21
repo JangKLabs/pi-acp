@@ -443,6 +443,8 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		expect(capturedHeaders?.get("x-client-id")).toBe("tbh:tui");
 		expect(capturedHeaders?.get("x-meta-ai-gateway-session-id")).toBe("sess-meta-42");
 		expect(capturedHeaders?.get("session_id")).toBeNull();
+		// Plain model ids never carry the contributor-mode opt-in.
+		expect(capturedHeaders?.get("x-tbh-contributor-mode")).toBeNull();
 
 		expect(capturedPayload).toMatchObject({
 			model: "muse-wonder-1.0",
@@ -475,6 +477,36 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 			call_id: "call_01a13a2b0cda757cbdca177a687a8165",
 		});
 		expect(midConvoDev.length).toBe(2);
+	});
+
+	it("attaches x-tbh-contributor-mode only for -contributor model ids", async () => {
+		const contributor = {
+			...metaProvider()
+				.getModels()
+				.find((m) => m.id === "muse-spark-1.3")!,
+			id: "muse-spark-1.3-contributor",
+		} as Model<"openai-responses">;
+
+		let capturedHeaders: Headers | undefined;
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+			capturedHeaders = new Headers(init?.headers);
+			return new Response("data: [DONE]\n\n", {
+				status: 200,
+				headers: { "content-type": "text/event-stream" },
+			});
+		});
+
+		const stream = streamOpenAIResponses(
+			contributor,
+			normalizeContext({ systemPrompt: "Be concise.", messages: [] }),
+			{ apiKey: "LLM|test-key", sessionId: "sess-contrib-1" },
+		);
+		for await (const event of stream) {
+			if (event.type === "done" || event.type === "error") break;
+		}
+
+		expect(capturedHeaders?.get("x-tbh-contributor-mode")).toBe("1");
+		expect(capturedHeaders?.get("x-meta-ai-gateway-session-id")).toBe("sess-contrib-1");
 	});
 });
 
