@@ -178,19 +178,17 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("ships muse-wonder-full-1.0, contributor variants, 1007997/128000 limits, and max effort on spark-1.3-contributor", () => {
+	it("keeps the static list models.dev-driven with shared Meta limits and compat", () => {
 		const models = new Map(
 			metaProvider()
 				.getModels()
 				.map((m) => [m.id, m]),
 		);
-		const wonderFull = models.get("muse-wonder-full-1.0")!;
-		expect(wonderFull).toMatchObject({
-			id: "muse-wonder-full-1.0",
+		const wonder = models.get("muse-wonder-1.0")!;
+		expect(wonder).toMatchObject({
+			id: "muse-wonder-1.0",
 			provider: "meta",
 			api: "openai-responses",
-			contextWindow: 1007997,
-			maxTokens: 128000,
 			compat: {
 				supportsLongCacheRetention: false,
 				supportsStrictMode: false,
@@ -198,11 +196,16 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 				supportsToolSearch: true,
 			},
 		});
-		expect(getSupportedThinkingLevels(wonderFull)).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"]);
-		expect(models.get("muse-wonder-full-1.0-contributor")?.cost.input).toBe(0.1);
-		expect(models.get("muse-wonder-1.0-contributor")?.cost.input).toBe(0.1);
-		expect(models.get("muse-spark-1.3-contributor")?.thinkingLevelMap?.max).toBe("max");
-		expect(getSupportedThinkingLevels(models.get("muse-spark-1.3-contributor")!)).toContain("max");
+		// No hardcoded extras: contributor and full variants arrive only via models.dev
+		// or the live /muse-code/models refresh, never from a pinned baseline list.
+		for (const id of [
+			"muse-wonder-full-1.0",
+			"muse-wonder-full-1.0-contributor",
+			"muse-wonder-1.0-contributor",
+			"muse-spark-1.3-contributor",
+		]) {
+			expect(models.has(id)).toBe(false);
+		}
 
 		const expectedImagesLimit = {
 			maxPerRequest: 50,
@@ -219,7 +222,6 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		for (const model of Object.values(META_MODELS)) {
 			expect(model.inputLimits?.images).toEqual(expectedImagesLimit);
 		}
-		expect(META_MODELS["muse-spark-1.3-contributor"].thinkingLevelMap?.max).toBe("max");
 
 		const built = buildCatalog(
 			[metaCatalog],
@@ -253,7 +255,8 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 			true,
 		);
 		const builtSparkContributor = built.meta.chat.find((m) => m.id === "muse-spark-1.3-contributor");
-		expect(builtSparkContributor?.thinkingLevelMap?.max).toBe("max");
+		expect(builtSparkContributor).toBeDefined();
+		expect(getSupportedThinkingLevels(builtSparkContributor!)).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
 		for (const model of built.meta.chat) {
 			expect(model.inputLimits?.images).toEqual(expectedImagesLimit);
 		}
@@ -329,10 +332,10 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		});
 
 		const ids = provider.getModels().map((m) => m.id);
-		expect(ids).toContain("muse-wonder-full-1.0");
+		expect(ids).toContain("muse-spark-1.3");
 		expect(ids).toContain("muse-wonder-full-2.0");
 		expect(ids).not.toContain("muse-image-1.0");
-		expect(persistedModels?.length).toBeGreaterThanOrEqual(10);
+		expect(persistedModels?.length).toBe(7);
 
 		const discovered = provider.getModels().find((m) => m.id === "muse-wonder-full-2.0");
 		expect(discovered).toMatchObject({
@@ -351,11 +354,11 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 	});
 
 	it("sends Meta gateway headers, auto tool choice, default high reasoning, and preserves fc_ tool call IDs", async () => {
-		const wonderFull = metaProvider()
+		const wonder = metaProvider()
 			.getModels()
-			.find((m) => m.id === "muse-wonder-full-1.0")!;
+			.find((m) => m.id === "muse-wonder-1.0")!;
 		const model: Model<"openai-responses"> = {
-			...wonderFull,
+			...wonder,
 			// Simulate remote catalog stripping compat so getCompat(model) fallback is exercised
 			compat: undefined,
 		};
@@ -375,7 +378,7 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 			role: "assistant",
 			api: "openai-responses",
 			provider: "meta",
-			model: "muse-wonder-full-1.0",
+			model: "muse-wonder-1.0",
 			content: [
 				{
 					type: "toolCall",
@@ -444,7 +447,7 @@ describe("Meta provider catalog & Responses wire behavior", () => {
 		expect(capturedHeaders?.get("session_id")).toBeNull();
 
 		expect(capturedPayload).toMatchObject({
-			model: "muse-wonder-full-1.0",
+			model: "muse-wonder-1.0",
 			prompt_cache_key: "sess-meta-42",
 			tool_choice: "auto",
 			reasoning: { effort: "high", summary: "auto" },
@@ -908,8 +911,8 @@ describe("Meta catalog names", () => {
 			{ id: "muse-wonder-full-1.0-contributor", name: "muse-wonder-1.0-contributor" },
 		]);
 		const name = (id: string) => models.find((model) => model.id === id)?.name;
-		expect(name("muse-wonder-1.0-contributor")).toBe("Muse Wonder Contributor");
-		expect(name("muse-wonder-full-1.0-contributor")).toBe("Muse Wonder Full Contributor");
+		expect(name("muse-wonder-1.0-contributor")).toBe("Muse Wonder 1.0 Contributor");
+		expect(name("muse-wonder-full-1.0-contributor")).toBe("Muse Wonder Full 1.0 Contributor");
 		expect(new Set(models.map((model) => model.name)).size).toBe(models.length);
 	});
 

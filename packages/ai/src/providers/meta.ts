@@ -73,13 +73,6 @@ const META_SPARK_COST: ModelCost = { input: 1.25, output: 4.25, cacheRead: 0.15,
 const META_WONDER_COST: ModelCost = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 };
 const META_CONTRIBUTOR_COST: ModelCost = { input: 0.1, output: 0.2, cacheRead: 0.002, cacheWrite: 0 };
 
-const EXTRA_META_MODELS: ReadonlyArray<{ id: string; name: string; cost: ModelCost }> = [
-	{ id: "muse-spark-1.3-contributor", name: "Muse Spark 1.3 Contributor", cost: META_CONTRIBUTOR_COST },
-	{ id: "muse-wonder-1.0-contributor", name: "Muse Wonder Contributor", cost: META_CONTRIBUTOR_COST },
-	{ id: "muse-wonder-full-1.0", name: "Muse Wonder Full", cost: META_WONDER_COST },
-	{ id: "muse-wonder-full-1.0-contributor", name: "Muse Wonder Full Contributor", cost: META_CONTRIBUTOR_COST },
-];
-
 function mergeMetaInputLimits(
 	inputLimits: Model<"openai-responses">["inputLimits"],
 	fallback: Model<"openai-responses">["inputLimits"] = DEFAULT_META_INPUT_LIMITS,
@@ -106,32 +99,11 @@ export function buildMetaModels(
 			...model,
 			contextWindow: model.contextWindow || META_CONTEXT_WINDOW,
 			maxTokens: model.maxTokens || META_MAX_TOKENS,
-			thinkingLevelMap: isFullEffort ? { ...META_FULL_EFFORT_MAP } : model.thinkingLevelMap,
+			thinkingLevelMap: model.thinkingLevelMap ?? (isFullEffort ? { ...META_FULL_EFFORT_MAP } : undefined),
 			compat: { ...META_RESPONSES_COMPAT, ...model.compat },
 			inputLimits: mergeMetaInputLimits(model.inputLimits),
 		};
 	});
-
-	for (const extra of EXTRA_META_MODELS) {
-		if (!models.some((model) => model.id === extra.id)) {
-			models.push({
-				type: "chat",
-				id: extra.id,
-				name: extra.name,
-				api: "openai-responses",
-				provider: "meta",
-				baseUrl: DEFAULT_META_BASE_URL,
-				reasoning: true,
-				input: ["text", "image"],
-				cost: { ...extra.cost },
-				contextWindow: META_CONTEXT_WINDOW,
-				maxTokens: META_MAX_TOKENS,
-				thinkingLevelMap: { ...META_FULL_EFFORT_MAP },
-				compat: { ...META_RESPONSES_COMPAT },
-				inputLimits: DEFAULT_META_INPUT_LIMITS,
-			});
-		}
-	}
 
 	return models;
 }
