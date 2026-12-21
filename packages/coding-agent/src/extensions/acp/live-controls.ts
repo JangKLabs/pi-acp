@@ -3,6 +3,7 @@ import { AvailableCommand, AvailableCommandInput } from "@agentclientprotocol/sd
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { replaceControlCharacters } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
+import { raceWithAbortSignal } from "../../utils/abort.ts";
 import type { AcpConnection, AcpSessionOptions } from "./connection.ts";
 import { unseenHistory, unsentUserCount } from "./resume.ts";
 
@@ -99,8 +100,16 @@ export function registerLiveControls(
 			await prepare(ctx);
 			const live = current(ctx);
 			const session = live && (await live.connection.ready);
-			if (!live || !session?.commands) return ctx.ui.notify("No active ACPx session", "warning");
+			if (!live || !session?.firstCommands) return ctx.ui.notify("No active ACPx session", "warning");
+			const text = args.trim().replace(/^\//, "");
+			// A peer can send the first list just after setup. Only browsing waits:
+			// a named command must already be offered when the user submits it.
+			if (!text && !session.commands) {
+				await raceWithAbortSignal(session.firstCommands, AbortSignal.timeout(1000)).catch(() => {});
+				if (current(ctx) !== live) return;
+			}
 			const inventory = session.commands;
+			if (!inventory) return ctx.ui.notify("The ACPx agent has not sent a command list yet", "info");
 			const commands = inventory
 				.filter(AvailableCommand.isCommand)
 				.filter(
@@ -111,7 +120,6 @@ export function registerLiveControls(
 						name === replaceControlCharacters(name) &&
 						(!input || AvailableCommandInput.isText(input)),
 				);
-			const text = args.trim().replace(/^\//, "");
 			if (!text) {
 				if (!commands.length) return ctx.ui.notify("No ACPx slash commands offered", "info");
 				const rows = commands.map(({ name, input, description }) => {

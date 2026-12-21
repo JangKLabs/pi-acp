@@ -29,7 +29,8 @@
 
 ### Fixed
 
-- After an ACPx agent exits, `/acpx-options` and `/acpx-command` can reopen the selected session without sending a prompt
+- After an ACPx agent exits, `/acpx-options` and `/acpx-command` can reopen the selected session without sending a prompt. A failed resume no longer loses a pre-turn session or leaks its settings into a replacement session
+- `/acpx-command` waits up to one second for the first command list when browsing. An explicit empty list clears the picker immediately
 - Roger targets that open without a model list now appear in `/model` as “Agent default”. Selecting that route keeps the agent's own choice, even if a model named `default` appears later
 - Fixed the thinking level selectors showing token budgets (`high` as ~16k tokens, `xhigh` as ~32k) that most models do not use: adaptive Claude, GPT-5 and Gemini 3 models take an effort level, and budget-based models send 16k tokens for `xhigh` too. The selectors now describe the levels without token counts
 - Fixed the chat giving no sign that earlier messages are gone after a compaction while the session is open: the redrawn chat started at the first kept message, with the summary further down. The top of the chat now shows a box saying the earlier messages were compacted into the summary below and that `/tree` shows the full history. A reopened session already starts with the summary and shows no box

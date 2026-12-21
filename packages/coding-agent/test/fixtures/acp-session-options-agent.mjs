@@ -33,6 +33,7 @@ const configOptions = () => [
 const reply = (id, result) => send({id, result});
 const update = (sessionUpdate, fields) => send({method:"session/update", params:{sessionId, update:{sessionUpdate, ...fields}}});
 let count = 0;
+let reused = false;
 for await (const line of createInterface({input:process.stdin})) {
 	const {id, method, params} = JSON.parse(line);
 	if (method === "initialize") {
@@ -43,7 +44,24 @@ for await (const line of createInterface({input:process.stdin})) {
 		}}});
 	} else if (method === "session/new" || method === "session/resume") {
 		trace({setup:method, meta:params._meta, systemPrompt:params.systemPrompt, dirs:params.additionalDirectories});
-		reply(id, { ...(method === "session/new" && { sessionId }), configOptions: configOptions(), ...(controls && {availableCommands:commands}) });
+		if (method === "session/resume" && behavior === "reject-resume") {
+			send({ id, error: { code: -32002, message: "Not found", data: { sessionId: "different" } } });
+			continue;
+		}
+		if (method === "session/resume" && behavior === "reuse-id") {
+			reused = true;
+			update("available_commands_update", { availableCommands: commands });
+			update("config_option_update", { configOptions: configOptions() });
+			send({ id, error: { code: -32002, message: "Not found", data: { sessionId } } });
+			continue;
+		}
+		if (reused) {
+			reply(id, { sessionId });
+			continue;
+		}
+		const late = behavior === "late-commands" || behavior === "no-commands";
+		reply(id, { ...(method === "session/new" && { sessionId }), configOptions: configOptions(), ...(controls && !late && {availableCommands:commands}) });
+		if (behavior === "late-commands") setTimeout(() => update("available_commands_update", { availableCommands: commands }), 120);
 	} else if (method === "session/set_config_option") {
 		const {configId, type, value} = params;
 		trace({set:configId, type, value});
@@ -53,7 +71,7 @@ for await (const line of createInterface({input:process.stdin})) {
 		if (configId === "mode") values.thought_level = "low";
 		if (configId === "speed" && scenario === "speed-clobber") values.mode = "default";
 		reply(id, {configOptions:configOptions()});
-		if (behavior === "exit-after-set") {
+		if (["exit-after-set", "reject-resume", "reuse-id"].includes(behavior)) {
 			process.stdin.destroy();
 			break;
 		}

@@ -123,6 +123,7 @@ interface LiveEndpoint {
 	connection: AcpConnection;
 	loan?: PiToolLoan;
 	watermark?: string;
+	pendingResume?: { remote: string; watermark?: string };
 	ledger: AcpSessionLedger;
 	ledgerEntry: (remoteSessionId: string) => LedgerIdentity;
 	close(): Promise<void>;
@@ -189,11 +190,14 @@ export function registerAgent(
 		const key = endpointKey(family, id, target);
 		const prior = endpoints.get(manager);
 		if (prior?.key === key && !prior.connection.disconnected) return prior;
+		// Before the first settled turn the remote ID exists only in memory. A failed
+		// resume is not permission to replace that session on the next inspection.
+		const same = prior?.key === key ? prior : undefined;
 		const saved = navigated.delete(manager)
 			? undefined
-			: prior?.key === key && prior.connection.resumableId
-				? { remote: prior.connection.resumableId, watermark: prior.watermark }
-				: resumeCheckpoint(manager, routeKey(family, id, target), key);
+			: same?.connection.resumableId
+				? { remote: same.connection.resumableId, watermark: same.watermark }
+				: (same?.pendingResume ?? resumeCheckpoint(manager, routeKey(family, id, target), key));
 		if (prior) await prior.close();
 		const local = manager.getSessionId();
 		const ui = ctx.ui;
@@ -234,6 +238,7 @@ export function registerAgent(
 			key,
 			connection,
 			loan,
+			pendingResume: saved,
 			ledger: new AcpSessionLedger(),
 			ledgerEntry: (remoteSessionId) => ({
 				localSessionId: local,
@@ -251,6 +256,7 @@ export function registerAgent(
 		// The binding is written as soon as the remote session is known, before any turn settles.
 		void live.connection.ready
 			.then((session) => {
+				live.pendingResume = undefined;
 				if (session.resumed) live.watermark = saved?.watermark;
 				if (session.resumableId) live.ledger.record(live.ledgerEntry(session.resumableId), "open");
 			})

@@ -103,6 +103,7 @@ interface AcpSession {
 	readonly imagePrompts?: boolean;
 	readonly selectors?: AcpSessionSelectors;
 	readonly commands?: readonly AvailableCommand[];
+	readonly firstCommands?: Promise<void>;
 	cancelTool?(key: string): Promise<void>;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
 	configure?(options: SendRequestOptions, thinkingLevel?: ModelThinkingLevel): Promise<void>;

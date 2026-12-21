@@ -194,7 +194,14 @@ export const acpV2: AcpFamily = {
 						tools.register,
 						(sessionId, mcpServers) =>
 							agent.request("session/resume", { sessionId, cwd, mcpServers, ...setup }, options),
-						(mcpServers) => agent.request("session/new", { cwd, mcpServers, ...setup }, options),
+						(mcpServers) => {
+							// The failed resume may have streamed updates for an ID the peer will reuse.
+							if (resumeId && !target.ephemeral) {
+								opening = [];
+								setupUsage.clear();
+							}
+							return agent.request("session/new", { cwd, mcpServers, ...setup }, options);
+						},
 					);
 					const id = session.sessionId;
 					if (target.ephemeral && primary === id)
@@ -236,6 +243,7 @@ export const acpV2: AcpFamily = {
 						resumed: session.resumed,
 						resumableId: id,
 						selectors,
+						firstCommands: active.firstCommands.promise,
 						get commands() {
 							return active.commands;
 						},
@@ -292,7 +300,8 @@ class SessionReader {
 	private readonly lifetime = new AbortController();
 	private readonly projections?: SessionProjections;
 	private readonly ui?: ExtensionUIContext;
-	private availableCommands: AvailableCommand[] = [];
+	readonly firstCommands = Promise.withResolvers<void>();
+	private availableCommands?: AvailableCommand[];
 	private turn?: Turn;
 	private late?: (event: SessionUpdate) => void;
 	private stopped = false;
@@ -349,8 +358,9 @@ class SessionReader {
 		this.stopped = true;
 		this.lifetime.abort();
 		this.projections?.stop();
-		if (this.availableCommands.length) this.ui?.setStatus("acp-commands", undefined);
-		this.availableCommands = [];
+		if (this.availableCommands?.length) this.ui?.setStatus("acp-commands", undefined);
+		this.availableCommands = undefined;
+		this.firstCommands.resolve();
 		this.turn?.nativeReview?.abort();
 		this.turn?.reject(new Error("ACP session closed"));
 		this.turn = undefined;
@@ -362,12 +372,13 @@ class SessionReader {
 		if (!this.stopped && SessionUpdate.isStateUpdate(update)) this.projections?.childState(sessionId, update);
 	}
 
-	get commands(): readonly AvailableCommand[] {
+	get commands(): readonly AvailableCommand[] | undefined {
 		return this.availableCommands;
 	}
 
 	setCommands(commands: AvailableCommand[]): void {
 		this.availableCommands = commands;
+		this.firstCommands.resolve();
 		const names = commands
 			.slice(0, 4)
 			.map(({ name }) => `/${name}`)

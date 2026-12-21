@@ -107,6 +107,57 @@ describe("Live ACPx controls", () => {
 		}
 	});
 
+	it("keeps the pre-turn session ID across a failed resume instead of silently starting over", async () => {
+		const f = await start(false, true, "reject-resume");
+		try {
+			await f.session.prompt("/acpx-options mode review");
+			await vi.waitFor(() => expect(f.statuses.get("acp-commands")).toBeUndefined());
+			await f.session.prompt("/acpx-options");
+			await f.session.prompt("/acpx-options");
+			expect(f.trace().slice(2)).toEqual([{ setup: "session/resume" }, { setup: "session/resume" }]);
+			expect(f.session.messages).toEqual([]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("drops a rejected resume's updates even when the replacement reuses its session ID", async () => {
+		const f = await start(false, true, "reuse-id");
+		try {
+			await f.session.prompt("/acpx-options mode review");
+			await vi.waitFor(() => expect(f.statuses.get("acp-commands")).toBeUndefined());
+			await f.session.prompt("/acpx-options");
+			expect(f.trace().slice(2)).toEqual([{ setup: "session/resume" }, { setup: "session/new" }]);
+			expect(f.notices.at(-1)).toBe("No model, mode or thought level offered");
+			expect(f.statuses.get("acp-commands")).toBeUndefined();
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("opens the first command picker on an inventory arriving just after setup", async () => {
+		const f = await start(false, true, "late-commands");
+		try {
+			await f.session.prompt("/acpx-command");
+			expect(f.drafts).toEqual(["/acpx-command review "]);
+			expect(f.trace()).toEqual([{ setup: "session/new" }]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("distinguishes a missing command list from a withdrawal and never dispatches an unknown name", async () => {
+		const f = await start(false, true, "no-commands");
+		try {
+			await f.session.prompt("/acpx-command");
+			expect(f.notices.at(-1)).toContain("has not sent");
+			await f.session.prompt("/acpx-command compact");
+			expect(f.trace()).toEqual([{ setup: "session/new" }]);
+		} finally {
+			await f.close();
+		}
+	});
+
 	it("shows negotiated values and applies grouped modes and effort without a prompt", async () => {
 		const f = await start();
 		try {
@@ -164,6 +215,8 @@ describe("Live ACPx controls", () => {
 			await f.session.prompt("/acpx-command compact");
 			await vi.waitFor(() => expect(getAssistantTexts(f.harness)).toHaveLength(2));
 			expect(f.statuses.get("acp-commands")).toBeUndefined();
+			await f.session.prompt("/acpx-command");
+			expect(f.notices.at(-1)).toBe("No ACPx slash commands offered");
 			await f.session.prompt("/acpx-command compact");
 			expect(f.notices.at(-1)).toContain("not offered");
 			await f.session.prompt("/acpx-options thought_level high");
