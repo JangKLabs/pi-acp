@@ -30,6 +30,7 @@
 
 ### Fixed
 
+- ACPx checks `--thinking` and model suffixes such as `:xhigh` against the selected model before the first prompt, even when the catalog has no levels for it. Pi shows the live level and rechecks explicit choices after reconnecting instead of silently sending at a different level
 - `/acpx-options thought_level` accepts newly offered levels on unpinned routes. Pi keeps the choice with the live model, including native-only values, and blocks a send if the agent withdraws an explicit choice
 - A copied Pi-ACP bundle without package metadata now uses the fork's profile and Roger settings instead of stock Pi's
 - `--help` and `--list-models` no longer report an uncached ACPx route as unavailable when they skip discovery

@@ -107,10 +107,12 @@ export interface VirtualModelDefinition<TState = unknown> {
 	explicitOnly?: boolean;
 	/** Thinking levels offered for selection. Defaults to `["off"]`. */
 	thinkingLevels?: readonly ModelThinkingLevel[];
-	/** Session-specific choices, including a display-only name for a non-Pi level. No discovery or I/O. */
+	/** Remember an explicit selection before clamping it to a potentially incomplete catalog. No I/O. */
+	selectThinking?(session: ReadonlySessionManager, level: ModelThinkingLevel): void;
+	/** Session-specific choices and effective level. A non-Pi level is display-only. No discovery or I/O. */
 	liveThinking?(
 		session: ReadonlySessionManager,
-	): { levels: readonly ModelThinkingLevel[]; nativeLevel?: string } | undefined;
+	): { levels: readonly ModelThinkingLevel[]; level?: ModelThinkingLevel; nativeLevel?: string } | undefined;
 	/**
 	 * Limits shown before the first response. Afterwards, Pi uses the limits of the physical model
 	 * that answered. Unset limits are unknown (0).

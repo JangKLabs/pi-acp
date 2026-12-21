@@ -27,7 +27,7 @@ async function start(pinned = false, lazy = false, behavior = "") {
 					args: [peer, wire, lazy ? "mode-only" : "controls", behavior],
 					cwd: dir,
 					start: lazy ? "prompt" : "select",
-					modelId: lazy ? undefined : "fixture",
+					modelId: lazy || behavior === "agent-choice" ? undefined : "fixture",
 					piTools: [],
 					capabilities: behavior === "live-effort" ? { thinkingLevels: ["xhigh"] } : undefined,
 					sessionOptions: pinned ? { config: { mode: "default" }, thinkingLevels: ["low", "high"] } : undefined,
@@ -225,6 +225,50 @@ describe("Live ACPx controls", () => {
 				await f.session.prompt("fourth");
 				expect(f.trace().at(-1)).toEqual({ effort: "xhigh" });
 			}
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("shows the current level of a sibling with no catalog levels without forcing a setter", async () => {
+		const f = await start(false, false, "cold-effort");
+		try {
+			expect(f.session.getAvailableThinkingLevels()).toEqual(["high", "xhigh"]);
+			expect(f.session.thinkingLevel).toBe("high");
+			await f.session.prompt("first");
+			expect(f.trace().slice(2)).toEqual([{ prompt: "first" }, { effort: "high" }]);
+			expect(f.session.messages.at(-1)).toMatchObject({ thinkingLevel: "high" });
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("keeps a live-only choice on reconnect without borrowing levels from the catalog", async () => {
+		const f = await start(false, false, "cold-effort");
+		try {
+			await f.session.prompt("/acpx-options thought_level xhigh");
+			await f.session.prompt("disconnect");
+			await vi.waitFor(() => expect(f.statuses.get("acp-commands")).toBeUndefined());
+			await f.session.prompt("after reconnect");
+			expect(f.trace().slice(-5)).toEqual([
+				{ setup: "session/resume" },
+				{ set: "model", type: "id", value: "fixture" },
+				{ set: "thought_level", type: "id", value: "xhigh" },
+				{ prompt: "after reconnect" },
+				{ effort: "xhigh" },
+			]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("does not carry an effort to another model behind the same agent-selected route", async () => {
+		const f = await start(false, false, "agent-choice");
+		try {
+			await f.session.prompt("/acpx-options thought_level high");
+			await f.session.prompt("switch");
+			await f.session.prompt("next");
+			expect(f.trace().filter((frame) => frame.effort)).toEqual([{ effort: "high" }, { effort: "low" }]);
 		} finally {
 			await f.close();
 		}

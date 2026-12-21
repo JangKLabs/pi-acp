@@ -951,8 +951,8 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 			customTools: sessionOptions.customTools,
 		});
 		const cliThinkingOverride = parsed.thinking !== undefined || cliThinkingFromModel;
-		if (created.session.model && cliThinkingOverride) {
-			created.session.setThinkingLevel(created.session.thinkingLevel);
+		if (created.session.model && cliThinkingOverride && sessionOptions.thinkingLevel !== undefined) {
+			created.session.setThinkingLevel(sessionOptions.thinkingLevel);
 		}
 		// A CLI miss is already an error above. Report a saved miss after session switches
 		// and to RPC clients that can recover with set_model without restarting.

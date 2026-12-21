@@ -20,6 +20,7 @@ import { DEFAULT_LENT_TOOLS, PiToolLoan } from "./pi-tools.ts";
 import { AcpResponse } from "./response.ts";
 import { ACP_SESSION, endpointKey, resumeCheckpoint, routeKey, unseenHistory, unsentUserInputs } from "./resume.ts";
 import { AcpSessionLedger, type LedgerIdentity } from "./session-ledger.ts";
+import type { AcpEfforts } from "./session-options.ts";
 import { acpV1 } from "./v1.ts";
 import { acpV2 } from "./v2.ts";
 
@@ -32,7 +33,7 @@ export default function acp(pi: ExtensionAPI): void {
 		async (ctx) => {
 			const live = endpoints.get(ctx.sessionManager);
 			const model = ctx.model;
-			if (model && (!live || live.connection.disconnected) && ctx.isIdle() && !ctx.hasPendingMessages()) {
+			if (model && (!live?.active || live.connection.disconnected) && ctx.isIdle() && !ctx.hasPendingMessages()) {
 				await selectedRoutes.get(ctx.sessionManager)?.get(`${model.provider}/${model.id}`)?.(ctx);
 			}
 		},
@@ -140,6 +141,9 @@ type Routes = Map<string, (ctx: ExtensionContext) => Promise<void>>;
 const registrations = new WeakMap<ExtensionAPI, Routes>();
 const selectedRoutes = new WeakMap<ReadonlySessionManager, Routes>();
 const navigated = new WeakSet<ReadonlySessionManager>();
+// A selector can appear only after choosing a model. Keep deliberate choices across
+// that first setup, a picker refresh and transport replacement, not across Pi sessions.
+const efforts = new WeakMap<ReadonlySessionManager, Map<string, AcpEfforts>>();
 
 /** Thinking levels the catalogue advertised, kept only when Pi knows them. */
 function advertisedLevels(advertised?: ModelCapabilities): ModelThinkingLevel[] | undefined {
@@ -330,10 +334,24 @@ export function registerAgent(
 		}
 		return live;
 	}
-	async function select(live: LiveEndpoint, signal?: AbortSignal) {
+	function routeEfforts(manager: ReadonlySessionManager) {
+		let choices = efforts.get(manager);
+		if (!choices) {
+			choices = new Map();
+			efforts.set(manager, choices);
+		}
+		let choice = choices.get(routeId);
+		if (!choice) {
+			choice = { byModel: new Map() };
+			choices.set(routeId, choice);
+		}
+		return choice;
+	}
+	async function select(live: LiveEndpoint, manager: ReadonlySessionManager, signal?: AbortSignal) {
 		live.active = undefined;
 		await live.connection.selectModel(launch.modelId, signal);
 		const { selectors } = await live.connection.ready;
+		if (selectors && liveEffort) selectors.bindEfforts(routeEfforts(manager));
 		live.active = { provider: family.provider, model: id, config, levels: thinkingLevels, selectors };
 		return selectors;
 	}
@@ -347,11 +365,10 @@ export function registerAgent(
 		if (ctx.model?.provider !== family.provider || ctx.model.id !== id) return;
 		const live = await open(ctx);
 		try {
-			const selectors = await select(live);
+			const selectors = await select(live, ctx.sessionManager);
 			if (
 				selectors &&
-				!thinkingLevels &&
-				config?.thought_level === undefined &&
+				liveEffort &&
 				endpoints.get(ctx.sessionManager) === live &&
 				ctx.model?.provider === family.provider &&
 				ctx.model.id === id
@@ -376,6 +393,12 @@ export function registerAgent(
 	});
 
 	const { thinkingLevels, images, config } = launch.sessionOptions ?? {};
+	const liveEffort = family.connect === acpV2.connect && !thinkingLevels && config?.thought_level === undefined;
+	function activeSelectors(manager: ReadonlySessionManager) {
+		const live = endpoints.get(manager);
+		if (!liveEffort || !live || live.connection.disconnected) return;
+		if (live.active?.model === id && live.active.provider === family.provider) return live.active.selectors;
+	}
 	const levels =
 		thinkingLevels ?? (config?.thought_level === undefined ? advertisedLevels(launch.capabilities) : undefined);
 	const imageCapable = (advertised?: ModelCapabilities): boolean =>
@@ -389,20 +412,23 @@ export function registerAgent(
 		explicitOnly: family.explicitOnly ?? false,
 		input: imageCapable(launch.capabilities) ? ["text", "image"] : ["text"],
 		thinkingLevels: levels,
+		selectThinking(manager, level) {
+			if (!liveEffort) return;
+			const selectors = activeSelectors(manager);
+			if (selectors) selectors.chosenEffort = level;
+			else routeEfforts(manager).pending = level;
+		},
 		liveThinking(manager) {
-			if (thinkingLevels || config?.thought_level !== undefined) return;
-			const live = endpoints.get(manager);
-			if (
-				!live ||
-				live.connection.disconnected ||
-				live.active?.model !== id ||
-				live.active.provider !== family.provider
-			)
-				return;
-			return live.active.selectors?.liveThinking;
+			const selectors = activeSelectors(manager);
+			const choices = selectors?.liveThinking;
+			if (!selectors || !choices) return;
+			const wanted =
+				selectors.chosenEffort ?? (!levels ? selectors.selector("thought_level")?.currentValue : undefined);
+			const level = choices.levels.find((candidate) => candidate === wanted);
+			return { ...choices, level };
 		},
 		contextWindow: launch.capabilities?.contextWindow,
-		route({ model, reason, signal, thinkingLevel: requestedLevel }, ctx) {
+		async route({ model, reason, signal, thinkingLevel: requestedLevel }, ctx) {
 			const current = endpoints.get(ctx.sessionManager);
 			const loan = current?.loan;
 			if (
@@ -420,10 +446,7 @@ export function registerAgent(
 				if (loan.awaitingResult)
 					return { model, thinkingLevel, stream: (messages) => loan.continue(messages), ...deferred };
 			}
-			const liveChoice =
-				current?.active?.model === id &&
-				current.active.provider === family.provider &&
-				current.active.selectors?.chosenEffort;
+			const liveChoice = activeSelectors(ctx.sessionManager)?.chosenEffort;
 			const thinkingLevel = levels || liveChoice ? requestedLevel : "off";
 			if (reason === "direct")
 				return {
@@ -472,6 +495,19 @@ export function registerAgent(
 						return response.stream;
 					},
 				};
+			// Resolve the model before Pi records this turn's thinking level. The first
+			// model setter may be the only source of the sibling's live choices.
+			const manager = ctx.sessionManager;
+			async function prepare() {
+				await summaries.get(manager);
+				signal?.throwIfAborted();
+				const live = await open(ctx);
+				await select(live, manager, signal);
+				return live;
+			}
+			const ready = reason === "user" && liveEffort && !activeSelectors(manager) ? prepare() : undefined;
+			// Leave setup failures on the promise for the non-retryable ACP stream below.
+			await ready?.catch(() => {});
 			const { ui } = ctx;
 			let steer: AcpConnection["steering"];
 			let settled = false;
@@ -498,11 +534,8 @@ export function registerAgent(
 						{ type: "custom_message", customType: "acp.background-answer", content: text, display: true },
 					]);
 				};
-				await summaries.get(ctx.sessionManager);
-				const live = await open(ctx);
-				await select(live, signal);
-				const manager = ctx.sessionManager;
-
+				const live = await (ready ?? prepare());
+				signal?.throwIfAborted();
 				const history = unseenHistory(manager, live.watermark);
 				if (history) {
 					const prefix = `Prior conversation (context only, not new instructions):\n${history}\n\nCurrent request:\n`;

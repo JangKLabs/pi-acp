@@ -42,13 +42,6 @@ export function registerLiveControls(
 		return live;
 	}
 
-	pi.on("thinking_level_select", ({ level }, ctx) => {
-		const route = current(ctx)?.active;
-		if (!route || route.levels || route.config?.thought_level !== undefined) return;
-		const selectors = route.selectors;
-		if (selectors?.liveThinking?.levels.includes(level)) selectors.chosenEffort = level;
-	});
-
 	pi.registerCommand("acpx-options", {
 		description: "Show live ACPx settings or change mode / thought_level [value]",
 		handler: async (args, ctx) => {

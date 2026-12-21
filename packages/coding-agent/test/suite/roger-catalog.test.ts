@@ -101,6 +101,7 @@ case "$*" in
   'acp list --json --target muse') echo "$$ $*" >> "$D/log"; exec cat "$D/target" ;;
   'acp open --agent-default agy/default') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-session-options-agent.mjs" "$D/wire" mode-only ;;
   'acp open agy/gemini-4-neon') echo "$$ $*" >> "$D/log"; exec node "$D/loan-peer.mjs" "$D/wire" ;;
+  'acp open muse/fixture') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-session-options-agent.mjs" "$D/wire" controls cold-effort ;;
   'acp agent --synthesize -- roger acp open remote/fixture') echo "$$ $*" >> "$D/log"; exec "$PI_ACP_TEST_ROGER_SYNTH_BIN" "$@" ;;
   'acp open remote/fixture') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-synth-v1-agent.mjs" "$D" ;;
   'acp open codex/gpt-6.3-astra')
@@ -653,6 +654,53 @@ esac\n`,
 			expect(result.stdout).toContain(flag === "--help" ? "Usage:" : "agy/hydrogen");
 			expect(result.stderr).not.toContain("muse/hydrogen");
 			expect(log().slice(start)).toEqual([expect.stringMatching(/^\d+ acp list --json --no-probe$/)]);
+		},
+		20_000,
+	);
+
+	it.each([
+		{ suffix: ":xhigh", args: [], expected: "xhigh" },
+		{ suffix: ":xhigh", args: ["--thinking", "high"], expected: "high" },
+		{ suffix: "", args: [], expected: "high" },
+		{ suffix: "", args: ["--thinking", "minimal"], expected: "rejected" },
+	])(
+		"checks a cold CLI choice against live options: $suffix $args",
+		async ({ suffix, args, expected }) => {
+			const row = { ...muse, key: "muse/fixture", model_id: "fixture" };
+			writeFileSync(join(dir, "target"), JSON.stringify({ version: 1, models: [row] }));
+			writeFileSync(join(dir, "roger.json"), JSON.stringify({ defaultPiTools: [] }));
+			const client = new RpcClient({ cliPath, cwd: dir, model: `ACPx/muse/fixture${suffix}`, args, env: cliEnv() });
+			const wire = () =>
+				readFileSync(join(dir, "wire"), "utf8")
+					.trim()
+					.split("\n")
+					.map((line) => JSON.parse(line));
+			try {
+				await client.start();
+				await client.promptAndWait("first");
+				const blocked = expected === "rejected";
+				if (blocked) {
+					expect((await client.getMessages()).at(-1)).toMatchObject({
+						stopReason: "error",
+						errorMessage: expect.stringMatching(/minimal.*not offered/),
+					});
+					expect(wire().some((frame) => frame.prompt)).toBe(false);
+					await client.setThinkingLevel("high");
+					await client.promptAndWait("fresh only");
+				}
+				const level = blocked ? "high" : expected;
+				expect(wire()).toEqual([
+					{ setup: "session/new" },
+					{ set: "model", type: "id", value: "fixture" },
+					...(level === "high" ? [] : [{ set: "thought_level", type: "id", value: level }]),
+					{ prompt: blocked ? "fresh only" : "first" },
+					{ effort: level },
+				]);
+				expect((await client.getState()).thinkingLevel).toBe(level);
+				expect((await client.getMessages()).at(-1)).toMatchObject({ stopReason: "stop", thinkingLevel: level });
+			} finally {
+				await client.stop();
+			}
 		},
 		20_000,
 	);

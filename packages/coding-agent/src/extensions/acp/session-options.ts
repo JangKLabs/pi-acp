@@ -15,13 +15,19 @@ export function selectChoices(option: NonNullable<ReturnType<AcpSessionSelectors
 /** Common values of boolean-like speed selectors. */
 const fastValues: Record<string, boolean> = { true: true, fast: true, on: true, false: false, off: false };
 
+/** A single route can follow the agent's model instead of naming one. */
+export interface AcpEfforts {
+	pending?: ModelThinkingLevel;
+	byModel: Map<string | undefined, string>;
+}
+
 /** Keep the peer's advertised choices and readbacks together for one ACP session. */
 export class AcpSessionSelectors {
 	private readonly agent: ClientContext;
 	private readonly sessionId: string;
 	private options: ConfigOptions;
 	private selectedModel?: string;
-	private readonly efforts = new Map<string | undefined, string>();
+	private efforts = new Map<string | undefined, string>();
 	private projection?: { levels: ModelThinkingLevel[]; nativeLevel?: string };
 
 	constructor(agent: ClientContext, sessionId: string, options: ConfigOptions) {
@@ -46,13 +52,18 @@ export class AcpSessionSelectors {
 		return this.projection;
 	}
 
-	/** Explicit choices stay with this live model, including IDs outside Pi's vocabulary. */
+	/** Bind a cold choice only after the model setter has confirmed the native ID. */
+	bindEfforts(choices: AcpEfforts): void {
+		this.efforts = choices.byModel;
+		if (choices.pending !== undefined) {
+			this.chosenEffort = choices.pending;
+			choices.pending = undefined;
+		}
+	}
+
 	get chosenEffort(): string | undefined {
-		const chosen = this.efforts.get(this.selector("model")?.currentValue);
-		if (chosen !== undefined) return chosen;
-		// The peer may change to a native-only level after model selection. A Pi
-		// default clamped to an earlier catalog is not a request to replace it.
-		return this.liveThinking?.nativeLevel;
+		// A Pi default clamped to an earlier catalog must not replace a native-only level.
+		return this.efforts.get(this.selector("model")?.currentValue) ?? this.liveThinking?.nativeLevel;
 	}
 
 	set chosenEffort(value: string) {

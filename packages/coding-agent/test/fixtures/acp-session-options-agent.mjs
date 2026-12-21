@@ -22,6 +22,7 @@ if (scenario === "mode-only") {
 	delete values.model;
 	delete values.thought_level;
 }
+if (behavior === "cold-effort") delete values.thought_level;
 const commands = ["one", "two", "three", "compact", "review"].map((name) => ({
 	type: "command", name, description: `Peer ${name}`,
 	...(name === "review" && { input: { type: "text", hint: "topic" } }),
@@ -72,6 +73,10 @@ for await (const line of createInterface({input:process.stdin})) {
 		if (controls && configId === "approval") values.mode = value;
 		else if (type === "boolean") booleans[configId] = value;
 		else if (scenario !== "mismatch" || configId !== "thought_level") values[configId] = value;
+		if (behavior === "cold-effort" && configId === "model") {
+			values.thought_level = "high";
+			allowed.thought_level = ["high", "xhigh"];
+		}
 		if (configId === "mode") values.thought_level = "low";
 		if (configId === "speed" && scenario === "speed-clobber") values.mode = "default";
 		reply(id, {configOptions:configOptions()});
@@ -89,6 +94,12 @@ for await (const line of createInterface({input:process.stdin})) {
 		if (controls && input === "/compact") {
 			update("available_commands_update", {availableCommands:[]});
 			update("config_option_update", {configOptions:configOptions().filter((o) => o.configId !== "thought_level")});
+		}
+		if (behavior === "cold-effort" || behavior === "agent-choice") trace({effort:values.thought_level});
+		if (behavior === "agent-choice" && input === "switch") {
+			values.model = "fixture";
+			values.thought_level = "low";
+			update("config_option_update", {configOptions:configOptions()});
 		}
 		if (behavior === "live-effort") {
 			trace({effort:values.thought_level});
@@ -109,5 +120,9 @@ for await (const line of createInterface({input:process.stdin})) {
 		}
 		update("agent_message_chunk", {messageId:`reply-${count}`, content:{type:"text",text:"fixture answer"}});
 		update("state_update", {state:"idle", stopReason:"end_turn"});
+		if (behavior === "cold-effort" && input === "disconnect") {
+			process.stdin.destroy();
+			break;
+		}
 	} else if (method === "session/close") reply(id, {});
 }

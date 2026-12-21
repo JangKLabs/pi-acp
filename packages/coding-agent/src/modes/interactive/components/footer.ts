@@ -238,7 +238,7 @@ export class FooterComponent implements Component {
 		if (native) {
 			rightSideWithoutProvider += ` • ${replaceControlCharacters(native)}`;
 		} else if ((this.session.model ?? state.model)?.reasoning) {
-			const thinkingLevel = state.thinkingLevel || "off";
+			const thinkingLevel = this.session.thinkingLevel ?? state.thinkingLevel ?? "off";
 			rightSideWithoutProvider =
 				thinkingLevel === "off" ? `${modelName} • thinking off` : `${modelName} • ${thinkingLevel}`;
 		}

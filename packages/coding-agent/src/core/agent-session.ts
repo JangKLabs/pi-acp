@@ -985,7 +985,8 @@ export class AgentSession {
 					...previous,
 					context,
 					model,
-					thinkingLevel: route.thinkingLevel,
+					// Routing can open the live session and discover levels absent from the catalog.
+					thinkingLevel: this._liveThinking()?.level ?? route.thinkingLevel,
 					stream: route.stream,
 					deferSteering: route.deferSteering ?? previous?.deferSteering,
 				};
@@ -1648,7 +1649,8 @@ export class AgentSession {
 
 	private _liveThinking() {
 		const model = this.agent.state.model;
-		if (model && isVirtualModel(model)) return this._modelRuntime.virtualThinkingFor(model)?.(this.sessionManager);
+		if (model && isVirtualModel(model))
+			return this._modelRuntime.virtualThinkingFor(model)?.liveThinking?.(this.sessionManager);
 	}
 
 	/** Peer-specific name for display only. It is not a Pi thinking level. */
@@ -1658,7 +1660,7 @@ export class AgentSession {
 
 	/** Current thinking level */
 	get thinkingLevel(): ThinkingLevel {
-		return this.agent.state.thinkingLevel;
+		return this._liveThinking()?.level ?? this.agent.state.thinkingLevel;
 	}
 
 	/** Under a virtual selection, the physical model and thinking level of the latest successful response. */
@@ -2880,7 +2882,7 @@ export class AgentSession {
 		// Apply thinking level for the new model.
 		// Per-model thinking level overrides take priority over the global default.
 		// Model persistence does not implicitly rewrite the global thinking default.
-		this.setThinkingLevel(thinkingLevel);
+		this._applyThinkingLevel(thinkingLevel);
 
 		await this._emitModelSelect(model, previousModel, "set");
 	}
@@ -2945,7 +2947,8 @@ export class AgentSession {
 		// - Per-model thinking level overrides take priority over the global default
 		// setThinkingLevel clamps to model capabilities.
 		// Model persistence does not implicitly rewrite the global thinking default.
-		this.setThinkingLevel(thinkingLevel);
+		if (next.thinkingLevel !== undefined) this.setThinkingLevel(thinkingLevel);
+		else this._applyThinkingLevel(thinkingLevel);
 
 		await this._emitModelSelect(next.model, currentModel, "cycle");
 
@@ -2973,7 +2976,7 @@ export class AgentSession {
 
 		// Apply thinking level for the new model.
 		// Model persistence does not implicitly rewrite the global thinking default.
-		this.setThinkingLevel(thinkingLevel);
+		this._applyThinkingLevel(thinkingLevel);
 
 		await this._emitModelSelect(nextModel, currentModel, "cycle");
 
@@ -2991,6 +2994,14 @@ export class AgentSession {
 	 * Persists the requested level to global defaults only when options.persist is true.
 	 */
 	setThinkingLevel(level: ThinkingLevel, options: ModelMutationOptions = {}): void {
+		// An explicit re-selection can replace a rejected choice even when the clamped value hasn't changed.
+		const model = this.model;
+		if (model && isVirtualModel(model))
+			this._modelRuntime.virtualThinkingFor(model)?.selectThinking?.(this.sessionManager, level);
+		this._applyThinkingLevel(level, options);
+	}
+
+	private _applyThinkingLevel(level: ThinkingLevel, options: ModelMutationOptions = {}): void {
 		const availableLevels = this.getAvailableThinkingLevels();
 		const effectiveLevel = availableLevels.includes(level) ? level : this._clampThinkingLevel(level, availableLevels);
 
