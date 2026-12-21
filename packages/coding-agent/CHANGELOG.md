@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added the `roger-id32.ts` example extension. `/roger-id32` demonstrates signed local attachment and reconnection without reading Roger's keys or starting a model session
 - Added the `markdown.showLinkUrls` setting ("Show link URLs" in `/settings`) to print link targets next to clickable links
 - Added `ModelRuntime.dispose()`, which stops a model runtime's catalog refreshes and auth resolution and resolves when its credential writes in progress have finished. `AgentSessionRuntime` calls it on a model runtime that a session replacement retires; a factory that gives every session the same model runtime keeps it usable, and must not return a retired one again ([#11692](https://github.com/earendil-works/pi/issues/11692))
 - Added decision and image models to `models.json`: entries declare them with `"type": "classifier"` or `"type": "image"` and their own `api`, on any provider. Every built-in decision and image API serves providers without an implementation of their own, as the chat APIs do; a provider's own implementation still wins. An entry on a built-in API of another model type is rejected instead of becoming a broken model. Older pi versions ignore `type` and add such an entry as a chat model ([#12140](https://github.com/earendil-works/pi/issues/12140))
