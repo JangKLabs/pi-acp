@@ -74,6 +74,7 @@ const META_WONDER_COST: ModelCost = { input: 4, output: 20, cacheRead: 0.2, cach
 const META_CONTRIBUTOR_COST: ModelCost = { input: 0.1, output: 0.2, cacheRead: 0.002, cacheWrite: 0 };
 
 const EXTRA_META_MODELS: ReadonlyArray<{ id: string; name: string; cost: ModelCost }> = [
+	{ id: "muse-spark-1.3-contributor", name: "Muse Spark 1.3 Contributor", cost: META_CONTRIBUTOR_COST },
 	{ id: "muse-wonder-1.0-contributor", name: "Muse Wonder Contributor", cost: META_CONTRIBUTOR_COST },
 	{ id: "muse-wonder-full-1.0", name: "Muse Wonder Full", cost: META_WONDER_COST },
 	{ id: "muse-wonder-full-1.0-contributor", name: "Muse Wonder Full Contributor", cost: META_CONTRIBUTOR_COST },

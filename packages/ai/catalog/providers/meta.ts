@@ -19,6 +19,20 @@ const FULL_EFFORT_MAP: ThinkingLevelMap = {
 };
 const EXTRA_MODELS: Model<"openai-responses">[] = [
 	{
+		id: "muse-spark-1.3-contributor",
+		name: "Muse Spark 1.3 Contributor",
+		api: "openai-responses",
+		provider: "meta",
+		baseUrl: BASE_URL,
+		compat: { ...META_RESPONSES_COMPAT },
+		reasoning: true,
+		thinkingLevelMap: { ...FULL_EFFORT_MAP },
+		input: ["text", "image"],
+		cost: { input: 0.1, output: 0.2, cacheRead: 0.002, cacheWrite: 0 },
+		contextWindow: 1007997,
+		maxTokens: 128000,
+	},
+	{
 		id: "muse-wonder-1.0-contributor",
 		name: "Muse Wonder Contributor",
 		api: "openai-responses",
