@@ -31,8 +31,9 @@ export default function acp(pi: ExtensionAPI): void {
 		(ctx) => endpoints.get(ctx.sessionManager),
 		async (ctx) => {
 			const live = endpoints.get(ctx.sessionManager);
-			if ((!live || live.connection.disconnected) && ctx.isIdle() && !ctx.hasPendingMessages()) {
-				await selectedRoutes.get(ctx.sessionManager)?.(ctx);
+			const model = ctx.model;
+			if (model && (!live || live.connection.disconnected) && ctx.isIdle() && !ctx.hasPendingMessages()) {
+				await selectedRoutes.get(ctx.sessionManager)?.get(`${model.provider}/${model.id}`)?.(ctx);
 			}
 		},
 	);
@@ -133,8 +134,11 @@ interface LiveEndpoint {
 // The same session manager is passed to both built-in ACP registration paths (env and Roger).
 const summaries = new WeakMap<ReadonlySessionManager, Promise<void>>();
 const endpoints = new WeakMap<ReadonlySessionManager, LiveEndpoint>();
-// Restored and prompt-start routes can be inspected without submitting a first user turn.
-const selectedRoutes = new WeakMap<ReadonlySessionManager, (ctx: ExtensionContext) => Promise<void>>();
+// A picker refresh can replace a registration without a model_select event.
+// Resolve by ID in the selecting extension's current registrations, not a stale closure.
+type Routes = Map<string, (ctx: ExtensionContext) => Promise<void>>;
+const registrations = new WeakMap<ExtensionAPI, Routes>();
+const selectedRoutes = new WeakMap<ReadonlySessionManager, Routes>();
 const navigated = new WeakSet<ReadonlySessionManager>();
 
 /** Thinking levels the catalogue advertised, kept only when Pi knows them. */
@@ -324,9 +328,14 @@ export function registerAgent(
 		await live.connection.selectModel(launch.modelId, signal);
 		live.active = { provider: family.provider, model: id, config, levels };
 	}
-	let registered = true;
+	const routes = registrations.get(pi) ?? new Map<string, typeof connectSelected>();
+	const routeId = `${family.provider}/${id}`;
+	if (family.connect === acpV2.connect) {
+		registrations.set(pi, routes);
+		routes.set(routeId, connectSelected);
+	}
 	async function connectSelected(ctx: ExtensionContext) {
-		if (!registered || ctx.model?.provider !== family.provider || ctx.model.id !== id) return;
+		if (ctx.model?.provider !== family.provider || ctx.model.id !== id) return;
 		const live = await open(ctx);
 		try {
 			await select(live);
@@ -338,11 +347,11 @@ export function registerAgent(
 	}
 	const offStart = pi.on("session_start", (_event, ctx) => {
 		if (family.connect === acpV2.connect && ctx.model?.provider === family.provider && ctx.model.id === id)
-			selectedRoutes.set(ctx.sessionManager, connectSelected);
+			selectedRoutes.set(ctx.sessionManager, routes);
 	});
 	const offSelect = pi.on("model_select", async ({ model, source }, ctx) => {
 		if (model.provider !== family.provider || model.id !== id) return;
-		if (family.connect === acpV2.connect) selectedRoutes.set(ctx.sessionManager, connectSelected);
+		if (family.connect === acpV2.connect) selectedRoutes.set(ctx.sessionManager, routes);
 		if (source === "restore" || (launch.start !== "select" && !endpoints.has(ctx.sessionManager))) return;
 		await connectSelected(ctx);
 	});
@@ -534,7 +543,7 @@ export function registerAgent(
 		},
 	});
 	return () => {
-		registered = false;
+		if (routes.get(routeId) === connectSelected) routes.delete(routeId);
 		offStart();
 		offSelect();
 		pi.unregisterVirtualModel(family.provider, id);

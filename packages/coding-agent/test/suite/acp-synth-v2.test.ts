@@ -460,7 +460,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 					uiContext: createTestUiContext({ notify: (text) => notices.push(text) }),
 				});
 				await session.modelRuntime.refreshPickerModels(new AbortController().signal);
-				const route = session.modelRuntime.getModel("ACPx", "guest/default");
+				const route = session.modelRuntime.getModel("ACPx", "@agent/guest");
 				expect(route).toMatchObject({ name: "Agent default" });
 				// A stale fallback must not select a real model called "default" when setup gains choices.
 				if (online) writeFileSync(join(dir, "online"), "1");
@@ -474,6 +474,20 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 				expect(methods).not.toContain("session/set_config_option");
 				expect(methods).not.toContain("session/set_model");
 				expect(methods).not.toContain("session/prompt");
+				if (!online) return;
+
+				// Refresh alone keeps the selected route. An explicit literal pick is a different selection.
+				const runtime = session.modelRuntime;
+				await runtime.refreshPickerModels(new AbortController().signal);
+				expect(runtime.isExplicitOnly(runtime.getModel("ACPx", "@agent/guest")!)).toBe(true);
+				await session.prompt("/acpx-options");
+				expect(notices.at(-1)).toContain("model: fixture");
+				expect(trace().some((frame) => frame.method === "session/set_config_option")).toBe(false);
+				await session.setModel(runtime.getModel("ACPx", "guest/default")!);
+				await session.prompt("/acpx-options");
+				expect(notices.at(-1)).toContain("model: default");
+				expect(trace().filter((frame) => frame.method === "session/set_config_option")).toHaveLength(1);
+				expect(session.messages).toEqual([]);
 			} finally {
 				await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 				h.cleanup();

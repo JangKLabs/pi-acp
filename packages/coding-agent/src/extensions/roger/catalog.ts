@@ -12,10 +12,11 @@ const text = z
 	.min(1)
 	.max(256)
 	.regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const targetId = z.string().regex(/^[\w.-]+$/);
 const row = z
 	.object({
 		key: z.string(),
-		target: z.string().regex(/^[\w.-]+$/),
+		target: targetId,
 		harness: text,
 		harness_label: text,
 		acp_version: z.union([z.literal(1), z.literal(2)]),
@@ -30,7 +31,11 @@ const row = z
 		const id = `${r.target}/${r.model_id}`;
 		return r.key === id || r.key === `acpx/${id}`;
 	});
-const listing = z.object({ version: z.literal(1), models: z.array(row) });
+const listing = z.object({
+	version: z.literal(1),
+	models: z.array(row),
+	restore_agent_defaults: z.array(targetId).default([]),
+});
 
 /** Register catalog and discovered models under ACPx (keeping `acpx` explicitOnly for saved/CLI compatibility). */
 export function registerRogerAgent(
@@ -39,8 +44,10 @@ export function registerRogerAgent(
 	launch: Parameters<typeof registerAgent>[3],
 	name: string,
 	label?: string,
+	visibility: "picker" | "restore" = "picker",
 ): () => void {
-	const remove = [registerAgent(pi, acpV2, id, launch, name, label)];
+	const family = visibility === "restore" ? { ...acpV2, explicitOnly: true } : acpV2;
+	const remove = [registerAgent(pi, family, id, launch, name, label)];
 	for (const provider of acpV2.legacyProviders ?? []) {
 		if (provider === "acpx") {
 			remove.push(registerAgent(pi, { ...acpV2, provider, explicitOnly: true }, id, launch, name, label));
@@ -68,7 +75,7 @@ export async function registerCatalog(
 			name: string;
 			label: string;
 			local: boolean;
-			agentDefault: boolean;
+			restore: boolean;
 			synthesize: boolean;
 			facts: ReturnType<typeof capabilitiesOf>;
 			remove: () => void;
@@ -87,17 +94,34 @@ export async function registerCatalog(
 		if (stopped || signal?.aborted) return;
 		// Roger is optional. Older installations may only implement connect/serve.
 		if (result.code !== 0) return;
-		let models: z.infer<typeof row>[];
+		let catalog: z.infer<typeof listing>;
 		try {
-			models = listing.parse(JSON.parse(result.stdout)).models;
+			catalog = listing.parse(JSON.parse(result.stdout));
 		} catch {
 			// A bad local catalog should not prevent explicit /discover from loading.
 			if (signal) throw new Error("Invalid ACPx catalog response");
 			return;
 		}
 		const live = new Map<string, z.infer<typeof row>>();
-		for (const model of models) {
-			const id = `${model.target}/${model.model_id}`;
+		const restoreTargets = new Set(catalog.restore_agent_defaults);
+		for (const model of catalog.models) {
+			// The reserved prefix cannot be a Roger target. A saved agent choice
+			// therefore stays distinct from a subsequent literal model named default.
+			const agentId = `@agent/${model.target}`;
+			const id = model.agent_default ? agentId : `${model.target}/${model.model_id}`;
+			if (model.transport === "local" && restoreTargets.has(model.target) && !live.has(agentId)) {
+				live.set(agentId, {
+					key: `${model.target}/default`,
+					target: model.target,
+					harness: model.harness,
+					harness_label: model.harness_label,
+					transport: "local",
+					acp_version: model.acp_version,
+					model_id: "default",
+					display_name: "Agent default",
+					agent_default: true,
+				});
+			}
 			const current = live.get(id);
 			if (
 				!current ||
@@ -118,6 +142,7 @@ export async function registerCatalog(
 			const facts = capabilitiesOf(model);
 			const local = model.transport === "local";
 			const agentDefault = model.agent_default;
+			const restore = agentDefault && restoreTargets.has(target);
 			// Roger adapts local v1 in open; remote v1 is forwarded as-is.
 			const synthesize = !local && version === 1;
 			const label = target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
@@ -127,14 +152,14 @@ export async function registerCatalog(
 				current.name === name &&
 				current.label === label &&
 				current.local === local &&
-				current.agentDefault === agentDefault &&
+				current.restore === restore &&
 				current.synthesize === synthesize &&
 				isDeepStrictEqual(current.facts, facts)
 			)
 				continue;
 			current?.remove();
 			// The peer can gain a real model called "default" between the probe and live setup.
-			const args = agentDefault ? ["acp", "open", "--agent-default", id] : ["acp", "open", id];
+			const args = agentDefault ? ["acp", "open", "--agent-default", `${target}/default`] : ["acp", "open", id];
 			const endpointArgs = ["acp", "open", target];
 			const remove = registerRogerAgent(
 				pi,
@@ -156,8 +181,9 @@ export async function registerCatalog(
 				},
 				name,
 				label,
+				restore ? "restore" : "picker",
 			);
-			registered.set(id, { name, label, local, agentDefault, synthesize, facts, remove });
+			registered.set(id, { name, label, local, restore, synthesize, facts, remove });
 		}
 	}
 

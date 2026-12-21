@@ -93,6 +93,7 @@ D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
   'acp list --json --no-probe') echo "$$ $*" >> "$D/log"; exec cat "$D/pinned" ;;
   'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;
+  'acp open --agent-default agy/default') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-session-options-agent.mjs" "$D/wire" mode-only ;;
   'acp open agy/gemini-4-neon') echo "$$ $*" >> "$D/log"; exec node "$D/loan-peer.mjs" "$D/wire" ;;
   'acp agent --synthesize -- roger acp open remote/fixture') echo "$$ $*" >> "$D/log"; exec "$PI_ACP_TEST_ROGER_SYNTH_BIN" "$@" ;;
   'acp open remote/fixture') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-synth-v1-agent.mjs" "$D" ;;
@@ -470,6 +471,43 @@ esac\n`,
 		expect(await refresh(24000)).toMatchObject({ contextWindow: 24000 });
 		expect(log().some((line) => line.includes(" open "))).toBe(false);
 	});
+	it("keeps a restored agent choice lazy and usable after a refresh adds a literal default", async () => {
+		const { session } = harness;
+		const runtime = session.modelRuntime;
+		const notices: string[] = [];
+		await session.bindExtensions({ uiContext: createTestUiContext({ notify: (text) => notices.push(text) }) });
+		const literal = { ...agy, key: "agy/default", model_id: "default", display_name: "Literal" };
+		const agent = { ...literal, agent_default: true, display_name: "Agent default" };
+		writeFileSync(join(dir, "catalog"), JSON.stringify({ version: 1, models: [agent] }));
+		await runtime.refreshPickerModels(new AbortController().signal);
+		const id = "@agent/agy";
+		const choice = runtime.getModel("ACPx", id)!;
+		expect(choice.name).toBe("Agent default");
+		const previousModel = session.model;
+		session.agent.state.model = choice;
+		await session.extensionRunner.emit({ type: "model_select", model: choice, previousModel, source: "restore" });
+		writeFileSync(
+			join(dir, "catalog"),
+			JSON.stringify({ version: 1, models: [literal], restore_agent_defaults: ["agy"] }),
+		);
+		await runtime.refreshPickerModels(new AbortController().signal);
+		expect(runtime.getModel("ACPx", "agy/default")?.name).toBe("Literal");
+		expect(runtime.getAvailableSnapshot("fallback").some((m) => m.id === id)).toBe(false);
+		const saved = await findInitialModel({
+			modelRuntime: runtime,
+			scopedModels: [],
+			isContinuing: false,
+			defaultProvider: "ACPx",
+			defaultModelId: id,
+		});
+		expect(saved.model?.id).toBe(id);
+		expect(log().some((line) => line.includes(" open "))).toBe(false);
+		await session.prompt("/acpx-options");
+		expect(notices.at(-1)).toBe("mode: default (default, review)");
+		expect(log().at(-1)).toMatch(/ open --agent-default agy\/default$/);
+		expect(session.messages).toEqual([]);
+	});
+
 	it("permits catalog fallback without launching a subprocess", async () => {
 		const modelRuntime = harness.session.modelRuntime;
 		const { provider } = harness.getModel();

@@ -181,7 +181,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			configOptions[1].currentValue = params.value;
 		} else {
 			assert.equal(params.configId, "model");
-			assert.equal(params.value, "fixture");
+			assert.equal(params.value, modeOnly ? "default" : "fixture");
 			configOptions[0].currentValue = params.value;
 			if (controls) configOptions.push({ id: "thought_level", type: "select", name: "Reasoning effort", currentValue: "low",
 				options: [{ group: "effort", name: "Effort", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] }] });
