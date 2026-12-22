@@ -343,6 +343,7 @@ export const acpV2: AcpFamily = {
 							return active.commands;
 						},
 						cancelTool: (key) => active.cancelTool(key),
+						cancellableOperations: () => active.cancellableOperations(),
 						imagePrompts,
 						selectModel: (modelId, options) => selectors.selectModel(modelId, options),
 						configure: async (options, thinkingLevel) => {
@@ -423,6 +424,14 @@ class SessionReader {
 
 	get signal(): AbortSignal {
 		return this.lifetime.signal;
+	}
+
+	cancellableOperations(): { key: string; label: string }[] {
+		if (this.stopped) return [];
+		return [
+			...(this.lastResponse?.observations.cancellableCalls() ?? []),
+			...(this.projections?.cancellableTerminals() ?? []),
+		];
 	}
 
 	async cancelTool(key: string): Promise<void> {

@@ -126,6 +126,32 @@ describe("ACP observed actions", () => {
 			await f.close();
 		}
 	});
+	it("opens a picker for the active operation when /acpx-cancel has no key", async () => {
+		const f = await fixture({ loan: true, commands: true });
+		const select = vi.fn(async (_title: string, rows: string[]) => rows[0]);
+		try {
+			await f.select({ select });
+			const { session } = f.harness;
+			const prompt = session.prompt("control");
+			await vi.waitFor(() =>
+				expect(f.harness.eventsOfType("tool_execution_start")[0]?.observation?.cancellable).toBe(true),
+			);
+			await session.prompt("/acpx-cancel");
+			await prompt;
+			expect(select).toHaveBeenCalledWith(
+				"Cancel ACP tool call or terminal",
+				[expect.stringContaining("write")],
+				undefined,
+			);
+			expect(f.readWire().filter((e) => e.cancelTool)).toEqual([
+				{ cancelTool: { sessionId: "loan-fixture", toolCallId: "active" } },
+			]);
+			expect(f.readWire().filter((e) => e.cancel)).toEqual([]);
+		} finally {
+			await f.harness.session.abort();
+			await f.close();
+		}
+	});
 	it("does not dispatch a same-name donor action; streams snapshots and accounts by receipt", async () => {
 		const f = await fixture({ loan: true, persist: true });
 		try {

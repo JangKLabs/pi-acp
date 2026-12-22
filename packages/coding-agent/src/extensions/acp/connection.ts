@@ -128,6 +128,7 @@ interface AcpSession {
 	readonly donorCaps?: DonorCaps;
 	steer?(text: string, record: () => Promise<void>): Promise<void>;
 	cancelTool?(key: string): Promise<void>;
+	cancellableOperations?(): { key: string; label: string }[];
 	forkSession?(cwd: string, options: SendRequestOptions): Promise<{ sessionId: string }>;
 	setDonorTitle?(title: string, options: SendRequestOptions): Promise<string | undefined>;
 	selectModel(id: string, options: SendRequestOptions): Promise<void>;
