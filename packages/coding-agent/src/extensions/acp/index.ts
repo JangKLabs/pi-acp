@@ -46,23 +46,12 @@ export default function acp(pi: ExtensionAPI): void {
 		},
 	);
 	const cancel = {
-		description: "Cancel a currently cancellable ACP tool call or terminal, or choose one interactively",
+		description: "Cancel a currently cancellable ACP tool call or terminal by its displayed ID",
 		handler: async (args, ctx) => {
 			const live = endpoints.get(ctx.sessionManager);
 			const session = live && !live.connection.disconnected ? await live.connection.ready : undefined;
 			if (!session?.cancelTool) throw new Error("No cancellable ACP session");
-			let key = args.trim();
-			if (!key) {
-				const operations = session.cancellableOperations?.() ?? [];
-				if (!operations.length) throw new Error("No cancellable ACP tool calls or terminals");
-				const rows = operations.map(({ label }) => replaceControlCharacters(label));
-				const selected = await ctx.ui.select("Cancel ACP tool call or terminal", rows);
-				if (selected === undefined) return;
-				const index = rows.indexOf(selected);
-				if (index < 0 || index !== rows.lastIndexOf(selected)) return;
-				key = operations[index].key;
-			}
-			await session.cancelTool(key);
+			await session.cancelTool(args.trim());
 		},
 	} satisfies Parameters<ExtensionAPI["registerCommand"]>[1];
 	pi.registerCommand("acpx-cancel", cancel);

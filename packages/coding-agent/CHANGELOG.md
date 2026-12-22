@@ -4,7 +4,6 @@
 
 ### Added
 
-- Bare `/acpx-cancel` now opens a picker of active cancellable ACP tool calls and terminals; `/acpx-cancel <key>` still cancels the selected row directly without aborting the turn
 - Added `/acpx-sessions` to list and preview read-only ACPx donor session transcripts (with distinct user, thought and agent blocks) on an unmanaged ephemeral connection without closing or claiming the session, `/acpx-fork` to branch natively via `session/fork` when advertised or fall back to a labelled local fork, and outbound `session/set_title` synchronization on `/name` and RPC `set_session_name`
 - On opted-in Roger models, `/acpx-options` shows when one text instruction can steer the running turn. Pi records a confirmed instruction before the assistant reply and does not resend it after a restart. Follow-ups and sessions with tool loans stay queued
 - `/acpx-options` shows the live agent's model, mode and reasoning choices. Use `/acpx-options mode` or `/acpx-options thought_level` to pick a value. `/acpx-command` lists guest commands and drafts a selection; `/acpx-command compact` sends `/compact` to the guest rather than compacting Pi's own session

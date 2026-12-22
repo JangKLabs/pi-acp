@@ -153,12 +153,6 @@ export class SessionProjections {
 		return this.terminals.get(id)?.cancellable === true;
 	}
 
-	cancellableTerminals(): { key: string; label: string }[] {
-		return [...this.terminals]
-			.filter(([, terminal]) => terminal.cancellable)
-			.map(([key, terminal]) => ({ key, label: [terminal.command || "terminal", key].join(" · ") }));
-	}
-
 	stop(): void {
 		for (const widget of this.widgets) this.ui?.setWidget(widget, undefined);
 		this.widgets.clear();
