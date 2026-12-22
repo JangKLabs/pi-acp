@@ -98,4 +98,15 @@ export class Observations {
 	cancellable(key: string): string | undefined {
 		for (const tool of this.calls.values()) if (tool.key === key && tool.cancellable) return tool.id;
 	}
+
+	cancellableCalls(): { key: string; label: string }[] {
+		return [...this.calls.values()]
+			.filter((tool) => tool.cancellable)
+			.map((tool) => ({
+				key: tool.key,
+				label: [tool.title || tool.name || tool.kind || "tool call", tool.status, tool.key]
+					.filter(Boolean)
+					.join(" · "),
+			}));
+	}
 }
