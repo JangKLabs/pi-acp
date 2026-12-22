@@ -40,7 +40,7 @@ export const acpV2: AcpFamily = {
 	envAliases: ["PI_ACP_V2_AGENTS", "PI_ACP_X_AGENTS"],
 	legacyProviders: ["acp", "acpx"],
 	allowLoan: true,
-	connect(stream, elicitation, loan, nativePermissions) {
+	connect(stream, elicitation, loan, nativePermissions, toolPolicy) {
 		let primary: string | undefined;
 		let initialized: InitializeResponse | undefined;
 		let summary: SessionReader | undefined;
@@ -121,7 +121,7 @@ export const acpV2: AcpFamily = {
 					info: { name: "pi", version: VERSION },
 					capabilities: {
 						...elicitation?.capabilities,
-						_meta: { [STEERING]: STEERING_VERSION },
+						_meta: { [STEERING]: STEERING_VERSION, ...(toolPolicy && { "roger.toolPolicy": toolPolicy }) },
 					},
 				},
 				options,

@@ -28,9 +28,10 @@ let sessionId, server, active, formCap;
 const reverse = new Map();
 let nextId = 0;
 
-function ask(form) {
+function ask(form, unexpected = false) {
 	// A v1 peer needs its own capability spelling even when the first offer is v2.
-	assert.ok(formCap?.form);
+	if (unexpected) assert.equal(formCap, undefined);
+	else assert.ok(formCap?.form);
 	const id = `question-${++nextId}`;
 	const pending = Promise.withResolvers();
 	reverse.set(id, pending);
@@ -115,8 +116,8 @@ async function prompt(text) {
 		return;
 	}
 	if (text === "hold") { chunk("waiting"); return; }
-	if (text === "form" || text === "cancel form") {
-		const reply = await ask({ mode: "form", message: "Choose seats", requestedSchema: schema });
+	if (text === "form" || text === "cancel form" || text === "unexpected form") {
+		const reply = await ask({ mode: "form", message: "Choose seats", requestedSchema: schema }, text === "unexpected form");
 		trace({ formReply: reply });
 		if (text === "cancel form") {
 			assert.equal(reply.action, "cancel");

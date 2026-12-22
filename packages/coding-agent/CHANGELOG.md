@@ -4,6 +4,7 @@
 
 ### Added
 
+- Local Roger catalog sessions answer tool permission requests without a Pi prompt. Roger selects allow-once by default; set `"toolPolicy": {"agy": {"deny": ["bash"]}}` in `roger.json` to reject an exact guest tool name. This applies to permission requests, not tools the guest executes without asking. Session questions appear in chat instead of blocking on a form.
 - Bare `/acpx-cancel` now opens a picker of active cancellable ACP tool calls and terminals; `/acpx-cancel <key>` still cancels the selected row directly without aborting the turn
 - Added `/acpx-sessions` to list and preview read-only ACPx donor session transcripts (with distinct user, thought and agent blocks) on an unmanaged ephemeral connection without closing or claiming the session, `/acpx-fork` to branch natively via `session/fork` when advertised or fall back to a labelled local fork, and outbound `session/set_title` synchronization on `/name` and RPC `set_session_name`
 - On opted-in Roger models, `/acpx-options` shows when one text instruction can steer the running turn. Pi records a confirmed instruction before the assistant reply and does not resend it after a restart. Follow-ups and sessions with tool loans stay queued

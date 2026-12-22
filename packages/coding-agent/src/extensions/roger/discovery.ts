@@ -68,6 +68,8 @@ const settings = z.strictObject({
 	piTools: routeOverrides(z.array(z.string().min(1))),
 	/** Exact guest-native tool names configured for review. */
 	piNativePermissions: routeOverrides(z.array(z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/))),
+	/** Predeclared guest tool bans for local Roger opens, keyed by target. */
+	toolPolicy: routeOverrides(z.strictObject({ deny: z.array(z.string().trim().min(1)) })),
 	/** Explicit session controls by target. */
 	sessionOptions: routeOverrides(sessionOptions),
 	/** Tools lent to a Roger route that names no piTools of its own. */

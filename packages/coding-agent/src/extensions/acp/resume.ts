@@ -42,6 +42,7 @@ export function routeKey(family: AcpFamily, id: string, launch: Launch): string 
 		launch.mcpOverAcp ?? [],
 		...((launch.piTools ?? launch.defaultPiTools) ? [launch.piTools ?? launch.defaultPiTools ?? []] : []),
 		...(launch.piNativePermissions?.length ? [["piNativePermissions"], launch.piNativePermissions] : []),
+		...(launch.toolPolicy?.deny.length ? [["toolPolicy"], launch.toolPolicy.deny] : []),
 		...(sessionOptions ? [["sessionOptions"], sessionOptions] : []),
 	]) {
 		digest.update(`${group.length}:`);

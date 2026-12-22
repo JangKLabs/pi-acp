@@ -98,10 +98,16 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 			.map((line) => JSON.parse(line));
 	}
 
+	// Form callbacks belong to the raw relay, not Roger's catalog policy.
+	function relayArgs() {
+		return ["acpx", "agent", "--synthesize", "--", process.execPath, peer, dir];
+	}
+
 	async function raw(
+		args: string[],
 		form: (request: CreateElicitationRequest, signal: AbortSignal) => Promise<CreateElicitationResponse>,
 	) {
-		const child = spawn(binary!, launchArgs(acpV2), { stdio: ["pipe", "pipe", "pipe"] });
+		const child = spawn(binary!, args, { stdio: ["pipe", "pipe", "pipe"] });
 		let diagnostic = "";
 		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
 			diagnostic += chunk;
@@ -167,10 +173,37 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 		}
 	}
 
+	it("catalog open converts an unexpected form to visible choices without a UI round trip", async () => {
+		let asked = false;
+		const acp = await raw(launchArgs(acpV2), async () => {
+			asked = true;
+			return { action: "decline" };
+		});
+		try {
+			await acp.prompt("unexpected form", "nonmodal");
+			await vi.waitFor(() => expect(acp.frames.at(-1)).toMatchObject({ state: "idle", stopReason: "end_turn" }));
+			expect(asked).toBe(false);
+			expect(acp.frames.filter(SessionUpdate.isStateUpdate).map((s) => s.state)).toEqual(["running", "idle"]);
+			expect(acp.frames).toContainEqual(
+				expect.objectContaining({
+					sessionUpdate: "agent_message_chunk",
+					content: { type: "text", text: expect.stringMatching(/Choose seats[\s\S]*window[\s\S]*aisle/) },
+				}),
+			);
+			expect(
+				trace()
+					.filter((frame) => frame.formReply)
+					.map((frame) => frame.formReply),
+			).toEqual([{ action: "cancel" }]);
+		} finally {
+			await acp.close();
+		}
+	});
+
 	it("correlates the receipt, blocked form, idle and keyed duplicates with one native insertion", async () => {
 		const entered = Promise.withResolvers<CreateElicitationRequest>();
 		const release = Promise.withResolvers<CreateElicitationResponse>();
-		const acp = await raw((params) => {
+		const acp = await raw(relayArgs(), (params) => {
 			entered.resolve(params);
 			return release.promise;
 		});
@@ -217,7 +250,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 
 	it("cancels the matching reverse form and takes the native cancelled idle", async () => {
 		const pending = Promise.withResolvers<AbortSignal>();
-		const acp = await raw(async (_form, signal) => {
+		const acp = await raw(relayArgs(), async (_form, signal) => {
 			const cancelled = Promise.withResolvers<CreateElicitationResponse>();
 			signal.addEventListener("abort", () => cancelled.resolve({ action: "cancel" }), { once: true });
 			pending.resolve(signal);
@@ -240,7 +273,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 	});
 
 	it("does not treat a same-session usage snapshot as insertion before a native rejection", async () => {
-		const acp = await raw(async () => ({ action: "cancel" }));
+		const acp = await raw(launchArgs(acpV2), async () => ({ action: "cancel" }));
 		try {
 			await expect(acp.prompt("invalid", "unused")).rejects.toMatchObject({ code: -32602 });
 			expect(acp.frames).toContainEqual({ sessionUpdate: "usage_update", used: 12, size: 1000 });
@@ -280,7 +313,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 						(pi) => {
 							registerAgent(pi, family, "synth", {
 								command: binary!,
-								args: launchArgs(family),
+								args: family === acpV1 ? launchArgs(family) : relayArgs(),
 								modelId: "fixture",
 								cwd: dir,
 								mcpOverAcp: ["checks"],

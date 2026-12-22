@@ -46,6 +46,8 @@ export interface Launch {
 	piTools?: string[];
 	/** Exact native guest tool names whose requests Pi can review on direct local ACP2. */
 	piNativePermissions?: string[];
+	/** Consumed during Roger initialization, not an interactive reviewer. */
+	toolPolicy?: { deny: string[] };
 	/** Explicit session controls for a direct local ACP2 target. */
 	sessionOptions?: AcpSessionOptions;
 	/** What the catalogue says this model accepts; the live session remains the authority for setup. */
@@ -77,6 +79,7 @@ export interface AcpFamily {
 		elicitation?: AcpElicitation,
 		loan?: PiToolLoan,
 		nativePermissions?: AcpNativePermissions,
+		toolPolicy?: Launch["toolPolicy"],
 	): AcpClient;
 }
 
@@ -156,7 +159,13 @@ function connect(
 	// no encoding set, stdout emits Buffer (Uint8Array) chunks.
 	const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
 	const stream = ndJsonStream(Writable.toWeb(child.stdin), input);
-	const client = family.connect(elicitation?.track(stream) ?? stream, elicitation, loan, nativePermissions);
+	const client = family.connect(
+		elicitation?.track(stream) ?? stream,
+		elicitation,
+		loan,
+		nativePermissions,
+		launch.toolPolicy,
+	);
 	child.on("error", (error) => client.close(error));
 	child.stdin.on("error", (error) => client.close(error));
 

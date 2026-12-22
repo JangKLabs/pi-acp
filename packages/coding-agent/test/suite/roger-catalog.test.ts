@@ -87,7 +87,14 @@ describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 				'"gemini-4-neon"',
 			),
 		);
-		writeFileSync(join(dir, "roger.json"), JSON.stringify({ piTools: { "acp1/agy": [] }, defaultPiTools: ["read"] }));
+		writeFileSync(
+			join(dir, "roger.json"),
+			JSON.stringify({
+				piTools: { "acp1/agy": [] },
+				defaultPiTools: ["read"],
+				toolPolicy: { agy: { deny: ["bash"] } },
+			}),
+		);
 		registered = new Map();
 		writeFileSync(join(dir, "pinned"), JSON.stringify({ version: 1, models: [agy, ...refused] }));
 		writeFileSync(join(dir, "catalog"), JSON.stringify({ version: 1, models: [agy, muse, muse2, ...refused] }));
@@ -228,7 +235,9 @@ esac\n`,
 		);
 		await session.setModel(modelRuntime.getModel("ACPx", "codex/gpt-6.3-astra")!);
 		expect(log().at(-1)).toMatch(/ open codex\/gpt-6\.3-astra$/);
-		expect(readFileSync(join(dir, "wire"), "utf8")).toContain('"setup":true,"loan":true');
+		const wire = readFileSync(join(dir, "wire"), "utf8");
+		expect(wire).toContain('"setup":true,"loan":true');
+		expect(wire).not.toContain('"policy"');
 	});
 
 	it("prefers the bare catalog row and registers only ACPx", async () => {
@@ -277,7 +286,9 @@ esac\n`,
 		await session.setModel(modelRuntime.getModel("ACPx", id)!);
 		expect(log().at(-1)).toMatch(/ open agy\/gemini-4-neon$/);
 		// The per-target override disables the default loan on this connection.
-		expect(readFileSync(join(dir, "wire"), "utf8")).toContain('"setup":true,"loan":false');
+		const wire = readFileSync(join(dir, "wire"), "utf8");
+		expect(wire).toContain('"setup":true,"loan":false');
+		expect(wire).toContain('"policy":{"deny":["bash"]}');
 	});
 
 	it.skipIf(!process.env.PI_ACP_TEST_ROGER_SYNTH_BIN)(

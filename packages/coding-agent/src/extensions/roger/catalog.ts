@@ -201,7 +201,14 @@ export async function registerCatalog(
 	pi: ExtensionAPI,
 	config: Pick<
 		RogerSettings,
-		"cwd" | "mcp" | "mcpOverAcp" | "piTools" | "piNativePermissions" | "sessionOptions" | "defaultPiTools"
+		| "cwd"
+		| "mcp"
+		| "mcpOverAcp"
+		| "piTools"
+		| "piNativePermissions"
+		| "toolPolicy"
+		| "sessionOptions"
+		| "defaultPiTools"
 	>,
 	cliRoute?: string,
 	runtime?: CatalogRuntime,
@@ -425,6 +432,7 @@ export async function registerCatalog(
 					piTools: managed ? [] : config.piTools?.[target],
 					defaultPiTools: config.defaultPiTools,
 					piNativePermissions: config.piNativePermissions?.[target],
+					toolPolicy: local ? config.toolPolicy?.[target] : undefined,
 					sessionOptions: config.sessionOptions?.[target],
 					capabilities: facts,
 					catalogModel: agentDefault
