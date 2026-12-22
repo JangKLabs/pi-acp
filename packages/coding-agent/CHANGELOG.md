@@ -19,6 +19,7 @@
 
 ### Changed
 
+- Pi offers ACPv2 even on explicit `acp-v1` routes. Those routes still expect the peer to select v1. A peer that rejects the v2 offer no longer gets a v1 retry from Roger.
 - ACPx uses Pi’s provider catalog across the picker as well as exact CLI routes, matching donor aliases, prefixes and contributor variants while avoiding disposable discovery sessions for known harnesses. Refreshed store metadata overrides stale discovery snapshots, and real `roger acp open` sessions warm the catalog cache. Pi rejects unavailable catalog levels at selection without turning discovery snapshots into permanent restrictions, then checks live controls before dispatch
 - ACP virtual models launch through `roger acp` instead of `roger-acp`
 - ACPx now tries to open a text session when a v2 agent omits `capabilities.session`. Optional tools and extra directories still require advertised support

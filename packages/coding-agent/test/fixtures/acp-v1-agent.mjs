@@ -19,7 +19,7 @@ const finish = (stopReason) => send({ id: pending, result: { stopReason } });
 for await (const line of createInterface({ input: process.stdin })) {
 	const { id, method, params, result } = JSON.parse(line);
 	if (method === "initialize") {
-		if (params.protocolVersion !== 1 || !params.clientInfo || !params.clientCapabilities) throw new Error("Expected v1");
+		if (params.protocolVersion !== 2 || !params.info || !params.capabilities || !params.clientInfo || !params.clientCapabilities) throw new Error("Expected v2 offer with legacy aliases");
 		send({ id, result: { protocolVersion: process.argv[3] === "mismatch" ? 2 : 1, agentCapabilities: {} } });
 	} else if (method === "session/new") {
 		if (!params.cwd || params.mcpServers.length !== 0) throw new Error("Unexpected session");

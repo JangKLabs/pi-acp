@@ -1,4 +1,5 @@
 /** ACPv1: stream notifications until the prompt reply completes the turn. */
+import { PROTOCOL_VERSION as OFFER_VERSION } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import {
 	client,
 	type InitializeRequest,
@@ -49,10 +50,14 @@ export const acpV1: AcpFamily = {
 			close: (error) => connection.close(error),
 			async start(target, options) {
 				const { cwd, resumeId } = target;
+				// This route accepts a v1 selection, not a v1 offer.
+				const info = { name: "pi", version: VERSION };
+				const capabilities = elicitation?.capabilities ?? {};
+				const offer = { protocolVersion: OFFER_VERSION, info, capabilities };
 				const initialize: InitializeRequest = {
-					protocolVersion: PROTOCOL_VERSION,
-					clientInfo: { name: "pi", version: VERSION },
-					clientCapabilities: elicitation?.capabilities ?? {},
+					...offer,
+					clientInfo: info,
+					clientCapabilities: capabilities,
 				};
 				let sessionId: string | undefined;
 				initialized ??= await agent.request<"initialize">("initialize", initialize, options);

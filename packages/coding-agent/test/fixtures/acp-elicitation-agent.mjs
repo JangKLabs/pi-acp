@@ -31,7 +31,8 @@ if (process.argv[2]) writeFileSync(process.argv[2], String(process.pid));
 for await (const line of createInterface({ input: process.stdin })) {
 	const { id, method, params, result, error } = JSON.parse(line);
 	if (method === "initialize") {
-		v1 = params.protocolVersion === 1;
+		if (params.protocolVersion !== 2) throw new Error("Expected v2 offer");
+		v1 = "clientCapabilities" in params;
 		advertised = (v1 ? params.clientCapabilities : params.capabilities)?.elicitation ?? null;
 		send({ id, result: v1 ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { close: {} } } }
 			: { protocolVersion: 2, info: { name: "controlled-peer", version: "1" }, capabilities: { session: {} } } });

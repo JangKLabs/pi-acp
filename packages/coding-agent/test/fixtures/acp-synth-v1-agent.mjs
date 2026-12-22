@@ -148,7 +148,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 	if (method) trace({ method, sessionId: params?.sessionId, protocol: params?.protocolVersion, key: params?.idempotencyKey, input: params?.prompt?.[0]?.text });
 	if (method === "initialize") {
 		// Roger offers v2 first; a v1 agent answers with the version it speaks, as Kimi and Agy do.
-		assert.ok(params.protocolVersion === 1 || params.protocolVersion === 2);
+		assert.equal(params.protocolVersion, 2);
 		formCap = params.clientCapabilities?.elicitation;
 		trace({ formCap });
 		// Matching the existing qualified signature exercises the same HTTP bridge as agy.

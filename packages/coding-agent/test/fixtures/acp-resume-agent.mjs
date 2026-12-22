@@ -23,7 +23,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 	const { id, method, params, result } = JSON.parse(line);
 	if (method) appendFileSync(join(dir, "wire"), `${JSON.stringify({ method, params })}\n`);
 	if (method === "initialize") {
-		v1 = params.protocolVersion === 1;
+		if (params.protocolVersion !== 2) throw new Error("Expected v2 offer");
+		v1 = "clientCapabilities" in params;
 		model[v1 ? "id" : "configId"] = "engine";
 		const lifecycle = mode === "legacy" ? {} : { resume: {}, close: {} };
 		send({

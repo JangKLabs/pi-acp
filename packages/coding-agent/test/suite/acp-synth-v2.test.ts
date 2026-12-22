@@ -361,9 +361,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 				expect(getAssistantTexts(pi).at(-1)).toBe("echo:follow-up");
 				const native = trace();
 				// The peer selects v1 on the first offer. It needs the legacy capability spelling on that offer.
-				expect(native.filter((frame) => frame.method === "initialize").map((frame) => frame.protocol)).toEqual([
-					family === acpV1 ? 1 : 2,
-				]);
+				expect(native.filter((frame) => frame.method === "initialize").map((frame) => frame.protocol)).toEqual([2]);
 				expect(native.filter((frame) => frame.formCap).map((frame) => frame.formCap)).toEqual([
 					family === acpV1 ? { form: {} } : { form: {}, url: {} },
 				]);

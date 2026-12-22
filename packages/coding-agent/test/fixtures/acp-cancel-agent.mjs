@@ -36,7 +36,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 			send({ id, error: cancelError });
 			continue;
 		}
-		v1 = params.protocolVersion === 1;
+		if (params.protocolVersion !== 2) throw new Error("Expected v2 offer");
+		v1 = "clientCapabilities" in params;
 		const session = steering ? { _meta: { [marker]: "messageId/1" } } : {};
 		send({ id, result: v1
 			? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } }
