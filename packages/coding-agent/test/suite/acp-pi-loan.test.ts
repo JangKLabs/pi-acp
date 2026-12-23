@@ -153,7 +153,6 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 
 	it.each([
 		{ input: "remote-cancel", sessionCancels: 0, localAbort: false },
-		{ input: "reverse-cancel", sessionCancels: 1, localAbort: false },
 		{ input: "cancel-withdraw", sessionCancels: 1, localAbort: true },
 	])("settles a parked write once on $input and reuses the session", async ({ input, sessionCancels, localAbort }) => {
 		const f = await fixture({ loan: true });
@@ -285,6 +284,41 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			expect(f.readWire()).toContainEqual({ nativeCancelled: "cancelled" });
 			expect(select).toHaveBeenCalledTimes(hasUI ? 1 : 0);
 		} finally {
+			await f.close();
+		}
+	});
+
+	it("stops only the one lent call that the donor gives up on, says so, and goes on with the work", async () => {
+		const f = await fixture({ loan: true });
+		const { session } = f.harness;
+		let prompt: Promise<void> | undefined;
+		try {
+			await f.select();
+			prompt = session.prompt("reverse-cancel");
+			await f.entered;
+			writeFileSync(join(f.dir, "cancel-parked-call"), "");
+			// The donor is answered at once, not when the tool has ended.
+			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ remoteCancelReply: -32800 }));
+			expect(existsSync(join(f.dir, "next.txt"))).toBe(false);
+			f.releasePolicy();
+			await prompt;
+			const wire = f.readWire();
+			expect(wire.filter((entry) => entry.cancel)).toEqual([]);
+			expect(wire.filter((entry) => "remoteCancelReply" in entry)).toHaveLength(1);
+			expect(wire).toContainEqual({ afterGivingUp: expect.objectContaining({ isError: false }) });
+			expect(existsSync(join(f.dir, "reverse-cancel.txt"))).toBe(false);
+			expect(readFileSync(join(f.dir, "next.txt"), "utf8")).toBe("from Pi");
+			const results = session.messages.filter((m) => m.role === "toolResult");
+			expect(results.map((m) => m.isError)).toEqual([true, true, false]);
+			expect(JSON.stringify(results[1].content)).toMatch(
+				/The agent stopped waiting for this call after \d+ s\. It was stopped/,
+			);
+			expect(session.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
+			expect(getAssistantTexts(f.harness).filter(Boolean)).toEqual(["went on"]);
+		} finally {
+			f.releasePolicy();
+			await session.abort();
+			await prompt;
 			await f.close();
 		}
 	});

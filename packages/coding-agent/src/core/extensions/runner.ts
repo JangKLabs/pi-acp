@@ -389,6 +389,10 @@ export class ExtensionRunner {
 	private executeToolFn: ExtensionContextActions["executeTool"];
 	private getCallableToolsFn: () => readonly AgentTool[] = () => [];
 	private toolCallScope: ExtensionActions["getToolCallScope"];
+	/** Stops the tool call `toolCallId` alone, when its scope can. */
+	toolCallSignal(toolCallId: string): AbortSignal | undefined {
+		return this.toolCallScope?.(toolCallId)?.signal;
+	}
 	/** Registered MCP servers already reported as unhandled. */
 	private readonly reportedMcpServers = new Set<string>();
 	private newSessionHandler: NewSessionHandler = async () => ({ cancelled: false });
@@ -1000,7 +1004,7 @@ export class ExtensionRunner {
 					runner.assertActive();
 					const tools = runner.getCallableToolsFn();
 					const scope = runner.toolCallScope?.(toolCallId);
-					return scope ? tools.filter((tool) => scope.tool(tool)) : tools;
+					return scope?.tool ? tools.filter((tool) => scope.tool!(tool)) : tools;
 				},
 			},
 			executeTool: {

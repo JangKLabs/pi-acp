@@ -47,6 +47,8 @@ function wireSchema(parameters: unknown): Record<string, unknown> {
 
 interface Parked {
 	id: string;
+	/** Resolves when Pi's own part of the call is over, which can be after the donor was answered. */
+	over: Promise<void>;
 	settle: (result?: McpOutcome) => void;
 }
 
@@ -170,10 +172,14 @@ export class PiToolLoan {
 		return !!tool && this.allowsNestedTool(tool, new Set(this.pi.getActiveTools()));
 	}
 
-	private scopeNested(toolCallId: string, tool: string): void {
-		if (tool !== CODEMODE || !this.pi.setToolCallScope) return;
+	private scopeCall(toolCallId: string, tool: string, signal: AbortSignal): void {
+		if (tool !== CODEMODE) {
+			this.pi.setToolCallScope?.(toolCallId, { signal });
+			return;
+		}
 		const active = new Set(this.pi.getActiveTools());
-		this.pi.setToolCallScope(toolCallId, {
+		this.pi.setToolCallScope?.(toolCallId, {
+			signal,
 			tool: ({ name }, namespace) => this.allowsNestedTool({ name, namespace }, active),
 			namespace: (name) => this.unrestricted || this.servers.has(name),
 		});
@@ -282,8 +288,9 @@ export class PiToolLoan {
 					}
 					return await this.yieldCall(turn, input.data, { signal, toolCallId, sessionId, serverId, requestId });
 				} finally {
-					// A cancelled waiter cannot let its successor overtake the active call.
-					void previous.then(slot.resolve);
+					// A cancelled waiter cannot let its successor overtake the active call, nor can a call
+					// that the donor gave up on while Pi is still ending it.
+					void previous.then(() => (this.turn === turn ? turn.pending?.over : undefined)).then(slot.resolve);
 				}
 			}
 			default:
@@ -304,13 +311,19 @@ export class PiToolLoan {
 	): Promise<McpOutcome> {
 		const id = randomUUID();
 		const { promise, resolve, reject } = Promise.withResolvers<McpOutcome>();
+		const over = Promise.withResolvers<void>();
+		const stop = new AbortController();
+		const began = Date.now();
 		const clear = () => {
 			if (turn.pending !== parked) return;
 			turn.pending = undefined;
 			signal.removeEventListener("abort", cancel);
+			this.pi.setToolCallScope?.(id, undefined);
+			over.resolve();
 		};
 		const parked: Parked = {
 			id,
+			over: over.promise,
 			settle: (result) => {
 				if (turn.pending !== parked) return;
 				clear();
@@ -318,14 +331,18 @@ export class PiToolLoan {
 				else reject(RequestError.requestCancelled());
 			},
 		};
+		// The donor gave up on this call, not on the work. Answer it now and stop only this tool; the
+		// call stays parked until Pi continues, so the donor's stream has a place to go on.
 		const cancel = () => {
-			parked.settle();
-			if (!turn.signal?.aborted) turn.abort();
+			if (turn.signal?.aborted) return parked.settle();
+			reject(RequestError.requestCancelled());
+			const seconds = Math.round((Date.now() - began) / 1000);
+			stop.abort(new Error(`The agent stopped waiting for this call after ${seconds} s.`));
 		};
 		turn.pending = parked;
 		signal.addEventListener("abort", cancel, { once: true });
 		try {
-			this.scopeNested(id, input.name);
+			this.scopeCall(id, input.name, stop.signal);
 			if (toolCallId && sessionId === this.sessionId && serverId === this.serverId)
 				turn.response.observations.link(toolCallId, { serverId, requestId, name: input.name, id });
 			turn.response.yieldTool({
@@ -336,9 +353,9 @@ export class PiToolLoan {
 			});
 			this.yielded = { signal: turn.signal, response: turn.response };
 			return await promise;
-		} finally {
-			clear();
-			this.pi.setToolCallScope?.(id, undefined);
+		} catch (error) {
+			if (!stop.signal.aborted) clear();
+			throw error;
 		}
 	}
 

@@ -15,9 +15,29 @@ import type { RegisteredTool } from "./types.ts";
  * Uses the runner's createToolContext() for consistent context across tools and event handlers.
  */
 export function wrapRegisteredTool(registeredTool: RegisteredTool, runner: ExtensionRunner): AgentTool {
-	return wrapToolDefinition(registeredTool.definition, (toolCallId, signal) =>
+	const tool = wrapToolDefinition(registeredTool.definition, (toolCallId, signal) =>
 		runner.createToolContext(toolCallId, signal),
 	);
+	return {
+		...tool,
+		execute: async (toolCallId, params, signal, onUpdate) => {
+			const own = runner.toolCallSignal(toolCallId);
+			if (!own) return tool.execute(toolCallId, params, signal, onUpdate);
+			const why = () => (own.reason instanceof Error ? own.reason.message : "This call was stopped.");
+			if (own.aborted) throw new Error(`${why()} It was stopped before it began.`);
+			const either = signal ? AbortSignal.any([signal, own]) : own;
+			try {
+				const result = await tool.execute(toolCallId, params, either, onUpdate);
+				if (!own.aborted) return result;
+				// The tool ended by itself, or keeps running elsewhere and says so in its own result.
+				return { ...result, content: [...result.content, { type: "text", text: why() }] };
+			} catch (error) {
+				if (!own.aborted) throw error;
+				const message = error instanceof Error ? error.message : String(error);
+				throw new Error(`${message}\n\n${why()} It was stopped.`);
+			}
+		},
+	};
 }
 
 /**

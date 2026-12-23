@@ -1897,7 +1897,7 @@ export interface ExtensionAPI {
 	/**
 	 * Restrict what the tool call `toolCallId` reaches through its context: `ctx.tools` and nested calls
 	 * resolve to the tools `scope.tool` accepts, and codemode lists only the pending namespaces
-	 * `scope.namespace` accepts. `undefined` removes the restriction. A caller that sets a scope clears it
+	 * `scope.namespace` accepts. `scope.signal` stops this one call. `undefined` removes the scope. A caller that sets a scope clears it
 	 * when the call settles.
 	 */
 	setToolCallScope?(toolCallId: string, scope: ToolCallScope | undefined): void;
@@ -2279,8 +2279,10 @@ export interface ExtensionRuntimeState {
 
 /** What one tool call may reach through its context (see {@link ExtensionAPI.setToolCallScope}). */
 export interface ToolCallScope {
-	/** Whether the tool can be called from this tool call. */
-	tool: (tool: AgentTool<any>, namespace?: ToolNamespace) => boolean;
+	/** Stops this call alone; the run goes on. The abort reason, an `Error`, is told in the call's result. */
+	signal?: AbortSignal;
+	/** Whether the tool can be called from this tool call; any tool when absent. */
+	tool?: (tool: AgentTool<any>, namespace?: ToolNamespace) => boolean;
 	/** Whether a still-connecting namespace can be awaited and listed; unlisted namespaces are hidden. */
 	namespace?: (name: string) => boolean;
 }

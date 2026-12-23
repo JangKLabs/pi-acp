@@ -517,7 +517,7 @@ export class AgentSession {
 	private _nestedToolCallTools(callerId: string): AgentTool[] {
 		const tools = this._getCallableTools();
 		const scope = this._toolCallScopes.get(callerId);
-		return scope ? tools.filter((tool) => scope.tool(tool)) : tools;
+		return scope?.tool ? tools.filter((tool) => scope.tool!(tool)) : tools;
 	}
 	/** The restored or reloaded loadout that `_pendingToolNames` belongs to. */
 	private _restoredToolNames = new Set<string>();
@@ -3832,10 +3832,13 @@ export class AgentSession {
 				setToolCallScope: (toolCallId, scope) => {
 					// Executable AgentTools do not retain namespace metadata. Resolve the live definition
 					// when testing a scope, including tools registered after a script began.
+					const reaches = scope?.tool;
 					if (scope)
 						this._toolCallScopes.set(toolCallId, {
 							...scope,
-							tool: (tool) => scope.tool(tool, this._toolDefinitions.get(tool.name)?.definition.namespace),
+							...(reaches && {
+								tool: (tool) => reaches(tool, this._toolDefinitions.get(tool.name)?.definition.namespace),
+							}),
 						});
 					else this._toolCallScopes.delete(toolCallId);
 				},

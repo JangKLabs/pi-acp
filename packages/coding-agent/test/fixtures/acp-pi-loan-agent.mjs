@@ -260,6 +260,11 @@ trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inve
 			}
 		}
 		await call;
+		if (text !== "reverse-cancel") return;
+		// The donor gave up on one call only. It asks for the next while the first is still ending in the host.
+		const after = await mcp("tools/call", { name: "write", arguments: { path: "next.txt", content: "from Pi" } });
+		trace({ afterGivingUp: after.result?.result });
+		textReply("went on", `answer-${turn}`);
 		return;
 	}
 	const result = await call;
