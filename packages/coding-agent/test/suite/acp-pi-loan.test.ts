@@ -296,7 +296,8 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		{ compact: "unreported", summary: "no summary", asked: true, notice: /58,951 to 43,851 tokens/ },
 		{ compact: "failed", summary: undefined, asked: true, notice: /not enough to compact/ },
 		{ compact: "later", summary: "no summary", asked: true, notice: /58,951 to 43,851 tokens/ },
-		{ compact: "silent", summary: undefined, asked: true, notice: /did not compact/ },
+		// agy reports nothing, and its size falls only with the next prompt.
+		{ compact: "silent", summary: "did not say", asked: true, notice: /did not say whether it compacted/ },
 		{ compact: "absent", summary: "host summary", asked: false, notice: /no compact command/ },
 	] as const)("compacts the donor with the host: $compact", async ({ compact, summary, asked, notice }) => {
 		const f = await fixture({ loan: true, compact });
