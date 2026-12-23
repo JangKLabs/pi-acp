@@ -2,13 +2,16 @@
 // (projectTrusted:false): a project override is not authorization to swap the endpoint or
 // credentials sent to a harness. Only explicit headers are delegated; oauth/auth.provider
 // credentials are never exported automatically.
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type {
 	HasConnectionContext,
 	McpOverAcpProvider,
 	McpServerRegistration,
 } from "@agentclientprotocol/sdk/unstable";
 import { getAgentDir } from "../../config.ts";
-import { resolveHeadersOrThrow } from "../../core/resolve-config-value.ts";
+import type { McpServerConfig } from "../../core/mcp-servers.ts";
+import { resolveConfigValueOrThrow, resolveHeadersOrThrow } from "../../core/resolve-config-value.ts";
 import { loadMcpConfig } from "../mcp/config.ts";
 import type { AcpTarget } from "./connection.ts";
 import { type AcpMcpBackend, acpMcpHandler, buildAcpMcpBackend } from "./mcp-over-acp.ts";
@@ -61,6 +64,87 @@ export function resolveAcpHttpMcp(names: readonly string[], cwd: string): AcpMcp
 		});
 	}
 	return { servers, skipped };
+}
+
+/** One entry written into a managed donor profile's `mcp_config.json`. */
+export type NativeMcpServerEntry =
+	| { command: string; args?: string[]; env?: Record<string, string>; disabled: false }
+	| { url: string; headers?: Record<string, string>; disabled: false };
+
+export interface NativeMcpClassification {
+	/** Uniform-direct servers safe to write into a managed donor profile registry. */
+	registry: { mcpServers: Record<string, NativeMcpServerEntry> };
+	/** Servers kept behind Pi's pinned loan (codemode/deferred/hidden/mixed) so names stay hidden. */
+	loaned: string[];
+	/** Servers excluded entirely (disabled, oauth/auth.provider). */
+	skipped: { name: string; reason: string }[];
+}
+
+function expandLeadingHome(command: string): string {
+	return command.startsWith("~/") ? join(homedir(), command.slice(2)) : command;
+}
+
+/**
+ * Partition global MCP entries for a donor whose native MCP registry displays every
+ * discovered tool name uniformly (no per-tool hiding or deferred discovery).
+ *
+ * Only servers whose effective exposure is `direct` with NO non-`direct` `toolExposure`
+ * overrides are emitted into the native registry. Every other exposure (`codemode`,
+ * `deferred`, `hidden`, unset default `codemode`, or mixed `toolExposure`) stays behind
+ * Pi's pinned loan so tool hiding and prompt-cache stability are preserved.
+ */
+export function classifyNativeMcpServers(
+	entries: readonly { name: string; config: McpServerConfig }[],
+): NativeMcpClassification {
+	const mcpServers: Record<string, NativeMcpServerEntry> = {};
+	const loaned: string[] = [];
+	const skipped: { name: string; reason: string }[] = [];
+	for (const { name, config } of entries) {
+		if (config.enabled === false) {
+			skipped.push({ name, reason: "disabled" });
+			continue;
+		}
+		if ("url" in config && (config.oauth || config.auth)) {
+			skipped.push({ name, reason: "oauth/auth.provider credentials are not delegated" });
+			continue;
+		}
+		const exposure = config.exposure ?? "codemode";
+		const hasNonDirectOverride = Object.values(config.toolExposure ?? {}).some((value) => value !== "direct");
+		if (exposure !== "direct" || hasNonDirectOverride) {
+			loaned.push(name);
+			continue;
+		}
+		if ("url" in config) {
+			const headers = resolveHeadersOrThrow(config.headers, `Native MCP server "${name}"`);
+			mcpServers[name] = {
+				url: config.url,
+				...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
+				disabled: false,
+			};
+			continue;
+		}
+		const env = config.env
+			? Object.fromEntries(
+					Object.entries(config.env).map(([key, value]) => [
+						key,
+						resolveConfigValueOrThrow(value, `Native MCP server "${name}" env.${key}`),
+					]),
+				)
+			: undefined;
+		mcpServers[name] = {
+			command: expandLeadingHome(config.command),
+			...(config.args?.length ? { args: [...config.args] } : {}),
+			...(env && Object.keys(env).length > 0 ? { env } : {}),
+			disabled: false,
+		};
+	}
+	return { registry: { mcpServers }, loaned, skipped };
+}
+
+/** Resolve the native donor MCP classification from global `mcp.json` only (projectTrusted:false). */
+export function resolveNativeMcpProfile(cwd: string): NativeMcpClassification {
+	const loaded = loadMcpConfig({ agentDir: getAgentDir(), cwd, projectTrusted: false });
+	return classifyNativeMcpServers(loaded.servers);
 }
 
 /** Register before each setup request, retiring the previous id if resume reports a missing session. */
