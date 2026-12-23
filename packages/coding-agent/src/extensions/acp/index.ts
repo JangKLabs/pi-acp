@@ -383,7 +383,9 @@ export function registerAgent(
 				`${done}.${donor.uninstructed ? " Its command takes no instructions, so yours were not used." : ""}`,
 				"info",
 			);
-			const { firstKeptEntryId, tokensBefore, previousSummary } = event.preparation;
+			const { firstKeptEntryId, previousSummary } = event.preparation;
+			// Pi's estimate adds up the donor's whole turn, tool rounds included.
+			const tokensBefore = before ?? event.preparation.tokensBefore;
 			if (donor.summary?.trim()) return { compaction: { summary: donor.summary, firstKeptEntryId, tokensBefore } };
 			// Nothing stands in for the older messages, so Pi's copy keeps them, for another model to read.
 			const note = `${done} and gave no summary. Nothing was removed here.`;

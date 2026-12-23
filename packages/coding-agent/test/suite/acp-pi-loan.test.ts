@@ -341,7 +341,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		try {
 			await f.select();
 			await session.prompt("plain one");
-			expect(await session.compact()).toMatchObject({ summary: "DONOR SUMMARY" });
+			expect(await session.compact()).toMatchObject({ summary: "DONOR SUMMARY", tokensBefore: 58951 });
 			expect(f.readWire().filter((entry) => entry.prompt)).toEqual([
 				{ prompt: "plain one" },
 				{ prompt: "/compact" },
