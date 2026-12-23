@@ -392,6 +392,7 @@ export function registerAgent(
 				},
 			};
 		});
+		const offToolResult = loan && pi.on("tool_result", (event) => loan.captureBackgroundJob(event));
 		const offShutdown = pi.on("session_shutdown", close);
 		const offAgentEnd =
 			loan &&
@@ -443,6 +444,7 @@ export function registerAgent(
 			offEnd();
 			offNested?.();
 			offCompact();
+			offToolResult?.();
 			offShutdown();
 			offAgentEnd?.();
 			offModel?.();

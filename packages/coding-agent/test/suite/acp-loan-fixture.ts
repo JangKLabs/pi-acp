@@ -15,6 +15,9 @@ import roger from "../../src/extensions/roger/index.ts";
 import { createToolSearchExtension } from "../../src/extensions/tool-search/index.ts";
 import { createHarness, createTestUiContext } from "./harness.ts";
 
+export const BACKGROUND_BASH_TEXT =
+	"Bash job bg-1234abcd is running in the background. Its result will arrive automatically; continue independent work. Use bash_jobs if progress or cancellation is needed.";
+
 const peer = fileURLToPath(new URL("../fixtures/acp-pi-loan-agent.mjs", import.meta.url));
 const row = {
 	key: "fixture/fixture",
@@ -56,6 +59,7 @@ export async function createLoanFixture(options: {
 	piTools?: string[];
 	defaultPiTools?: string[];
 	active?: string[];
+	backgroundBash?: boolean;
 }) {
 	const lent = options.piTools ?? ["read", "write"];
 	const dir = mkdtempSync(join(tmpdir(), "pi-acp-loan-"));
@@ -130,6 +134,21 @@ esac
 			...(options.codemode ? [createCodemodeExtension()] : []),
 			...(options.toolSearch ? [createToolSearchExtension()] : []),
 			(pi) => {
+				if (options.backgroundBash) {
+					pi.registerTool({
+						name: "bash",
+						label: "Test bash",
+						description: "Report a background job or the same stdout without a job",
+						parameters: Type.Object({ command: Type.String() }),
+						execute: async (_id, { command }) => ({
+							content: [{ type: "text", text: BACKGROUND_BASH_TEXT }],
+							details: undefined,
+							...(command === "background-job" && {
+								structuredContent: { status: "running", job_id: "bg-1234abcd" },
+							}),
+						}),
+					});
+				}
 				if (options.toolSearch) {
 					pi.registerTool({
 						name: "probe",
@@ -209,9 +228,10 @@ esac
 						return { block: true, reason: "Pi abort reached the tool policy" };
 					}
 				});
-				pi.on("tool_result", (event) => ({
-					content: [...event.content, { type: "text", text: "Pi result hook" }],
-				}));
+				pi.on("tool_result", (event) => {
+					if (options.backgroundBash && event.toolName === "bash") return;
+					return { content: [...event.content, { type: "text", text: "Pi result hook" }] };
+				});
 			},
 		],
 	});

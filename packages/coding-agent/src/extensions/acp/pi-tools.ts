@@ -11,7 +11,7 @@ import {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import * as z from "zod/v4";
-import type { ExtensionAPI } from "../../core/extensions/types.ts";
+import type { ExtensionAPI, ToolResultEvent } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { createCodemodeSection } from "../codemode/tool.ts";
 import { TOOL_SEARCH_TOOL_NAME } from "../tool-search/tool.ts";
@@ -27,6 +27,7 @@ const TOOL_SEARCH = TOOL_SEARCH_TOOL_NAME;
 export const DEFAULT_LENT_TOOLS: readonly string[] = [ALL_TOOLS, CODEMODE];
 
 const callParams = z.object({ name: z.string(), arguments: z.record(z.string(), z.json()).optional() });
+const runningBash = z.object({ status: z.literal("running"), job_id: z.string().regex(/^bg-[0-9a-f]{8}$/) });
 
 /**
  * A copy of a tool schema for the pinned listing: JSON when the schema serializes, a structural
@@ -47,6 +48,7 @@ function wireSchema(parameters: unknown): Record<string, unknown> {
 
 interface Parked {
 	id: string;
+	backgroundJobId?: string;
 	/** Resolves when Pi's own part of the call is over, which can be after the donor was answered. */
 	over: Promise<void>;
 	settle: (result?: McpOutcome) => void;
@@ -220,6 +222,13 @@ export class PiToolLoan {
 		return { outcome: { outcome: "cancelled" } };
 	}
 
+	/** The tool-result event has structured output; the transcript only keeps display content. */
+	captureBackgroundJob(event: ToolResultEvent): void {
+		const pending = this.turn?.pending;
+		if (!pending || pending.id !== event.toolCallId || event.toolName !== "bash" || event.isError) return;
+		pending.backgroundJobId = runningBash.safeParse(event.structuredContent).data?.job_id;
+	}
+
 	continue(messages: readonly AgentMessage[]): AcpResponse["stream"] {
 		const turn = this.turn;
 		const pending = turn?.pending;
@@ -227,7 +236,17 @@ export class PiToolLoan {
 		const result = messages.findLast((message) => message.role === "toolResult" && message.toolCallId === pending.id);
 		if (result?.role !== "toolResult") throw new Error("Missing result for the lent Pi tool call");
 		const stream = turn.response.stream;
-		pending.settle({ result: { resultType: "complete", content: result.content, isError: result.isError } });
+		pending.settle({
+			result: {
+				resultType: "complete",
+				content: result.content,
+				isError: result.isError,
+				...(!result.isError &&
+					pending.backgroundJobId && {
+						_meta: { "roger/backgroundJob": { id: pending.backgroundJobId, delivery: "follow_up" } },
+					}),
+			},
+		});
 		return stream;
 	}
 

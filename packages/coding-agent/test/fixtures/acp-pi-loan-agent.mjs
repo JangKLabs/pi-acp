@@ -169,6 +169,11 @@ if(text.startsWith("linked-")){
  return;
 }
 if (text.startsWith("native-")) return nativePrompt(text);
+if (text === "background-job" || text === "stdout-only") {
+ const answer = await mcp("tools/call", {name:"bash", arguments:{command:text}});
+ trace({bash: text, reply:answer.result?.result ?? answer.result?.error ?? answer.error});
+ return textReply("done", `answer-${turn}`);
+}
 if (text === "subagent") {
 	const write = (whose, path) => mcp("tools/call", { name: "write", arguments: { path, content: "from Pi" } }, { sessionId: whose, toolCallId: `call-${path}` });
 	trace({ stranger: (await write("child", "too-early.txt")).result?.error?.code });
