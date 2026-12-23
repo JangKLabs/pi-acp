@@ -446,6 +446,9 @@ class SessionReader {
 	private readonly usage: AcpUsage;
 	private lastResponse?: AcpResponse;
 	private compaction?: { seen: DonorCompaction; changed: () => void };
+	/** A compaction that the donor began and has not ended, whoever asked for it. Until then it refuses prompts. */
+	private ongoing?: PromiseWithResolvers<void>;
+	private lastSign = 0;
 	/** The donor's last reported state, also between turns. */
 	private working = false;
 	private readonly nativePermissions?: AcpNativePermissions;
@@ -551,14 +554,33 @@ class SessionReader {
 		);
 	}
 
+	/** Wait for the donor's own report that its compaction ended. False when it fell silent instead. */
+	private async compactionEnd(signal?: AbortSignal): Promise<boolean> {
+		while (this.ongoing) {
+			const left = this.lastSign + compactionLimits.silenceMs - Date.now();
+			if (left <= 0) {
+				this.ongoing = undefined;
+				return false;
+			}
+			let timer: NodeJS.Timeout | undefined;
+			const silence = new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, left);
+			});
+			try {
+				await raceWithAbortSignal(Promise.race([this.ongoing.promise, silence]), signal);
+			} finally {
+				clearTimeout(timer);
+			}
+		}
+		return true;
+	}
+
 	/** The returned function waits for the end of a compaction that goes on after the donor's turn. */
 	watchCompaction(): (signal?: AbortSignal) => Promise<DonorCompaction> {
 		const seen: DonorCompaction = { before: this.usage.snapshot().used };
-		const settled = Promise.withResolvers<void>();
 		const started = Promise.withResolvers<void>();
 		const changed = () => {
 			if (seen.status || seen.error) started.resolve();
-			if (seen.error || (seen.status && seen.status !== "in_progress")) settled.resolve();
 		};
 		const watched = { seen, changed };
 		this.compaction = watched;
@@ -569,11 +591,11 @@ class SessionReader {
 			try {
 				if (!shrank()) {
 					const late = new Promise<void>((resolve) => {
-						grace = setTimeout(resolve, lateCompactionMs);
+						grace = setTimeout(resolve, compactionLimits.startMs);
 					});
 					await raceWithAbortSignal(Promise.race([started.promise, late]), ended);
 				}
-				if (seen.status === "in_progress") await raceWithAbortSignal(settled.promise, ended);
+				await this.compactionEnd(ended);
 			} finally {
 				clearTimeout(grace);
 				if (this.compaction === watched) this.compaction = undefined;
@@ -594,6 +616,13 @@ class SessionReader {
 
 	receive(event: SessionUpdate): void {
 		if (SessionUpdate.isStateUpdate(event)) this.working = !StateUpdate.isIdle(event);
+		this.lastSign = Date.now();
+		if (SessionUpdate.isCompactionUpdate(event)) {
+			if (event.error || (event.status && event.status !== "in_progress")) {
+				this.ongoing?.resolve();
+				this.ongoing = undefined;
+			} else if (event.status) this.ongoing ??= Promise.withResolvers<void>();
+		}
 		if (this.compaction) {
 			updateCompaction(this.compaction.seen, event);
 			this.compaction.changed();
@@ -690,6 +719,12 @@ class SessionReader {
 	): Promise<string | null | undefined> {
 		if (this.stopped) throw new Error("ACP session closed");
 		this.late = undefined;
+		if (this.ongoing) {
+			// The donor would refuse the prompt now. What it still says about its compaction is no answer to it.
+			const ended = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
+			if (!(await this.compactionEnd(ended)))
+				this.ui?.notify("The agent has not reported the end of its compaction. The prompt is sent now.", "warning");
+		}
 		const { promise: done, resolve, reject } = Promise.withResolvers<string | null | undefined>();
 		const turn: Turn = {
 			response,
@@ -770,8 +805,12 @@ function lateSink(onLate: LateAnswer): (event: SessionUpdate) => void {
 	};
 }
 
-/** How long after its turn a donor may take to report that it began to compact. */
-const lateCompactionMs = 3000;
+export const compactionLimits = {
+	/** How long after its turn a donor may take to report that it began to compact. */
+	startMs: 3000,
+	/** How long a donor that compacts may stay silent before the session goes on without its end. */
+	silenceMs: 5 * 60_000,
+};
 
 function updateCompaction(compaction: DonorCompaction, event: SessionUpdate): void {
 	if (SessionUpdate.isCompactionUpdate(event)) {

@@ -368,8 +368,16 @@ export class AcpConnection {
 		this.checkpoint = checkpoint;
 		const { content } = await response.stream.result();
 		const said = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+		let seen: DonorCompaction;
+		try {
+			seen = await reported(signal);
+		} catch (error) {
+			// The donor compacts on after its turn. Tell it that the person stopped this.
+			if (signal?.aborted) await session.cancel().catch(() => {});
+			throw error;
+		}
 		return {
-			...(await reported(signal)),
+			...seen,
 			...(said.trim() && { said: said.trim() }),
 			...(wanted && !command.input && { uninstructed: true }),
 		};

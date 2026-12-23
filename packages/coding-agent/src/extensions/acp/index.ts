@@ -370,6 +370,10 @@ export function registerAgent(
 			const { before, after } = donor;
 			const shrank = before !== undefined && after !== undefined && after < before;
 			// The report is optional in ACP. Without one, a smaller context is the evidence.
+			if (donor.status === "in_progress") {
+				say(`${name} has not reported the end of its compaction. The session goes on without it.`, "warning");
+				return { cancel: true };
+			}
 			const known = donor.status === "completed" || (!donor.status && shrank);
 			if (donor.error || (donor.status && !known)) {
 				say(`${name} did not compact: ${donor.error || donor.said || donor.status}`, "error");

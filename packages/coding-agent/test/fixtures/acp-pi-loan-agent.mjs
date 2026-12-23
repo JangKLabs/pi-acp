@@ -18,6 +18,7 @@ const pending = new Map();
 const watched = new Set();
 const nativeWatched = new Set();
 let withdrawal;
+let busy = false;
 const update = (sessionUpdate, fields) => send({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...fields } } });
 const request = (method, params) => {
 	const id = `peer-${++next}`;
@@ -124,10 +125,17 @@ async function prompt(id, params) {
 		if (how === "later") {
 			// Kimi 2.10.2: it answers, ends its turn, and only then compacts.
 			textReply("Context compaction started", `answer-${turn}`);
+			busy = true;
 			report({ status: "in_progress" });
 			await sleep(400);
+			busy = false;
+			update("agent_message_chunk", { messageId: "compaction-note", content: { type: "text", text: "Compaction completed." } });
 			update("usage_update", { used: 43851, size: 200000 });
 			return report({ status: "completed" });
+		}
+		if (how === "endless") {
+			textReply("Context compaction started", `answer-${turn}`);
+			return report({ status: "in_progress" });
 		}
 		if (how !== "silent" && how !== "unreported") report({ status: "in_progress" });
 		if (how === "bare") report({ status: "completed" });
@@ -331,6 +339,9 @@ for await (const line of createInterface({ input: process.stdin })) {
 		thought.currentValue = params.value;
 		trace({ thought: params.value });
 		send({id,result:{configOptions:[model,thought]}});
+	} else if (method === "session/prompt" && busy) {
+		trace({ refused: params.prompt[0].text });
+		send({ id, error: { code: -32600, message: "Invalid request: another turn is already in progress", data: { code: "turn.agent_busy" } } });
 	} else if (method === "session/prompt") {
 		if (process.env.PI_ACP_LOAN_COMPACT && turn === 0 && process.env.PI_ACP_LOAN_COMPACT !== "absent")
 			update("available_commands_update", { availableCommands: [{ type: "command", name: "compact", description: "Free up context", ...(process.env.PI_ACP_LOAN_COMPACT !== "bare" && { input: { type: "text", hint: "what to keep" } }) }] });

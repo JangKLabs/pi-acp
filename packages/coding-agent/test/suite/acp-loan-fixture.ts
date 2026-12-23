@@ -50,7 +50,7 @@ export async function createLoanFixture(options: {
 	/** The peer refuses the first session/new that carries native declarations, with -32602. */
 	refuseNative?: boolean;
 	/** How the peer's own /compact ends; "absent" offers no such command. */
-	compact?: "completed" | "bare" | "unreported" | "later" | "failed" | "silent" | "absent";
+	compact?: "completed" | "bare" | "unreported" | "later" | "endless" | "failed" | "silent" | "absent";
 	/** Pi's compaction settings for `compact`; by default its own copy is always long enough to cut. */
 	keepRecentTokens?: number;
 	piTools?: string[];
