@@ -48,6 +48,8 @@ export interface Launch {
 	piNativePermissions?: string[];
 	/** Consumed during Roger initialization, not an interactive reviewer. */
 	toolPolicy?: { deny: string[] };
+	/** Local Roger elicitation handling: round-trip forms/URLs (default) or render as text and cancel. */
+	elicitation?: "forward" | "text";
 	/** Explicit session controls for a direct local ACP2 target. */
 	sessionOptions?: AcpSessionOptions;
 	/** What the catalogue says this model accepts; the live session remains the authority for setup. */
@@ -80,6 +82,7 @@ export interface AcpFamily {
 		loan?: PiToolLoan,
 		nativePermissions?: AcpNativePermissions,
 		toolPolicy?: Launch["toolPolicy"],
+		elicitationMode?: Launch["elicitation"],
 	): AcpClient;
 }
 
@@ -165,6 +168,7 @@ function connect(
 		loan,
 		nativePermissions,
 		launch.toolPolicy,
+		launch.elicitation,
 	);
 	child.on("error", (error) => client.close(error));
 	child.stdin.on("error", (error) => client.close(error));

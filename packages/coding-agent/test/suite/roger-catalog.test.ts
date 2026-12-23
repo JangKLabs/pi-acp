@@ -93,6 +93,7 @@ describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 				piTools: { "acp1/agy": [] },
 				defaultPiTools: ["read"],
 				toolPolicy: { agy: { deny: ["bash"] } },
+				elicitation: { agy: "text" },
 			}),
 		);
 		registered = new Map();
@@ -289,6 +290,7 @@ esac\n`,
 		const wire = readFileSync(join(dir, "wire"), "utf8");
 		expect(wire).toContain('"setup":true,"loan":false');
 		expect(wire).toContain('"policy":{"deny":["bash"]}');
+		expect(wire).toContain('"elicitMode":"text"');
 	});
 
 	it.skipIf(!process.env.PI_ACP_TEST_ROGER_SYNTH_BIN)(

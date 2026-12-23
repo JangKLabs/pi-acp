@@ -43,6 +43,7 @@ export function routeKey(family: AcpFamily, id: string, launch: Launch): string 
 		...((launch.piTools ?? launch.defaultPiTools) ? [launch.piTools ?? launch.defaultPiTools ?? []] : []),
 		...(launch.piNativePermissions?.length ? [["piNativePermissions"], launch.piNativePermissions] : []),
 		...(launch.toolPolicy?.deny.length ? [["toolPolicy"], launch.toolPolicy.deny] : []),
+		...(launch.elicitation ? [["elicitation"], launch.elicitation] : []),
 		...(sessionOptions ? [["sessionOptions"], sessionOptions] : []),
 	]) {
 		digest.update(`${group.length}:`);

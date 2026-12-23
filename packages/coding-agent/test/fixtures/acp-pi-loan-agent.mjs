@@ -249,6 +249,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 	const {id, method, params, ...reply} = JSON.parse(line);
 	if (method === "initialize") {
 		if (params.capabilities?._meta?.["roger.toolPolicy"]) trace({ policy: params.capabilities._meta["roger.toolPolicy"] });
+		if (params.capabilities?._meta?.["roger.elicitation"]) trace({ elicitMode: params.capabilities._meta["roger.elicitation"] });
 		// A synthesized v1 peer and an in-place native v2 upgrade differ only by this marker (NC-CAP-01).
 		const marker = process.env.PI_ACP_LOAN_SYNTH ? { "roger.synthesis": { from: 1 } } : {};
 		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}},prompt:{image:{}}}}, _meta: marker}});

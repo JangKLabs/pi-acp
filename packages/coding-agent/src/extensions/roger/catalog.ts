@@ -207,6 +207,7 @@ export async function registerCatalog(
 		| "piTools"
 		| "piNativePermissions"
 		| "toolPolicy"
+		| "elicitation"
 		| "sessionOptions"
 		| "defaultPiTools"
 	>,
@@ -433,6 +434,7 @@ export async function registerCatalog(
 					defaultPiTools: config.defaultPiTools,
 					piNativePermissions: config.piNativePermissions?.[target],
 					toolPolicy: local ? config.toolPolicy?.[target] : undefined,
+					elicitation: local ? config.elicitation?.[target] : undefined,
 					sessionOptions: config.sessionOptions?.[target],
 					capabilities: facts,
 					catalogModel: agentDefault

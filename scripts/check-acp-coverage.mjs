@@ -31,7 +31,7 @@ await Promise.all(["v1", "v2"].map(async (version) => {
 }));
 
 const doc = readFileSync(new URL("../docs/acp-coverage.md", import.meta.url), "utf8");
-const stamps = new Set([...doc.matchAll(/^\| \[([RP]\d+)\] \| `[a-f0-9]{7,40}` \| \d{4}-\d\d-\d\d \|/gm)].map((m) => m[1]));
+const stamps = new Set([...doc.matchAll(/^\| \[([RPA]\d+)\] \| `[a-f0-9]{7,40}` \| \d{4}-\d\d-\d\d \|/gm)].map((m) => m[1]));
 const missing = new Set(expected.keys());
 for (const line of doc.split("\n")) {
 	if (!line.startsWith("| `v")) continue;
@@ -42,8 +42,9 @@ for (const line of doc.split("\n")) {
 	if (cells.length !== 2) fail(`Expected two component cells: ${label}`);
 	for (const [i, name] of ["Roger", "Pi-ACP"].entries()) {
 		const cell = cells[i] ?? "";
-		const stamp = /\[([RP]\d+)\]$/.exec(cell)?.[1];
-		if (!/^\*\*[^*]+\*\* .+ `[^`]+:[1-9]\d*[^`]*` /.test(cell) || stamp?.[0] !== name[0] || !stamps.has(stamp)) {
+		const stamp = /\[([RPA]\d+)\]$/.exec(cell)?.[1];
+		const prefix = name === "Roger" ? /^[RA]/ : /^P/;
+		if (!/^\*\*[^*]+\*\* .+ `[^`]+:[1-9]\d*[^`]*` /.test(cell) || !prefix.test(stamp ?? "") || !stamps.has(stamp)) {
 			fail(`${label} / ${name}: expected status, behavior, file:line and verification stamp`);
 		}
 	}
