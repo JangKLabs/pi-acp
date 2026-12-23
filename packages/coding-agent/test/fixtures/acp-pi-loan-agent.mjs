@@ -153,6 +153,14 @@ if(text.startsWith("linked-")){
  return;
 }
 if (text.startsWith("native-")) return nativePrompt(text);
+if (text === "subagent") {
+	const write = (whose, path) => mcp("tools/call", { name: "write", arguments: { path, content: "from Pi" } }, { sessionId: whose, toolCallId: `call-${path}` });
+	trace({ stranger: (await write("child", "too-early.txt")).result?.error?.code });
+	update("subagent_update", { sessionId: "child", title: "Scout", state: { state: "running" } });
+	trace({ child: (await write("child", "child.txt")).result?.result?.isError });
+	trace({ stranger: (await write("nobody", "nobody.txt")).result?.error?.code });
+	return textReply("sub-agent done", `answer-${turn}`);
+}
 	const args = {path:`${text}.txt`, content:"from Pi"};
 	const unrelated = await permission("write", args);
 	trace({ unrelated: unrelated.result?.outcome });

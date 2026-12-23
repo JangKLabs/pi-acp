@@ -78,6 +78,8 @@ export class PiToolLoan {
 		"getActiveTools" | "getAllTools" | "setToolCallScope" | "getPendingNamespaces" | "getSettings"
 	>;
 	private sessionId?: string;
+	/** Sub-agents that the donor announced in the bound session. Their calls run in the host like its own. */
+	private readonly children = new Set<string>();
 	private serverId?: string;
 	/** First tools/list snapshot for the bound session; kept pinned so late tools and
 	 *  tool_search activations cannot mutate donor-declared MCP listings mid-session. */
@@ -99,8 +101,15 @@ export class PiToolLoan {
 	bind(sessionId: string): void {
 		// A snapshot taken before bind() stays: replacing it here would make the next listing differ
 		// from one the donor may already have rendered.
-		if (this.sessionId !== undefined && this.sessionId !== sessionId) this.listedTools = undefined;
+		if (this.sessionId !== undefined && this.sessionId !== sessionId) {
+			this.listedTools = undefined;
+			this.children.clear();
+		}
 		this.sessionId = sessionId;
+	}
+
+	adopt(childSessionId: string): void {
+		this.children.add(childSessionId);
 	}
 
 	begin(response: AcpResponse, signal: AbortSignal | undefined, abort: () => void): void {
@@ -263,7 +272,8 @@ export class PiToolLoan {
 				const turn = this.turn;
 				// The local HTTP bridge may omit attribution. The server registration and single
 				// foreground turn bind the call; reject any explicit contradictory attribution.
-				if (!turn || turn.signal?.aborted || (sessionId !== undefined && sessionId !== this.sessionId)) {
+				const ours = sessionId === undefined || sessionId === this.sessionId || this.children.has(sessionId);
+				if (!turn || turn.signal?.aborted || !ours) {
 					return { error: { code: -32602, message: "No active Pi tool loan for this session" } };
 				}
 				if (!input.success || !this.activeTools().some((tool) => tool.name === input.data.name)) {

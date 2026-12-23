@@ -288,6 +288,26 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
+	it("lends its tools to a sub-agent the donor announced, and to no other session", async () => {
+		const f = await fixture({ loan: true });
+		const { session } = f.harness;
+		try {
+			await f.select();
+			await session.prompt("subagent");
+			const wire = f.readWire();
+			expect(wire.filter((entry) => "child" in entry)).toEqual([{ child: false }]);
+			expect(wire.filter((entry) => "stranger" in entry)).toEqual([{ stranger: -32602 }, { stranger: -32602 }]);
+			expect(readFileSync(join(f.dir, "child.txt"), "utf8")).toBe("from Pi");
+			expect(existsSync(join(f.dir, "too-early.txt"))).toBe(false);
+			expect(existsSync(join(f.dir, "nobody.txt"))).toBe(false);
+			// It is a tool call of the host like any other, with its row and its result.
+			expect(session.messages.filter((m) => m.role === "toolResult").map((m) => m.toolName)).toEqual(["write"]);
+			expect(session.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
+		} finally {
+			await f.close();
+		}
+	});
+
 	it("stops only the one lent call that the donor gives up on, says so, and goes on with the work", async () => {
 		const f = await fixture({ loan: true });
 		const { session } = f.harness;

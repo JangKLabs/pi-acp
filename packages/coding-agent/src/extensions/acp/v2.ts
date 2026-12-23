@@ -76,8 +76,10 @@ export const acpV2: AcpFamily = {
 			.onNotification("session/update", ({ params }) => {
 				if (preview?.sessionId === params.sessionId) preview.receive(params.update);
 				else if (summary?.sessionId === params.sessionId) summary.receive(params.update);
-				else if (reader?.sessionId === params.sessionId) reader.receive(params.update);
-				else if (reader) reader.receiveChild(params);
+				else if (reader?.sessionId === params.sessionId) {
+					if (SessionUpdate.isSubagentUpdate(params.update)) loan?.adopt(params.update.sessionId);
+					reader.receive(params.update);
+				} else if (reader) reader.receiveChild(params);
 				else if (SessionUpdate.isUsageUpdate(params.update)) {
 					const usage = setupUsage.get(params.sessionId) ?? new AcpUsage();
 					usage.update(params.update);
