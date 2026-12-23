@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
-import { classifyNativeMcpServers, resolveNativeMcpProfile, sessionTools } from "../../src/extensions/acp/mcp.ts";
+import {
+	classifyNativeMcpServers,
+	nativeMcpDeclarations,
+	resolveNativeMcpProfile,
+	sessionTools,
+} from "../../src/extensions/acp/mcp.ts";
 import type { PiToolLoan } from "../../src/extensions/acp/pi-tools.ts";
 import { openSession } from "../../src/extensions/acp/resume.ts";
 
@@ -81,6 +86,37 @@ describe("native donor MCP exposure classification", () => {
 			{ name: "oauth_srv", reason: "oauth/auth.provider credentials are not delegated" },
 			{ name: "auth_srv", reason: "oauth/auth.provider credentials are not delegated" },
 		]);
+	});
+
+	it("renders the same classified subset as ACP declarations, with name/value pairs", () => {
+		const res = classifyNativeMcpServers([
+			{ name: "notes", config: { command: "~/bin/notes", args: ["serve"], env: { N: "1" }, exposure: "direct" } },
+			{ name: "web", config: { url: "http://127.0.0.1:9/mcp", exposure: "direct" } },
+			{
+				name: "authed",
+				config: { url: "http://127.0.0.1:9/a", headers: { Authorization: "Bearer t" }, exposure: "direct" },
+			},
+			{ name: "lab", config: { command: "lab", exposure: "codemode" } },
+			{ name: "off", config: { command: "off", exposure: "direct", enabled: false } },
+		]);
+		expect(nativeMcpDeclarations(res.registry)).toEqual([
+			{
+				type: "stdio",
+				name: "notes",
+				command: join(homedir(), "bin/notes"),
+				args: ["serve"],
+				env: [{ name: "N", value: "1" }],
+			},
+			{ type: "http", name: "web", url: "http://127.0.0.1:9/mcp" },
+			{
+				type: "http",
+				name: "authed",
+				url: "http://127.0.0.1:9/a",
+				headers: [{ name: "Authorization", value: "Bearer t" }],
+			},
+		]);
+		expect(res.loaned).toEqual(["lab"]);
+		expect(nativeMcpDeclarations({ mcpServers: {} })).toEqual([]);
 	});
 
 	it("reads global mcp.json only (projectTrusted:false) and resolves exposure aliases", () => {

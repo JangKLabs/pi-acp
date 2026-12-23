@@ -147,6 +147,45 @@ export function resolveNativeMcpProfile(cwd: string): NativeMcpClassification {
 	return classifyNativeMcpServers(loaded.servers);
 }
 
+/** A native-eligible server as an ACP `session/new.mcpServers` declaration. */
+export type AcpNativeMcp =
+	| { type: "stdio"; name: string; command: string; args?: string[]; env?: { name: string; value: string }[] }
+	| { type: "http"; name: string; url: string; headers?: { name: string; value: string }[] };
+
+/**
+ * The same classified subset in ACP wire form, for a donor that writes client declarations
+ * into its own registry (`capabilities._meta.roger.nativeMcpProfile`). One classification,
+ * two renderings: the registry above is the donor's file format, this is the protocol's.
+ * `env` and `headers` are name/value arrays here, as ACP defines them.
+ */
+export function nativeMcpDeclarations(registry: NativeMcpClassification["registry"]): AcpNativeMcp[] {
+	return Object.entries(registry.mcpServers).map(([name, entry]) =>
+		"url" in entry
+			? {
+					type: "http" as const,
+					name,
+					url: entry.url,
+					...(entry.headers && Object.keys(entry.headers).length > 0
+						? { headers: Object.entries(entry.headers).map(([header, value]) => ({ name: header, value })) }
+						: {}),
+				}
+			: {
+					type: "stdio" as const,
+					name,
+					command: entry.command,
+					...(entry.args?.length ? { args: [...entry.args] } : {}),
+					...(entry.env && Object.keys(entry.env).length > 0
+						? { env: Object.entries(entry.env).map(([key, value]) => ({ name: key, value })) }
+						: {}),
+				},
+	);
+}
+
+/** Native-eligible ACP declarations from global `mcp.json` only (projectTrusted:false). */
+export function resolveNativeMcpDeclarations(cwd: string): AcpNativeMcp[] {
+	return nativeMcpDeclarations(resolveNativeMcpProfile(cwd).registry);
+}
+
 /** Register before each setup request, retiring the previous id if resume reports a missing session. */
 export function sessionTools(
 	{ cwd, mcp, mcpOverAcp, notify, mcpAccess }: AcpTarget,

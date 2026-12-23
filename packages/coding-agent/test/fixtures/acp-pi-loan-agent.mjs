@@ -13,6 +13,7 @@ let server;
 let turn = 0;
 let next = 0;
 let cancelled = false;
+let refusedNative = false;
 const pending = new Map();
 const watched = new Set();
 const nativeWatched = new Set();
@@ -273,10 +274,20 @@ for await (const line of createInterface({ input: process.stdin })) {
 		if (params.capabilities?._meta?.["roger.elicitation"]) trace({ elicitMode: params.capabilities._meta["roger.elicitation"] });
 		// A synthesized v1 peer and an in-place native v2 upgrade differ only by this marker (NC-CAP-01).
 		const marker = process.env.PI_ACP_LOAN_SYNTH ? { "roger.synthesis": { from: 1 } } : {};
-		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}},prompt:{image:{}}}}, _meta: marker}});
+		const nativeCaps = process.env.PI_ACP_LOAN_NATIVE_PROFILE ? {_meta:{roger:{nativeMcpProfile:true}}} : {};
+		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}},prompt:{image:{}}},...nativeCaps}, _meta: marker}});
 	} else if (method === "session/new") {
+		// A donor that already read its registry refuses late native declarations once.
+		if (process.env.PI_ACP_LOAN_REFUSE_NATIVE && !refusedNative
+			&& params.mcpServers.some((s) => s.type !== "acp")) {
+			refusedNative = true;
+			trace({ refusedNative: params.mcpServers.map((s) => s.name) });
+			send({id,error:{code:-32602,message:"mcpServers are accepted only on the first session/new"}});
+			continue;
+		}
 		server = params.mcpServers.find((s) => s.type === "acp" && s.name === "pi");
 		trace({ setup: true, loan: !!server, meta: params._meta });
+		trace({ declared: params.mcpServers });
 		send({id,result:{sessionId,configOptions:[model,thought], _meta: process.env.PI_ACP_LOAN_SYNTH ? { "roger.synthesis": { from: 1 } } : undefined}});
 	} else if (method === "session/set_config_option") {
 		if (params.configId !== "thought_level") throw new Error("Unexpected fixture option");

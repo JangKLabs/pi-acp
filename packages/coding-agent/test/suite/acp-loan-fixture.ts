@@ -43,6 +43,12 @@ export async function createLoanFixture(options: {
 	lateNamespace?: boolean;
 	/** Registers the tool_search extension and a deferred `probe` tool it can load. */
 	toolSearch?: boolean;
+	/** Writes a global mcp.json with uniform-direct, codemode and disabled servers. */
+	nativeConfig?: boolean;
+	/** The peer advertises capabilities._meta.roger.nativeMcpProfile (implies nativeConfig). */
+	nativeProfile?: boolean;
+	/** The peer refuses the first session/new that carries native declarations, with -32602. */
+	refuseNative?: boolean;
 	piTools?: string[];
 	defaultPiTools?: string[];
 	active?: string[];
@@ -54,6 +60,21 @@ export async function createLoanFixture(options: {
 	vi.stubEnv("PI_ACP_LOAN_FIXTURE", peer);
 	vi.stubEnv("PI_ACP_LOAN_NODE", process.execPath);
 	if (options.synth) vi.stubEnv("PI_ACP_LOAN_SYNTH", "1");
+	if (options.nativeProfile) vi.stubEnv("PI_ACP_LOAN_NATIVE_PROFILE", "1");
+	if (options.refuseNative) vi.stubEnv("PI_ACP_LOAN_REFUSE_NATIVE", "1");
+	if (options.nativeConfig || options.nativeProfile) {
+		writeFileSync(
+			join(dir, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					notes: { command: "~/bin/notes", args: ["serve"], env: { N: "1" }, exposure: "direct" },
+					web: { url: "http://127.0.0.1:9/mcp", exposure: "direct" },
+					hidden_lab: { command: "lab", exposure: "codemode" },
+					off: { command: "off", exposure: "direct", enabled: false },
+				},
+			}),
+		);
+	}
 	writeFileSync(
 		join(dir, "roger.json"),
 		JSON.stringify({

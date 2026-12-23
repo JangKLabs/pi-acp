@@ -21,7 +21,7 @@ import {
 import { VERSION } from "../../config.ts";
 import type { ExtensionUIContext } from "../../core/extensions/types.ts";
 import type { AcpFamily, AcpPrompt, AcpTarget, DonorSessionSummary, LateAnswer, PreviewBlock } from "./connection.ts";
-import { sessionTools } from "./mcp.ts";
+import { resolveNativeMcpDeclarations, sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpNativePermissions } from "./native-permissions.ts";
 import { ConnectionProjections, compact, SessionProjections } from "./projections.ts";
@@ -32,6 +32,14 @@ import { AcpUsage } from "./usage.ts";
 
 const STEERING = "pi.sameTurnSteering";
 const STEERING_VERSION = "messageId/1";
+
+/**
+ * A donor that writes client MCP declarations into its own managed registry advertises
+ * `capabilities._meta.roger.nativeMcpProfile` (nested, unlike the flat dotted markers).
+ */
+function nativeMcpProfile(meta: unknown): boolean {
+	return (meta as { roger?: { nativeMcpProfile?: unknown } } | null | undefined)?.roger?.nativeMcpProfile === true;
+}
 
 export const acpV2: AcpFamily = {
 	provider: "ACPx",
@@ -217,6 +225,19 @@ export const acpV2: AcpFamily = {
 					target.notify?.("ACPv2 agent does not offer MCP over ACP; Pi tools are not lent on this route");
 					lending = undefined;
 				}
+				// Such a donor reads its registry once, when it starts: only a session/new that is
+				// the first setup request can carry native declarations. A resume (or its fallback)
+				// starts the donor first, so those servers stay on Pi's loan, as before this offer.
+				const nativeSubset =
+					!target.ephemeral && nativeMcpProfile(result.capabilities?._meta)
+						? resolveNativeMcpDeclarations(cwd)
+						: [];
+				const native = resumeId ? [] : nativeSubset;
+				if (nativeSubset.length && !native.length) {
+					target.notify?.(
+						`ACP agent takes native MCP servers only on a new session; ${nativeSubset.map((server) => server.name).join(", ")} stay on Pi's tool loan for this session`,
+					);
+				}
 				const tools = sessionTools(
 					target,
 					provider,
@@ -263,13 +284,27 @@ export const acpV2: AcpFamily = {
 						tools.register,
 						(sessionId, mcpServers) =>
 							agent.request("session/resume", { sessionId, cwd, mcpServers, ...setup }, options),
-						(mcpServers) => {
+						async (mcpServers) => {
 							// The failed resume may have streamed updates for an ID the peer will reuse.
 							if (resumeId && !target.ephemeral) {
 								opening = [];
 								setupUsage.clear();
 							}
-							return agent.request("session/new", { cwd, mcpServers, ...setup }, options);
+							try {
+								return await agent.request(
+									"session/new",
+									{ cwd, mcpServers: [...mcpServers, ...native], ...setup },
+									options,
+								);
+							} catch (error) {
+								// A donor that already read its registry refuses late declarations. The
+								// session still opens, with those servers behind Pi's loan.
+								if (!native.length || !(error instanceof RequestError) || error.code !== -32602) throw error;
+								target.notify?.(
+									`ACP agent refused native MCP servers; ${native.map((server) => server.name).join(", ")} stay on Pi's tool loan for this session`,
+								);
+								return await agent.request("session/new", { cwd, mcpServers, ...setup }, options);
+							}
 						},
 					);
 					const id = session.sessionId;

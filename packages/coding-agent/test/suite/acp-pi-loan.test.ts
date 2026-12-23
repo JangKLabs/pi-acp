@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxToolCall, registerFauxProvider } from "@earendil-works/pi-ai/compat";
@@ -532,6 +532,62 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 					]),
 				}),
 			});
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("declares the native-eligible subset when the donor writes its own registry", async () => {
+		const f = await fixture({ loan: true, nativeProfile: true });
+		try {
+			await f.select();
+			await f.harness.session.prompt("allow");
+			const declared = f
+				.readWire()
+				.filter((entry) => "declared" in entry)
+				.at(-1)?.declared as Record<string, unknown>[];
+			expect(declared.map((server) => server.name)).toEqual(["pi", "notes", "web"]);
+			expect(declared[1]).toEqual({
+				type: "stdio",
+				name: "notes",
+				command: join(homedir(), "bin/notes"),
+				args: ["serve"],
+				env: [{ name: "N", value: "1" }],
+			});
+			expect(declared[2]).toEqual({ type: "http", name: "web", url: "http://127.0.0.1:9/mcp" });
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("leaves session/new unchanged when the donor does not offer a native registry", async () => {
+		const f = await fixture({ loan: true, nativeConfig: true });
+		try {
+			await f.select();
+			await f.harness.session.prompt("allow");
+			const declared = f
+				.readWire()
+				.filter((entry) => "declared" in entry)
+				.at(-1)?.declared as Record<string, unknown>[];
+			expect(declared).toEqual([expect.objectContaining({ type: "acp", name: "pi" })]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("opens the session on the loan when the donor refuses late native declarations", async () => {
+		const f = await fixture({ loan: true, nativeProfile: true, refuseNative: true });
+		const notify = vi.fn();
+		try {
+			await f.select({ notify });
+			await f.harness.session.prompt("allow");
+			const wire = f.readWire();
+			expect(wire).toContainEqual({ refusedNative: ["pi", "notes", "web"] });
+			const declared = wire.filter((entry) => "declared" in entry).at(-1)?.declared as Record<string, unknown>[];
+			expect(declared).toEqual([expect.objectContaining({ type: "acp", name: "pi" })]);
+			expect(notify).toHaveBeenCalledTimes(1);
+			expect(notify.mock.calls[0][0]).toContain("notes, web");
+			expect(getAssistantTexts(f.harness).filter(Boolean)).toEqual(["Pi accepted"]);
 		} finally {
 			await f.close();
 		}
