@@ -435,6 +435,8 @@ class SessionReader {
 	private readonly agent: ClientContext;
 	private readonly usage: AcpUsage;
 	private lastResponse?: AcpResponse;
+	/** The donor's last reported state, also between turns. */
+	private working = false;
 	private readonly nativePermissions?: AcpNativePermissions;
 	private readonly onConfig?: (options: SessionConfigOption[]) => void;
 	readonly sessionId: string;
@@ -548,6 +550,7 @@ class SessionReader {
 	}
 
 	receive(event: SessionUpdate): void {
+		if (SessionUpdate.isStateUpdate(event)) this.working = !StateUpdate.isIdle(event);
 		if (this.stopped || this.project(event)) return;
 		if (SessionUpdate.isConfigOptionUpdate(event)) {
 			this.onConfig?.(event.configOptions);
@@ -645,7 +648,8 @@ class SessionReader {
 			response,
 			inserted: false,
 			ready: Promise.withResolvers<void>(),
-			active: false,
+			// A donor that already works by itself does not say so again for this prompt.
+			active: this.working,
 			buffer: [],
 			nativeReview: this.nativePermissions ? new AbortController() : undefined,
 			localSignal: signal,

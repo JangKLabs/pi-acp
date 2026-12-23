@@ -216,6 +216,31 @@ describe("ACPx host projections over the SDK stream", () => {
 		expect(f.widgets.get("acp-subagents")?.join(" ")).not.toMatch(/Scout|idle/);
 	});
 
+	it("ends a prompt that the donor took in while it was already working by itself", async () => {
+		f = fixture();
+		const session = await f.start();
+		// Claude goes on by itself when a background sub-agent reports. It says so once, before the prompt.
+		f.update({ sessionUpdate: "state_update", state: "running" });
+		await f.flush();
+		const response = new AcpResponse(
+			getModel("openai", "gpt-4o"),
+			() => {},
+			() => false,
+			() => {},
+		);
+		const settled = vi.fn();
+		const turn = session.prompt([text("and?")], response);
+		void turn.then(settled, settled);
+		await vi.waitFor(() => expect(f.sent).toContainEqual(expect.objectContaining({ method: "session/prompt" })));
+		f.update({ sessionUpdate: "user_message", messageId: "inserted", content: [text("and?")] });
+		f.update({ sessionUpdate: "agent_message_chunk", messageId: "answer", content: text("both") });
+		await f.flush();
+		expect(settled).not.toHaveBeenCalled();
+		f.update({ sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" });
+		await f.flush();
+		expect(settled).toHaveBeenCalledWith("end_turn");
+	});
+
 	it("decodes split UTF-8 terminal output, replaces snapshots, and sends cancel only for an active terminal", async () => {
 		f = fixture();
 		const session = await f.start();
