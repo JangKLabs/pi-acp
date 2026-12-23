@@ -196,6 +196,10 @@ export async function createAgentSessionServices(
 		}
 	}
 	extensionsResult.runtime.pendingVirtualModelRegistrations = [];
+	// Extensions that finish discovering later must not queue for a runner: --list-models never binds one.
+	extensionsResult.runtime.registerVirtualModel = (definition) => {
+		extensionsResult.runtime.trackVirtualModel(definition, modelRuntime.registerVirtualModel(definition));
+	};
 	await modelRuntime.refresh({ allowNetwork: false });
 	// A warning, like invalid settings: the runtime keeps working without the file's models, and an error would
 	// make the CLI exit.

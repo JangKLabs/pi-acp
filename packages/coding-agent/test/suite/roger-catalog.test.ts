@@ -108,6 +108,8 @@ case "$*" in
   'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;
   'acp list --json --target muse') echo "$$ $*" >> "$D/log"; exec cat "$D/target" ;;
   'acp list --json --target custom') echo "$$ $*" >> "$D/log"; exec cat "$D/custom-target" ;;
+  'acp list --json --target grok') echo "$$ $*" >> "$D/log"; exec cat "$D/grok-target" ;;
+  'acp list --json --target codex') echo "$$ $*" >> "$D/log"; exec cat "$D/codex-target" ;;
   'acp list --json --target agy --candidate gemini-4-carbon') echo "$$ $*" >> "$D/log"; exec cat "$D/candidate" ;;
   'acp open --agent-default agy/default') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-session-options-agent.mjs" "$D/wire" mode-only ;;
   'acp open agy/gemini-4-neon') echo "$$ $*" >> "$D/log"; exec node "$D/loan-peer.mjs" "$D/wire" ;;
@@ -1027,6 +1029,17 @@ esac\n`,
 			}),
 		);
 
+		for (const [target, model_id] of [
+			["grok", "grok-4.7"],
+			["codex", "gpt-6.3-astra"],
+		]) {
+			const donor = { ...agy, key: `${target}/${model_id}`, target, harness: target, model_id };
+			writeFileSync(
+				join(dir, `${target}-target`),
+				JSON.stringify({ version: 1, models: [{ ...donor, display_name: `Donor ${target}` }] }),
+			);
+		}
+
 		const start = log().length;
 		const seeded = await createHarness({
 			extensionFactories: [acp, (pi) => roger(pi, undefined, harness.session.modelRuntime)],
@@ -1065,8 +1078,14 @@ esac\n`,
 			seeded.session.agent.state.model = unknownModel;
 			expect(() => seeded.session.setThinkingLevel("xhigh")).not.toThrow();
 
-			// Picker refresh populates known unprobed targets from ModelsStore without probing them,
-			// and probes only the unseeded custom target:
+			// The background pass probes every unprobed target; donor rows replace the filled ones.
+			await vi.waitFor(() =>
+				expect(
+					["grok/grok-4.7", "codex/gpt-6.3-astra", "custom/probed"].map(
+						(id) => runtime.getModel("ACPx", id)?.name,
+					),
+				).toEqual(["Donor grok", "Donor codex", "Probed Custom"]),
+			);
 			await runtime.refreshPickerModels(new AbortController().signal);
 			expect(runtime.getModel("ACPx", "grok/grok-4.7")?.contextWindow).toBe(
 				runtime.getPhysicalModel("xai", "grok-4.7")!.contextWindow,
@@ -1076,18 +1095,14 @@ esac\n`,
 				runtime.getPhysicalModel("openai-codex", "gpt-6.3-astra")!.contextWindow,
 			);
 			expect(runtime.getModel("ACPx", "custom/probed")?.name).toBe("Probed Custom");
+			// Both the startup pass and the refresh probe all three: the fake roger never warms its cache.
+			const calls = ["--no-probe", "--target codex", "--target custom", "--target grok"];
 			expect(
 				log()
 					.slice(start)
-					.map((line) => line.replace(/^\d+ /, "")),
-			).toEqual([
-				// Startup renders --no-probe fast, then converges the unseeded target in the background.
-				"acp list --json --no-probe",
-				"acp list --json --target custom",
-				// The picker refresh repeats the pair: the fake roger never warms its cache.
-				"acp list --json --no-probe",
-				"acp list --json --target custom",
-			]);
+					.map((line) => line.replace(/^\d+ acp list --json /, ""))
+					.sort(),
+			).toEqual([...calls, ...calls].sort());
 		} finally {
 			await seeded.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			seeded.cleanup();
@@ -1138,40 +1153,75 @@ esac\n`,
 		}
 	});
 
-	it("cold startup seeds a probe-only target from physical catalogs without probing it", async () => {
-		coldFake("ok");
+	it("cold startup fills probe-only targets, then each donor probe replaces its own filled rows", async () => {
+		const target = (name: string, allow?: string[]) => ({
+			target: name,
+			harness: name,
+			harness_label: name,
+			acp_version: 1,
+			allow_models: allow,
+		});
+		const unprobed = [
+			target("agy", ["gemini-4-carbon"]),
+			target("codex", ["gpt-6.3-astra"]),
+			target("grok", ["grok-4.7"]),
+		];
+		writeFileSync(join(dir, "pinned"), JSON.stringify({ version: 1, models: [], unprobed_targets: unprobed }));
+		writeFileSync(join(dir, "agy-target"), JSON.stringify({ version: 1, models: [agy] }));
+		// Like kimi: a probe that succeeds with no models and leaves no cache entry behind.
+		writeFileSync(join(dir, "grok-target"), JSON.stringify({ version: 1, models: [] }));
 		writeFileSync(
-			join(dir, "pinned"),
-			JSON.stringify({
-				version: 1,
-				models: [],
-				unprobed_targets: [
-					{
-						target: "agy",
-						harness: "agy",
-						harness_label: "Antigravity",
-						acp_version: 1,
-						allow_models: ["gemini-4-carbon"],
-						exclude_models: [],
-					},
-				],
-			}),
+			join(dir, "roger"),
+			`#!/bin/sh
+D="$PI_ACP_CODING_AGENT_DIR"
+echo "$*" >> "$D/log"
+case "$*" in
+  'acp list --json --no-probe') exec cat "$D/pinned" ;;
+  'acp list --json --target '*) while [ -d "$D" ] && [ ! -f "$D/release" ]; do sleep 0.02; done; exec cat "$D/$5-target" ;;
+  *) exit 1 ;;
+esac\n`,
+			{ mode: 0o755 },
 		);
+		const notify = vi.fn();
 		const start = log().length;
+		const calls = () => log().slice(start);
+		const probes = () => calls().filter((line) => line.includes("--target"));
 		const cold = await createHarness({
 			extensionFactories: [acp, (pi) => roger(pi, undefined, harness.session.modelRuntime)],
 		});
 		try {
+			await cold.session.bindExtensions({ uiContext: createTestUiContext({ notify }) });
 			const runtime = cold.session.modelRuntime;
-			await vi.waitFor(() => expect(runtime.getModel("ACPx", "agy/gemini-4-carbon")).toBeDefined());
-			expect(runtime.getModel("ACPx", "agy/gemini-4-carbon")?.name).toBe(
-				runtime.getPhysicalModel("google-ai-ultra", "gemini-4-carbon")?.name,
+			const has = (id: string) => runtime.getModel("ACPx", id) !== undefined;
+			const filled = ["agy/gemini-4-carbon", "codex/gpt-6.3-astra", "grok/grok-4.7"];
+			// First render does not wait for any donor.
+			expect(filled.map(has)).toEqual([true, true, true]);
+			await vi.waitFor(() => expect(probes()).toHaveLength(2));
+			// A picker opened and closed mid-probe starts no second probe and cancels none.
+			const picker = new AbortController();
+			const open = runtime.refreshPickerModels(picker.signal);
+			await vi.waitFor(() => expect(calls().filter((line) => line.endsWith("--no-probe"))).toHaveLength(2));
+			picker.abort();
+			await open.catch(() => {});
+			expect(probes().sort()).toEqual(["acp list --json --target agy", "acp list --json --target codex"]);
+			writeFileSync(join(dir, "release"), "");
+			// The donor lists hydrogen and not the filled-in carbon; an empty donor listing clears its rows.
+			await vi.waitFor(() =>
+				expect([has("agy/hydrogen"), has("agy/gemini-4-carbon"), has("grok/grok-4.7")]).toEqual([
+					true,
+					false,
+					false,
+				]),
 			);
-			expect(
-				log()
-					.slice(start)
-					.some((line) => line.includes("--target agy")),
-			).toBe(false);
+			// codex has no reply file, so its probe fails: the filled rows stay, with a warning.
+			await vi.waitFor(() =>
+				expect(notify).toHaveBeenCalledWith(expect.stringMatching(/codex could not be probed/), "warning"),
+			);
+			expect(has("codex/gpt-6.3-astra")).toBe(true);
+			expect(probes()).toHaveLength(3);
+			// Roger still calls grok unprobed; the refill must not bring back rows the donor denied.
+			await runtime.refreshPickerModels(new AbortController().signal);
+			expect([has("agy/hydrogen"), has("grok/grok-4.7"), has("codex/gpt-6.3-astra")]).toEqual([true, false, true]);
 		} finally {
 			await cold.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			cold.cleanup();
@@ -1202,23 +1252,18 @@ esac\n`,
 		}
 	});
 
-	it("--list-models converges picker-only catalogs so probe-only agy is printed", async () => {
+	it("--list-models prints what the donor lists for a cold probe-only target", () => {
 		coldFake("ok");
-		const cold = await createHarness({ extensionFactories: [acp, (pi) => roger(pi)] });
-		const out: string[] = [];
-		const logSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
-			out.push(args.map(String).join(" "));
+		const result = spawnSync(process.execPath, [cliPath, "--list-models"], {
+			cwd: dir,
+			encoding: "utf8",
+			env: { ...process.env, ...cliEnv() },
+			timeout: 15_000,
 		});
-		try {
-			await cold.session.bindExtensions({ uiContext: createTestUiContext() });
-			await listModels(cold.session.modelRuntime, undefined, new AbortController().signal);
-			expect(out.join("\n")).toContain("agy/hydrogen");
-		} finally {
-			logSpy.mockRestore();
-			await cold.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-			cold.cleanup();
-		}
-	});
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toContain("agy/hydrogen");
+		expect(result.stdout).not.toContain("agy/gemini");
+	}, 20_000);
 
 	it("--help documents ACPx statically, without any catalog call", async () => {
 		const { printHelp } = await import("../../src/cli/args.ts");
