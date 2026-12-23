@@ -379,7 +379,10 @@ export function registerAgent(
 				? ` from ${before.toLocaleString("en-US")} to ${after.toLocaleString("en-US")} tokens`
 				: "";
 			const done = `${name} compacted its own context${size}`;
-			say(`${done}.`, "info");
+			say(
+				`${done}.${donor.uninstructed ? " Its command takes no instructions, so yours were not used." : ""}`,
+				"info",
+			);
 			const { firstKeptEntryId, tokensBefore, previousSummary } = event.preparation;
 			if (donor.summary?.trim()) return { compaction: { summary: donor.summary, firstKeptEntryId, tokensBefore } };
 			// Nothing stands in for the older messages, so Pi's copy keeps them, for another model to read.

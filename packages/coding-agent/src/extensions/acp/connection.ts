@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { ndJsonStream, type SendRequestOptions, type Stream } from "@agentclientprotocol/sdk";
-import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExtensionUIContext } from "../../core/extensions/types.ts";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
@@ -134,6 +134,8 @@ export interface DonorCompaction {
 	after?: number;
 	/** What it answered instead of, or beside, a report. */
 	said?: string;
+	/** The person's instructions were left out: the command declares no input for them. */
+	uninstructed?: boolean;
 }
 
 interface AcpSession {
@@ -350,7 +352,8 @@ export class AcpConnection {
 		thinkingLevel?: ModelThinkingLevel,
 	): Promise<DonorCompaction | undefined> {
 		const session = await raceWithAbortSignal(this.ready, signal);
-		if (!session.watchCompaction || !session.commands?.some(({ name }) => name === "compact")) return;
+		const command = session.commands?.filter(AvailableCommand.isCommand).find(({ name }) => name === "compact");
+		if (!session.watchCompaction || !command) return;
 		// The person can compact right after stopping a turn that the donor is still ending.
 		await raceWithAbortSignal(
 			Promise.resolve(this.pending).catch(() => {}),
@@ -358,12 +361,18 @@ export class AcpConnection {
 		);
 		const reported = session.watchCompaction();
 		const { checkpoint } = this;
-		const text = instructions?.trim() ? `/compact ${instructions.trim()}` : "/compact";
+		// Without a declared input, text after the command can mean something else. agy runs it as the next task.
+		const wanted = instructions?.trim();
+		const text = wanted && command.input ? `/compact ${wanted}` : "/compact";
 		await this.prompt([{ type: "text", text }], response, () => {}, signal, undefined, thinkingLevel);
 		this.checkpoint = checkpoint;
 		const { content } = await response.stream.result();
 		const said = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-		return { ...reported(), ...(said.trim() && { said: said.trim() }) };
+		return {
+			...reported(),
+			...(said.trim() && { said: said.trim() }),
+			...(wanted && !command.input && { uninstructed: true }),
+		};
 	}
 
 	async prompt(

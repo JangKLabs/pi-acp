@@ -317,7 +317,10 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			// One summary, not two: the host writes its own only where the donor gave none.
 			expect(hostSummary).toHaveBeenCalledTimes(summary === "host summary" ? 1 : 0);
 			const prompts = f.readWire().flatMap((entry) => entry.prompt ?? []);
-			expect(prompts.slice(2)).toEqual(asked ? ["/compact Keep the release name"] : []);
+			// agy runs any text after /compact as the next task, and declares no input for it.
+			const command = compact === "bare" ? "/compact" : "/compact Keep the release name";
+			expect(prompts.slice(2)).toEqual(asked ? [command] : []);
+			if (compact === "bare") expect(notify.mock.calls.flat().join()).toMatch(/takes no instructions/);
 			const said = notify.mock.calls.map(([message]) => message).join("\n");
 			expect(said).toMatch(notice);
 			const kept = session.messages.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content));

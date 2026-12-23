@@ -325,7 +325,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		send({id,result:{configOptions:[model,thought]}});
 	} else if (method === "session/prompt") {
 		if (process.env.PI_ACP_LOAN_COMPACT && turn === 0 && process.env.PI_ACP_LOAN_COMPACT !== "absent")
-			update("available_commands_update", { availableCommands: [{ type: "command", name: "compact", description: "Free up context" }] });
+			update("available_commands_update", { availableCommands: [{ type: "command", name: "compact", description: "Free up context", ...(process.env.PI_ACP_LOAN_COMPACT !== "bare" && { input: { type: "text", hint: "what to keep" } }) }] });
 		void prompt(id,params).catch((error) => { console.error(error); process.exit(1); });
 	}else if(method==="tool_call/cancel"){
  trace({cancelTool:params});
