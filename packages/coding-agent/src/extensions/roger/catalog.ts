@@ -229,6 +229,12 @@ export async function registerCatalog(
 		}
 	>();
 	let stopped = false;
+	let warnUi: ((message: string, type?: "info" | "warning" | "error") => void) | undefined;
+	/** Surface a probe failure where the operator can see it: the session UI, else stderr. */
+	function warn(message: string): void {
+		if (warnUi) warnUi(message, "warning");
+		else console.error(`Warning: ${message}`);
+	}
 
 	const findPhysical = runtime ? runtime.getPhysicalModel.bind(runtime) : undefined;
 	const listPhysical = runtime?.getPhysicalModels ? runtime.getPhysicalModels.bind(runtime) : undefined;
@@ -252,6 +258,86 @@ export async function registerCatalog(
 		}
 	}
 
+	/**
+	 * Seed unprobed targets from the physical catalogs, then probe the rest. Shared by the
+	 * picker (signal) path and the plain startup path so a cold cache converges the same way.
+	 * Roger does not serialize probes (its catalog merge takes a short lock only after the
+	 * probe), so concurrency is bounded here rather than one donor per target at once.
+	 * Returns the targets whose probe failed; they stay unprobed and retry on the next refresh.
+	 */
+	async function convergeUnprobed(catalog: z.infer<typeof listing>, signal?: AbortSignal): Promise<string[]> {
+		const failed: string[] = [];
+		if (!catalog.unprobed_targets.length) return failed;
+		const unknown: string[] = [];
+		for (const target of catalog.unprobed_targets) {
+			const seeded = listPhysical
+				? harnessModels(listPhysical, target.harness).filter((m) => listsModel(target, m.id))
+				: [];
+			if (seeded.length) {
+				for (const m of seeded) {
+					catalog.models.push({
+						key: `${target.target}/${m.id}`,
+						target: target.target,
+						harness: target.harness,
+						harness_label: target.harness_label,
+						acp_version: target.acp_version,
+						model_id: m.id,
+						agent_default: false,
+						managed_v1_steering: target.managed_v1_steering,
+						display_name: m.name,
+						transport: "local",
+					});
+				}
+			} else {
+				unknown.push(target.target);
+			}
+		}
+		const restoreSet = new Set(catalog.restore_agent_defaults);
+		const queue = [...unknown];
+		const worker = async () => {
+			for (;;) {
+				const target = queue.shift();
+				if (target === undefined || stopped || signal?.aborted) return;
+				const sub = await queryListing(["acp", "list", "--json", "--target", target], signal, 25_000);
+				if (stopped || signal?.aborted) return;
+				if (!sub) {
+					failed.push(target);
+					continue;
+				}
+				catalog.models.push(...sub.models);
+				for (const t of sub.restore_agent_defaults) restoreSet.add(t);
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
+		catalog.restore_agent_defaults = [...restoreSet];
+		return failed;
+	}
+
+	let converging = false;
+	/** After the fast no-probe render, probe in the background and re-apply when results land. */
+	async function backgroundConverge(base: z.infer<typeof listing>): Promise<void> {
+		if (converging || stopped || !base.unprobed_targets.length) return;
+		converging = true;
+		try {
+			const catalog = {
+				...base,
+				models: [...base.models],
+				restore_agent_defaults: [...base.restore_agent_defaults],
+				unprobed_targets: [...base.unprobed_targets],
+			};
+			const failed = await convergeUnprobed(catalog);
+			if (stopped) return;
+			applyCatalog(catalog);
+			if (failed.length) {
+				warn(
+					`ACPx: ${failed.join(", ")} could not be probed yet; still listed as available and retried on the next catalog refresh`,
+				);
+			}
+		} finally {
+			converging = false;
+		}
+	}
+
 	async function list(signal?: AbortSignal, onlyTarget?: string, candidate?: string): Promise<void> {
 		let catalog: z.infer<typeof listing> | undefined;
 		if (signal && !onlyTarget && !candidate && listPhysical) {
@@ -262,43 +348,13 @@ export async function registerCatalog(
 				// Older Roger builds omit unprobed_targets; fall back to full listing when cold.
 				catalog = await queryListing(["acp", "list", "--json"], signal, 25_000);
 				if (stopped || signal.aborted || !catalog) return;
-			} else if (catalog.unprobed_targets.length) {
-				const unknownTargets: string[] = [];
-				for (const target of catalog.unprobed_targets) {
-					const seeded = harnessModels(listPhysical, target.harness).filter((m) => listsModel(target, m.id));
-					if (seeded.length) {
-						for (const m of seeded) {
-							catalog.models.push({
-								key: `${target.target}/${m.id}`,
-								target: target.target,
-								harness: target.harness,
-								harness_label: target.harness_label,
-								acp_version: target.acp_version,
-								model_id: m.id,
-								agent_default: false,
-								managed_v1_steering: target.managed_v1_steering,
-								display_name: m.name,
-								transport: "local",
-							});
-						}
-					} else {
-						unknownTargets.push(target.target);
-					}
-				}
-				if (unknownTargets.length) {
-					const probed = await Promise.all(
-						unknownTargets.map((target) =>
-							queryListing(["acp", "list", "--json", "--target", target], signal, 25_000),
-						),
+			} else {
+				const failed = await convergeUnprobed(catalog, signal);
+				if (stopped || signal.aborted) return;
+				if (failed.length) {
+					warn(
+						`ACPx: ${failed.join(", ")} could not be probed yet; still listed as available and retried on the next catalog refresh`,
 					);
-					if (stopped || signal.aborted) return;
-					const restoreSet = new Set(catalog.restore_agent_defaults);
-					for (const sub of probed) {
-						if (!sub) continue;
-						catalog.models.push(...sub.models);
-						for (const t of sub.restore_agent_defaults) restoreSet.add(t);
-					}
-					catalog.restore_agent_defaults = [...restoreSet];
 				}
 			}
 		} else {
@@ -325,7 +381,19 @@ export async function registerCatalog(
 				if (signal) throw new Error("Invalid ACPx catalog response");
 				return;
 			}
+			// The plain no-parameter path renders the fast --no-probe output now and converges
+			// probe-only targets in the background, exactly as the picker path does.
+			if (!signal && !onlyTarget && !candidate) void backgroundConverge(catalog);
 		}
+		applyCatalog(catalog, signal, onlyTarget, candidate);
+	}
+
+	function applyCatalog(
+		catalog: z.infer<typeof listing>,
+		signal?: AbortSignal,
+		onlyTarget?: string,
+		candidate?: string,
+	): void {
 		const live = new Map<string, z.infer<typeof row>>();
 		const restoreTargets = new Set(catalog.restore_agent_defaults);
 		for (const model of catalog.models) {
@@ -368,7 +436,10 @@ export async function registerCatalog(
 			findPhysical
 		) {
 			const physical = catalogModel(findPhysical, listPhysical, proposed.harness, candidate, proposed.display_name);
-			if (!physical) return list(signal, onlyTarget);
+			if (!physical) {
+				void list(signal, onlyTarget);
+				return;
+			}
 			live.set(`${onlyTarget}/${candidate}`, {
 				...proposed,
 				key: `${onlyTarget}/${candidate}`,
@@ -480,6 +551,7 @@ export async function registerCatalog(
 	let unsubscribe: (() => void) | undefined;
 	pi.on("session_start", (_event, ctx) => {
 		unsubscribe?.();
+		warnUi = (message, type) => ctx.ui.notify(message, type);
 		unsubscribe = ctx.modelRegistry.onModelPickerOpen(list);
 	});
 	pi.on("session_shutdown", () => {

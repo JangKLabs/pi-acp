@@ -952,7 +952,9 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 				printHelp(flags);
 			} else {
 				const pattern = typeof parsed.listModels === "string" ? parsed.listModels : undefined;
-				await listModels(modelRuntime, pattern, AbortSignal.timeout(15_000));
+				// An explicit listing waits for picker-only catalogs to converge (cold probe-only
+				// ACPx targets); startup itself never blocks on this. Bounded, not unbounded.
+				await listModels(modelRuntime, pattern, AbortSignal.timeout(60_000));
 			}
 			process.exit(0);
 		}

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1080,10 +1080,164 @@ esac\n`,
 				log()
 					.slice(start)
 					.map((line) => line.replace(/^\d+ /, "")),
-			).toEqual(["acp list --json --no-probe", "acp list --json --no-probe", "acp list --json --target custom"]);
+			).toEqual([
+				// Startup renders --no-probe fast, then converges the unseeded target in the background.
+				"acp list --json --no-probe",
+				"acp list --json --target custom",
+				// The picker refresh repeats the pair: the fake roger never warms its cache.
+				"acp list --json --no-probe",
+				"acp list --json --target custom",
+			]);
 		} finally {
 			await seeded.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			seeded.cleanup();
 		}
+	});
+
+	/** Cold-cache premise: --no-probe reports agy only as an unprobed target, with no models. */
+	function coldFake(agyProbe: "ok" | "fail") {
+		writeFileSync(
+			join(dir, "pinned"),
+			JSON.stringify({
+				version: 1,
+				models: [],
+				unprobed_targets: [
+					{ target: "agy", harness: "agy", harness_label: "Antigravity", acp_version: 1, exclude_models: [] },
+				],
+			}),
+		);
+		writeFileSync(join(dir, "agy-target"), JSON.stringify({ version: 1, models: [agy] }));
+		writeFileSync(
+			join(dir, "roger"),
+			`#!/bin/sh
+D="$PI_ACP_CODING_AGENT_DIR"
+case "$*" in
+  'acp list --json --no-probe') echo "$*" >> "$D/log"; exec cat "$D/pinned" ;;
+  'acp list --json --target agy') echo "$*" >> "$D/log"; ${agyProbe === "ok" ? 'exec cat "$D/agy-target"' : "exit 1"} ;;
+  'acp list --json') echo "$*" >> "$D/log"; ${agyProbe === "ok" ? 'exec cat "$D/agy-target"' : "exit 1"} ;;
+  *) echo "$*" >> "$D/log"; exit 1 ;;
+esac\n`,
+			{ mode: 0o755 },
+		);
+	}
+
+	it("cold no-parameter startup renders fast, then converges probe-only agy in the background", async () => {
+		coldFake("ok");
+		const start = log().length;
+		const cold = await createHarness({ extensionFactories: [acp, (pi) => roger(pi)] });
+		try {
+			const runtime = cold.session.modelRuntime;
+			// The fast --no-probe render has no agy row: nothing blocked startup on a probe.
+			expect(runtime.getModel("ACPx", "agy/hydrogen")).toBeUndefined();
+			expect(log().slice(start)[0]).toBe("acp list --json --no-probe");
+			await vi.waitFor(() => expect(runtime.getModel("ACPx", "agy/hydrogen")).toBeDefined());
+			expect(log().slice(start)).toEqual(["acp list --json --no-probe", "acp list --json --target agy"]);
+		} finally {
+			await cold.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			cold.cleanup();
+		}
+	});
+
+	it("cold startup seeds a probe-only target from physical catalogs without probing it", async () => {
+		coldFake("ok");
+		writeFileSync(
+			join(dir, "pinned"),
+			JSON.stringify({
+				version: 1,
+				models: [],
+				unprobed_targets: [
+					{
+						target: "agy",
+						harness: "agy",
+						harness_label: "Antigravity",
+						acp_version: 1,
+						allow_models: ["gemini-4-carbon"],
+						exclude_models: [],
+					},
+				],
+			}),
+		);
+		const start = log().length;
+		const cold = await createHarness({
+			extensionFactories: [acp, (pi) => roger(pi, undefined, harness.session.modelRuntime)],
+		});
+		try {
+			const runtime = cold.session.modelRuntime;
+			await vi.waitFor(() => expect(runtime.getModel("ACPx", "agy/gemini-4-carbon")).toBeDefined());
+			expect(runtime.getModel("ACPx", "agy/gemini-4-carbon")?.name).toBe(
+				runtime.getPhysicalModel("google-ai-ultra", "gemini-4-carbon")?.name,
+			);
+			expect(
+				log()
+					.slice(start)
+					.some((line) => line.includes("--target agy")),
+			).toBe(false);
+		} finally {
+			await cold.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			cold.cleanup();
+		}
+	});
+
+	it("a failed probe warns instead of silently omitting, and the next refresh retries it", async () => {
+		coldFake("fail");
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const notify = vi.fn();
+		const cold = await createHarness({ extensionFactories: [acp, (pi) => roger(pi)] });
+		try {
+			await cold.session.bindExtensions({ uiContext: createTestUiContext({ notify }) });
+			const runtime = cold.session.modelRuntime;
+			// The warning lands on the session UI once bound, else on stderr; either is honest.
+			const warned = () =>
+				errors.mock.calls.some((c) => String(c[0]).includes("could not be probed")) ||
+				notify.mock.calls.some((c) => String(c[0]).includes("could not be probed"));
+			await vi.waitFor(() => expect(warned()).toBe(true));
+			expect(runtime.getModel("ACPx", "agy/hydrogen")).toBeUndefined();
+			coldFake("ok");
+			await runtime.refreshPickerModels(new AbortController().signal);
+			expect(runtime.getModel("ACPx", "agy/hydrogen")).toBeDefined();
+		} finally {
+			errors.mockRestore();
+			await cold.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			cold.cleanup();
+		}
+	});
+
+	it("--list-models converges picker-only catalogs so probe-only agy is printed", async () => {
+		coldFake("ok");
+		const cold = await createHarness({ extensionFactories: [acp, (pi) => roger(pi)] });
+		const out: string[] = [];
+		const logSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+			out.push(args.map(String).join(" "));
+		});
+		try {
+			await cold.session.bindExtensions({ uiContext: createTestUiContext() });
+			await listModels(cold.session.modelRuntime, undefined, new AbortController().signal);
+			expect(out.join("\n")).toContain("agy/hydrogen");
+		} finally {
+			logSpy.mockRestore();
+			await cold.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			cold.cleanup();
+		}
+	});
+
+	it("--help documents ACPx statically, without any catalog call", async () => {
+		const { printHelp } = await import("../../src/cli/args.ts");
+		const out: string[] = [];
+		const logSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+			out.push(args.map(String).join(" "));
+		});
+		const before = existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8") : "";
+		try {
+			printHelp();
+		} finally {
+			logSpy.mockRestore();
+		}
+		const help = stripAnsi(out.join("\n"));
+		expect(help).toContain("ACPx (donor harnesses via Roger)");
+		expect(help).toContain("ACPx <target>/<model>");
+		expect(help).toContain("roger acp list --json");
+		expect(help).toContain("probe-only");
+		expect(help).toContain("Authentication and configuration live with");
+		expect(existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8") : "").toBe(before);
 	});
 });

@@ -466,6 +466,17 @@ ${chalk.bold("Examples:")}
   ${APP_NAME} --export ~/${CONFIG_DIR_NAME}/agent/sessions/--path--/session.jsonl
   ${APP_NAME} --export session.jsonl output.html
 
+${chalk.bold("ACPx (donor harnesses via Roger):")}
+  ACPx bridges external coding-agent harnesses (donors) such as Antigravity, Muse, Kimi,
+  Grok, Codex and Claude Code through Roger. Their models appear as ACPx <target>/<model>
+  in --list-models and in the model picker, and are selected like any other model:
+    ${APP_NAME} --model ACPx/agy/gemini-4-neon "..."
+  The catalog comes from "roger acp list --json" (targets plus their models). Targets with
+  no static catalog (probe-only, e.g. agy) are resolved by a live probe: the first listing
+  renders immediately and converges in the background; --list-models waits for convergence.
+  Run "roger acp list" to see available targets. Authentication and configuration live with
+  the donor harness itself, not with Pi; Pi stores no donor credentials.
+
 ${chalk.bold("Environment Variables:")}
   ANTHROPIC_AUTH_TOKEN             - Anthropic bearer auth token
   ANTHROPIC_API_KEY                - Anthropic Claude API key
