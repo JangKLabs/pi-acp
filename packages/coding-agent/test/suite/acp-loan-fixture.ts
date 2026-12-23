@@ -51,6 +51,8 @@ export async function createLoanFixture(options: {
 	refuseNative?: boolean;
 	/** How the peer's own /compact ends; "absent" offers no such command. */
 	compact?: "completed" | "bare" | "unreported" | "failed" | "silent" | "absent";
+	/** Pi's compaction settings for `compact`; by default its own copy is always long enough to cut. */
+	keepRecentTokens?: number;
 	piTools?: string[];
 	defaultPiTools?: string[];
 	active?: string[];
@@ -115,7 +117,11 @@ esac
 	let registerLateTool: (() => void) | undefined;
 	const harness = await createHarness({
 		sessionManager: options.persist ? SessionManager.create(dir, dir) : undefined,
-		...(options.compact && { settings: { compaction: { enabled: false, keepRecentTokens: 1, reserveTokens: 10 } } }),
+		...(options.compact && {
+			settings: {
+				compaction: { enabled: false, keepRecentTokens: options.keepRecentTokens ?? 1, reserveTokens: 10 },
+			},
+		}),
 		tools: [createTool("read", dir), createTool("write", dir)],
 		initialActiveToolNames: options.active ?? ["write"],
 		extensionFactories: [

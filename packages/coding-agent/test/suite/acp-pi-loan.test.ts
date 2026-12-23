@@ -335,6 +335,31 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
+	it("compacts a donor whose context is large while Pi's own copy is small", async () => {
+		const f = await fixture({ loan: true, compact: "completed", keepRecentTokens: 20000 });
+		const { session } = f.harness;
+		try {
+			await f.select();
+			await session.prompt("plain one");
+			expect(await session.compact()).toMatchObject({ summary: "DONOR SUMMARY" });
+			expect(f.readWire().filter((entry) => entry.prompt)).toEqual([
+				{ prompt: "plain one" },
+				{ prompt: "/compact" },
+			]);
+			expect(session.messages.filter((m) => m.role === "user")).toHaveLength(1);
+		} finally {
+			await f.close();
+		}
+		const bare = await fixture({ loan: true, compact: "absent", keepRecentTokens: 20000 });
+		try {
+			await bare.select();
+			await bare.harness.session.prompt("plain one");
+			await expect(bare.harness.session.compact()).rejects.toThrow("session too small");
+		} finally {
+			await bare.close();
+		}
+	});
+
 	it("lends its tools to a sub-agent the donor announced, and to no other session", async () => {
 		const f = await fixture({ loan: true });
 		const { session } = f.harness;
