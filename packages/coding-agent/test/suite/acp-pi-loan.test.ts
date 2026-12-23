@@ -9,7 +9,7 @@ import { createTool } from "../../src/core/tools/index.ts";
 import acp from "../../src/extensions/acp/index.ts";
 import { PiToolLoan } from "../../src/extensions/acp/pi-tools.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
-import { createLoanFixture as fixture } from "./acp-loan-fixture.ts";
+import { BACKGROUND_BASH_TEXT, createLoanFixture as fixture } from "./acp-loan-fixture.ts";
 import { createHarness, getAssistantTexts, getToolResult } from "./harness.ts";
 
 /** The result of the latest lent codemode script, as the ACP peer received it. */
@@ -85,6 +85,31 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			} finally {
 				await f.close();
 			}
+		}
+	});
+
+	it("marks a real background bash handoff without mistaking the same plaintext for a handoff", async () => {
+		const f = await fixture({ loan: true, backgroundBash: true, piTools: ["bash"], active: ["bash"] });
+		try {
+			await f.select();
+			await f.harness.session.prompt("background-job");
+			await f.harness.session.prompt("stdout-only");
+			const content = [{ type: "text", text: BACKGROUND_BASH_TEXT }];
+			expect(f.readWire().filter((entry) => entry.bash)).toEqual([
+				{
+					bash: "background-job",
+					reply: {
+						resultType: "complete",
+						isError: false,
+						content,
+						_meta: { "roger/backgroundJob": { id: "bg-1234abcd", delivery: "follow_up" } },
+					},
+				},
+				{ bash: "stdout-only", reply: { resultType: "complete", isError: false, content } },
+			]);
+			expect(getToolResult(f.harness, "bash").content).toEqual(content);
+		} finally {
+			await f.close();
 		}
 	});
 

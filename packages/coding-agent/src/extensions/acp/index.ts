@@ -318,6 +318,7 @@ export function registerAgent(
 						return { block: true, reason: `Tool "${event.toolName}" is not lent on this ACP route` };
 				})
 			: undefined;
+		const offToolResult = loan && pi.on("tool_result", (event) => loan.captureBackgroundJob(event));
 		const offShutdown = pi.on("session_shutdown", close);
 		const offAgentEnd =
 			loan &&
@@ -368,6 +369,7 @@ export function registerAgent(
 			if (remote) live.ledger.record(live.ledgerEntry(remote), "closed");
 			offEnd();
 			offNested?.();
+			offToolResult?.();
 			offShutdown();
 			offAgentEnd?.();
 			offModel?.();
