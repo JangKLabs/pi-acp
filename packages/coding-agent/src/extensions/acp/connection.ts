@@ -124,6 +124,18 @@ interface AcpClient {
 	previewSession?(sessionId: string, cwd: string, options: SendRequestOptions): Promise<PreviewBlock[]>;
 }
 
+/** What a donor reported about compacting its own context. ACP leaves both the report and the summary optional. */
+export interface DonorCompaction {
+	status?: string | null;
+	summary?: string;
+	error?: string | null;
+	/** The size of its context, as it reports it. */
+	before?: number;
+	after?: number;
+	/** What it answered instead of, or beside, a report. */
+	said?: string;
+}
+
 interface AcpSession {
 	readonly resumed: boolean;
 	readonly resumableId?: string;
@@ -131,6 +143,8 @@ interface AcpSession {
 	readonly selectors?: AcpSessionSelectors;
 	readonly commands?: readonly AvailableCommand[];
 	readonly firstCommands?: Promise<void>;
+	/** Collects what the donor reports about compaction from here on. */
+	watchCompaction?(): () => DonorCompaction;
 	readonly donorCaps?: DonorCaps;
 	steer?(text: string, record: () => Promise<void>): Promise<void>;
 	cancelTool?(key: string): Promise<void>;
@@ -326,6 +340,30 @@ export class AcpConnection {
 		} finally {
 			if (this.pending === change) this.pending = undefined;
 		}
+	}
+
+	/** Ask the donor to compact its own context, by its own command. `undefined` when it offers none. */
+	async compact(
+		response: AcpResponse,
+		instructions?: string,
+		signal?: AbortSignal,
+		thinkingLevel?: ModelThinkingLevel,
+	): Promise<DonorCompaction | undefined> {
+		const session = await raceWithAbortSignal(this.ready, signal);
+		if (!session.watchCompaction || !session.commands?.some(({ name }) => name === "compact")) return;
+		// The person can compact right after stopping a turn that the donor is still ending.
+		await raceWithAbortSignal(
+			Promise.resolve(this.pending).catch(() => {}),
+			signal,
+		);
+		const reported = session.watchCompaction();
+		const { checkpoint } = this;
+		const text = instructions?.trim() ? `/compact ${instructions.trim()}` : "/compact";
+		await this.prompt([{ type: "text", text }], response, () => {}, signal, undefined, thinkingLevel);
+		this.checkpoint = checkpoint;
+		const { content } = await response.stream.result();
+		const said = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+		return { ...reported(), ...(said.trim() && { said: said.trim() }) };
 	}
 
 	async prompt(
