@@ -49,6 +49,10 @@ export async function createLoanFixture(options: {
 	nativeProfile?: boolean;
 	/** The peer refuses the first session/new that carries native declarations, with -32602. */
 	refuseNative?: boolean;
+	/** How the peer's own /compact ends; "absent" offers no such command. */
+	compact?: "completed" | "bare" | "unreported" | "failed" | "silent" | "absent";
+	/** Pi's compaction settings for `compact`; by default its own copy is always long enough to cut. */
+	keepRecentTokens?: number;
 	piTools?: string[];
 	defaultPiTools?: string[];
 	active?: string[];
@@ -60,6 +64,7 @@ export async function createLoanFixture(options: {
 	vi.stubEnv("PI_ACP_LOAN_FIXTURE", peer);
 	vi.stubEnv("PI_ACP_LOAN_NODE", process.execPath);
 	if (options.synth) vi.stubEnv("PI_ACP_LOAN_SYNTH", "1");
+	if (options.compact) vi.stubEnv("PI_ACP_LOAN_COMPACT", options.compact);
 	if (options.nativeProfile) vi.stubEnv("PI_ACP_LOAN_NATIVE_PROFILE", "1");
 	if (options.refuseNative) vi.stubEnv("PI_ACP_LOAN_REFUSE_NATIVE", "1");
 	if (options.nativeConfig || options.nativeProfile) {
@@ -112,6 +117,11 @@ esac
 	let registerLateTool: (() => void) | undefined;
 	const harness = await createHarness({
 		sessionManager: options.persist ? SessionManager.create(dir, dir) : undefined,
+		...(options.compact && {
+			settings: {
+				compaction: { enabled: false, keepRecentTokens: options.keepRecentTokens ?? 1, reserveTokens: 10 },
+			},
+		}),
 		tools: [createTool("read", dir), createTool("write", dir)],
 		initialActiveToolNames: options.active ?? ["write"],
 		extensionFactories: [

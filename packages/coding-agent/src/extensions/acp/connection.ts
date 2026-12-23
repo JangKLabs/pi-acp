@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { ndJsonStream, type SendRequestOptions, type Stream } from "@agentclientprotocol/sdk";
-import type { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { AvailableCommand } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExtensionUIContext } from "../../core/extensions/types.ts";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
@@ -124,6 +124,20 @@ interface AcpClient {
 	previewSession?(sessionId: string, cwd: string, options: SendRequestOptions): Promise<PreviewBlock[]>;
 }
 
+/** What a donor reported about compacting its own context. ACP leaves both the report and the summary optional. */
+export interface DonorCompaction {
+	status?: string | null;
+	summary?: string;
+	error?: string | null;
+	/** The size of its context, as it reports it. */
+	before?: number;
+	after?: number;
+	/** What it answered instead of, or beside, a report. */
+	said?: string;
+	/** The person's instructions were left out: the command declares no input for them. */
+	uninstructed?: boolean;
+}
+
 interface AcpSession {
 	readonly resumed: boolean;
 	readonly resumableId?: string;
@@ -131,6 +145,8 @@ interface AcpSession {
 	readonly selectors?: AcpSessionSelectors;
 	readonly commands?: readonly AvailableCommand[];
 	readonly firstCommands?: Promise<void>;
+	/** Collects what the donor reports about compaction from here on. */
+	watchCompaction?(): () => DonorCompaction;
 	readonly donorCaps?: DonorCaps;
 	steer?(text: string, record: () => Promise<void>): Promise<void>;
 	cancelTool?(key: string): Promise<void>;
@@ -326,6 +342,37 @@ export class AcpConnection {
 		} finally {
 			if (this.pending === change) this.pending = undefined;
 		}
+	}
+
+	/** Ask the donor to compact its own context, by its own command. `undefined` when it offers none. */
+	async compact(
+		response: AcpResponse,
+		instructions?: string,
+		signal?: AbortSignal,
+		thinkingLevel?: ModelThinkingLevel,
+	): Promise<DonorCompaction | undefined> {
+		const session = await raceWithAbortSignal(this.ready, signal);
+		const command = session.commands?.filter(AvailableCommand.isCommand).find(({ name }) => name === "compact");
+		if (!session.watchCompaction || !command) return;
+		// The person can compact right after stopping a turn that the donor is still ending.
+		await raceWithAbortSignal(
+			Promise.resolve(this.pending).catch(() => {}),
+			signal,
+		);
+		const reported = session.watchCompaction();
+		const { checkpoint } = this;
+		// Without a declared input, text after the command can mean something else. agy runs it as the next task.
+		const wanted = instructions?.trim();
+		const text = wanted && command.input ? `/compact ${wanted}` : "/compact";
+		await this.prompt([{ type: "text", text }], response, () => {}, signal, undefined, thinkingLevel);
+		this.checkpoint = checkpoint;
+		const { content } = await response.stream.result();
+		const said = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+		return {
+			...reported(),
+			...(said.trim() && { said: said.trim() }),
+			...(wanted && !command.input && { uninstructed: true }),
+		};
 	}
 
 	async prompt(

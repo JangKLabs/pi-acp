@@ -14,7 +14,14 @@ import { THINKING_LEVEL_OPTIONS } from "../../core/defaults.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
 import type { VirtualModelDefinition } from "../../core/virtual-models.ts";
-import { AcpConnection, type AcpFamily, type AcpPrompt, type Launch, type ModelCapabilities } from "./connection.ts";
+import {
+	AcpConnection,
+	type AcpFamily,
+	type AcpPrompt,
+	type DonorCompaction,
+	type Launch,
+	type ModelCapabilities,
+} from "./connection.ts";
 import { AcpElicitation } from "./elicitation.ts";
 import { type ActiveRoute, type DonorRouteControl, registerLiveControls, syncEffort } from "./live-controls.ts";
 import { AcpNativePermissions } from "./native-permissions.ts";
@@ -318,6 +325,73 @@ export function registerAgent(
 						return { block: true, reason: `Tool "${event.toolName}" is not lent on this ACP route` };
 				})
 			: undefined;
+		// The donor holds the context that fills up, so its own compact command does the work, and what it
+		// did is what Pi shows. Pi summarizes by itself only for a donor that has no such command.
+		const offCompact = pi.on("session_before_compact", async (event, compactCtx) => {
+			const { model } = compactCtx;
+			if (compactCtx.sessionManager !== manager || !model) return;
+			if (model.provider !== family.provider || model.id !== id) return;
+			if (endpoints.get(manager) !== live || connection.disconnected) return;
+			const say = (message: string, type: "info" | "warning" | "error") => {
+				const text = replaceControlCharacters(message);
+				if (compactCtx.hasUI) compactCtx.ui.notify(text, type);
+				else console.error(text);
+			};
+			const response = new AcpResponse(
+				model,
+				() => {},
+				() => false,
+				() => {},
+			);
+			let donor: DonorCompaction | undefined;
+			try {
+				donor = await connection.compact(
+					response,
+					event.customInstructions,
+					event.signal,
+					thinkingLevels && live.turn?.thinkingLevel,
+				);
+			} catch (error) {
+				if (!event.signal.aborted)
+					say(`${name} could not compact: ${error instanceof Error ? error.message : String(error)}`, "error");
+				return { cancel: true };
+			}
+			if (event.signal.aborted) return { cancel: true };
+			if (!donor) {
+				say(`${name} offers no compact command. Only Pi's copy of the conversation gets shorter.`, "warning");
+				return;
+			}
+			const { before, after } = donor;
+			const shrank = before !== undefined && after !== undefined && after < before;
+			// The report is optional in ACP. Without one, a smaller context is the evidence.
+			if (donor.error || (donor.status !== "completed" && (donor.status || !shrank))) {
+				const why = donor.error || donor.said || donor.status || "its context is as large as before";
+				say(`${name} did not compact: ${why}`, "error");
+				return { cancel: true };
+			}
+			const size = shrank
+				? ` from ${before.toLocaleString("en-US")} to ${after.toLocaleString("en-US")} tokens`
+				: "";
+			const done = `${name} compacted its own context${size}`;
+			say(
+				`${done}.${donor.uninstructed ? " Its command takes no instructions, so yours were not used." : ""}`,
+				"info",
+			);
+			const { firstKeptEntryId, previousSummary } = event.preparation;
+			// Pi's estimate adds up the donor's whole turn, tool rounds included.
+			const tokensBefore = before ?? event.preparation.tokensBefore;
+			if (donor.summary?.trim()) return { compaction: { summary: donor.summary, firstKeptEntryId, tokensBefore } };
+			// Nothing stands in for the older messages, so Pi's copy keeps them, for another model to read.
+			const note = `${done} and gave no summary. Nothing was removed here.`;
+			const last = event.branchEntries.findLast((entry) => entry.type === "compaction");
+			return {
+				compaction: {
+					summary: previousSummary ? `${previousSummary}\n\n${note}` : note,
+					firstKeptEntryId: last?.firstKeptEntryId ?? event.branchEntries[0].id,
+					tokensBefore,
+				},
+			};
+		});
 		const offShutdown = pi.on("session_shutdown", close);
 		const offAgentEnd =
 			loan &&
@@ -368,6 +442,7 @@ export function registerAgent(
 			if (remote) live.ledger.record(live.ledgerEntry(remote), "closed");
 			offEnd();
 			offNested?.();
+			offCompact();
 			offShutdown();
 			offAgentEnd?.();
 			offModel?.();

@@ -6,6 +6,7 @@ import { fauxAssistantMessage, fauxToolCall, registerFauxProvider } from "@earen
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
 import { createTool } from "../../src/core/tools/index.ts";
+import { AcpConnection } from "../../src/extensions/acp/connection.ts";
 import acp from "../../src/extensions/acp/index.ts";
 import { PiToolLoan } from "../../src/extensions/acp/pi-tools.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
@@ -285,6 +286,77 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			expect(select).toHaveBeenCalledTimes(hasUI ? 1 : 0);
 		} finally {
 			await f.close();
+		}
+	});
+
+	it.each([
+		{ compact: "completed", summary: "DONOR SUMMARY", asked: true, notice: /58,951 to 43,851 tokens/ },
+		// Codex and others give no summary. Pi keeps its whole copy and says what the donor did.
+		{ compact: "bare", summary: "no summary", asked: true, notice: /58,951 to 43,851 tokens/ },
+		{ compact: "unreported", summary: "no summary", asked: true, notice: /58,951 to 43,851 tokens/ },
+		{ compact: "failed", summary: undefined, asked: true, notice: /not enough to compact/ },
+		{ compact: "silent", summary: undefined, asked: true, notice: /did not compact/ },
+		{ compact: "absent", summary: "host summary", asked: false, notice: /no compact command/ },
+	] as const)("compacts the donor with the host: $compact", async ({ compact, summary, asked, notice }) => {
+		const f = await fixture({ loan: true, compact });
+		const { session } = f.harness;
+		const notify = vi.fn();
+		try {
+			await f.select({ notify });
+			await session.prompt("plain one");
+			await session.prompt("plain two");
+			const hostSummary = vi
+				.spyOn(AcpConnection, "summarize")
+				.mockImplementation(async (_live, _family, _target, _prompt, response) => {
+					response.write("s", "text", "host summary", "append");
+					response.finish("end_turn");
+				});
+			const result = await session.compact("Keep the release name").catch((error: Error) => error);
+			if (summary) expect(result).toMatchObject({ summary: expect.stringContaining(summary) });
+			else expect(result).toBeInstanceOf(Error);
+			// One summary, not two: the host writes its own only where the donor gave none.
+			expect(hostSummary).toHaveBeenCalledTimes(summary === "host summary" ? 1 : 0);
+			const prompts = f.readWire().flatMap((entry) => entry.prompt ?? []);
+			// agy runs any text after /compact as the next task, and declares no input for it.
+			const command = compact === "bare" ? "/compact" : "/compact Keep the release name";
+			expect(prompts.slice(2)).toEqual(asked ? [command] : []);
+			if (compact === "bare") expect(notify.mock.calls.flat().join()).toMatch(/takes no instructions/);
+			const said = notify.mock.calls.map(([message]) => message).join("\n");
+			expect(said).toMatch(notice);
+			const kept = session.messages.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content));
+			expect(kept.some((text) => text.includes("plain one"))).toBe(!/DONOR|host/.test(summary ?? ""));
+			expect(session.messages.some((m) => m.role === "compactionSummary")).toBe(!!summary);
+			// The same donor session goes on, without the old conversation sent again.
+			await session.prompt("plain three");
+			expect(f.readWire().filter((entry) => entry.setup)).toHaveLength(1);
+			expect(f.readWire().findLast((entry) => entry.prompt)).toEqual({ prompt: "plain three" });
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("compacts a donor whose context is large while Pi's own copy is small", async () => {
+		const f = await fixture({ loan: true, compact: "completed", keepRecentTokens: 20000 });
+		const { session } = f.harness;
+		try {
+			await f.select();
+			await session.prompt("plain one");
+			expect(await session.compact()).toMatchObject({ summary: "DONOR SUMMARY", tokensBefore: 58951 });
+			expect(f.readWire().filter((entry) => entry.prompt)).toEqual([
+				{ prompt: "plain one" },
+				{ prompt: "/compact" },
+			]);
+			expect(session.messages.filter((m) => m.role === "user")).toHaveLength(1);
+		} finally {
+			await f.close();
+		}
+		const bare = await fixture({ loan: true, compact: "absent", keepRecentTokens: 20000 });
+		try {
+			await bare.select();
+			await bare.harness.session.prompt("plain one");
+			await expect(bare.harness.session.compact()).rejects.toThrow("session too small");
+		} finally {
+			await bare.close();
 		}
 	});
 

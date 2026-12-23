@@ -20,7 +20,15 @@ import {
 
 import { VERSION } from "../../config.ts";
 import type { ExtensionUIContext } from "../../core/extensions/types.ts";
-import type { AcpFamily, AcpPrompt, AcpTarget, DonorSessionSummary, LateAnswer, PreviewBlock } from "./connection.ts";
+import type {
+	AcpFamily,
+	AcpPrompt,
+	AcpTarget,
+	DonorCompaction,
+	DonorSessionSummary,
+	LateAnswer,
+	PreviewBlock,
+} from "./connection.ts";
 import { resolveNativeMcpDeclarations, sessionTools } from "./mcp.ts";
 import { withMcpOverAcpHandler } from "./mcp-over-acp.ts";
 import type { AcpNativePermissions } from "./native-permissions.ts";
@@ -374,6 +382,7 @@ export const acpV2: AcpFamily = {
 						get commands() {
 							return active.commands;
 						},
+						watchCompaction: () => active.watchCompaction(),
 						cancelTool: (key) => active.cancelTool(key),
 						cancellableOperations: () => active.cancellableOperations(),
 						imagePrompts,
@@ -425,6 +434,7 @@ class SessionReader {
 	private readonly agent: ClientContext;
 	private readonly usage: AcpUsage;
 	private lastResponse?: AcpResponse;
+	private compaction?: DonorCompaction;
 	/** The donor's last reported state, also between turns. */
 	private working = false;
 	private readonly nativePermissions?: AcpNativePermissions;
@@ -530,6 +540,16 @@ class SessionReader {
 		);
 	}
 
+	watchCompaction(): () => DonorCompaction {
+		const watched: DonorCompaction = { before: this.usage.snapshot().used };
+		this.compaction = watched;
+		return () => {
+			if (this.compaction === watched) this.compaction = undefined;
+			watched.after = this.usage.snapshot().used;
+			return watched;
+		};
+	}
+
 	project(event: SessionUpdate): boolean {
 		if (!this.projections) return false;
 		if (SessionUpdate.isAvailableCommandsUpdate(event)) {
@@ -541,6 +561,7 @@ class SessionReader {
 
 	receive(event: SessionUpdate): void {
 		if (SessionUpdate.isStateUpdate(event)) this.working = !StateUpdate.isIdle(event);
+		if (this.compaction) updateCompaction(this.compaction, event);
 		if (this.stopped || this.project(event)) return;
 		if (SessionUpdate.isConfigOptionUpdate(event)) {
 			this.onConfig?.(event.configOptions);
@@ -711,6 +732,19 @@ function lateSink(onLate: LateAnswer): (event: SessionUpdate) => void {
 					.join("") ?? "";
 		}
 	};
+}
+
+function updateCompaction(compaction: DonorCompaction, event: SessionUpdate): void {
+	if (SessionUpdate.isCompactionUpdate(event)) {
+		if (event.status !== undefined) compaction.status = event.status;
+		if (event.error !== undefined) compaction.error = event.error;
+		if (event.summary !== undefined)
+			compaction.summary = event.summary
+				?.filter(ContentBlock.isText)
+				.map((c) => c.text)
+				.join("");
+	} else if (SessionUpdate.isCompactionSummaryChunk(event) && ContentBlock.isText(event.content))
+		compaction.summary = (compaction.summary ?? "") + event.content.text;
 }
 
 function update(response: AcpResponse, event: SessionUpdate): void {

@@ -118,6 +118,22 @@ async function prompt(id, params) {
 	send({id, result:{messageId}});
 	update("user_message", {messageId, content:params.prompt});
 	update("state_update", {state:"running"});
+	if (text.startsWith("/compact")) {
+		const report = (fields) => update("compaction_update", { compactionId: `compact-${turn}`, ...fields });
+		const how = process.env.PI_ACP_LOAN_COMPACT;
+		if (how !== "silent" && how !== "unreported") report({ status: "in_progress" });
+		if (how === "bare") report({ status: "completed" });
+		if (["completed", "bare", "unreported"].includes(how)) update("usage_update", { used: 43851, size: 200000 });
+		if (how === "failed") report({ status: "failed", error: "not enough to compact" });
+		if (how === "completed") {
+			update("compaction_summary_chunk", { compactionId: `compact-${turn}`, content: { type: "text", text: "DONOR " } });
+			update("compaction_summary_chunk", { compactionId: `compact-${turn}`, content: { type: "text", text: "SUMMARY" } });
+			report({ status: "completed" });
+		}
+		return update("state_update", { state: "idle", stopReason: "end_turn" });
+	}
+	if (text.startsWith("plain")) update("usage_update", { used: 58951, size: 200000 });
+	if (text.startsWith("plain")) return textReply(`answer to ${text}`, `answer-${turn}`);
 	if(text==="correction"){
  update("tool_call_update",{toolCallId:"observe-1",title:"corrected"});
  return textReply("ok","correction");
@@ -308,6 +324,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 		trace({ thought: params.value });
 		send({id,result:{configOptions:[model,thought]}});
 	} else if (method === "session/prompt") {
+		if (process.env.PI_ACP_LOAN_COMPACT && turn === 0 && process.env.PI_ACP_LOAN_COMPACT !== "absent")
+			update("available_commands_update", { availableCommands: [{ type: "command", name: "compact", description: "Free up context", ...(process.env.PI_ACP_LOAN_COMPACT !== "bare" && { input: { type: "text", hint: "what to keep" } }) }] });
 		void prompt(id,params).catch((error) => { console.error(error); process.exit(1); });
 	}else if(method==="tool_call/cancel"){
  trace({cancelTool:params});

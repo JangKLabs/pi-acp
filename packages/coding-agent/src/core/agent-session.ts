@@ -79,6 +79,7 @@ import {
 	estimateTokens,
 	generateBranchSummary,
 	prepareCompaction,
+	prepareWithoutCut,
 	shouldCompact,
 } from "./compaction/index.ts";
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVEL_OPTIONS } from "./defaults.ts";
@@ -3178,7 +3179,8 @@ export class AgentSession {
 			const settings = this.settingsManager.getCompactionSettings(model);
 			const pathEntries = this.sessionManager.getBranch();
 
-			const preparation = prepareCompaction(pathEntries, settings);
+			const cut = prepareCompaction(pathEntries, settings);
+			const preparation = cut ?? this._prepareElsewhere(model, pathEntries, settings);
 			if (!preparation) {
 				// Check why we can't compact
 				const lastEntry = pathEntries[pathEntries.length - 1];
@@ -3211,6 +3213,7 @@ export class AgentSession {
 					fromExtension = true;
 				}
 			}
+			if (!cut && !extensionCompaction) throw new Error("Nothing to compact (session too small)");
 
 			let summary: string;
 			let firstKeptEntryId: string;
@@ -3307,6 +3310,16 @@ export class AgentSession {
 		} finally {
 			this._clearManualCompactionState();
 		}
+	}
+
+	/** For a model behind an extension, such as an ACP agent, that keeps the context which fills up. */
+	private _prepareElsewhere(
+		model: Model<any>,
+		pathEntries: SessionEntry[],
+		settings: Parameters<typeof prepareWithoutCut>[1],
+	) {
+		if (!isVirtualModel(model) || !this._extensionRunner.hasHandlers("session_before_compact")) return;
+		return prepareWithoutCut(pathEntries, settings);
 	}
 
 	/**
@@ -3509,7 +3522,8 @@ export class AgentSession {
 			}
 
 			const pathEntries = this.sessionManager.getBranch();
-			const preparation = prepareCompaction(pathEntries, settings);
+			const cut = prepareCompaction(pathEntries, settings);
+			const preparation = cut ?? this._prepareElsewhere(model, pathEntries, settings);
 			if (!preparation) {
 				return false;
 			}
@@ -3544,6 +3558,10 @@ export class AgentSession {
 				}
 			}
 			abortController.signal.throwIfAborted();
+			if (!cut && !extensionCompaction) {
+				cancelledByExtension = true;
+				throw new Error("Compaction cancelled");
+			}
 
 			let summary: string;
 			let firstKeptEntryId: string;

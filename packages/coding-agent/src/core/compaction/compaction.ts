@@ -924,6 +924,30 @@ export function prepareCompaction(
 	};
 }
 
+/**
+ * A preparation that cuts nothing, for a model that keeps its context itself. Pi's copy can be small
+ * while that context is full, so its size does not decide whether there is something to compact.
+ */
+export function prepareWithoutCut(
+	pathEntries: SessionEntry[],
+	settings: CompactionSettings,
+): CompactionPreparation | undefined {
+	const last = pathEntries.at(-1);
+	if (!last || last.type === "compaction") return undefined;
+	const projection = buildSessionProjection(pathEntries);
+	const previous = pathEntries.findLast((entry) => entry.type === "compaction");
+	return {
+		firstKeptEntryId: previous?.firstKeptEntryId ?? pathEntries[0].id,
+		messagesToSummarize: [],
+		turnPrefixMessages: [],
+		isSplitTurn: false,
+		tokensBefore: estimateProjectedContextTokens(projection, pathEntries).tokens,
+		previousSummary: previous?.summary,
+		fileOps: createFileOps(),
+		settings,
+	};
+}
+
 // ============================================================================
 // Main compaction function
 // ============================================================================
