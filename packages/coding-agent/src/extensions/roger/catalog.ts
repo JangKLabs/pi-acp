@@ -27,14 +27,12 @@ const row = z
 		acp_version: z.union([z.literal(1), z.literal(2)]),
 		model_id: text,
 		agent_default: z.boolean().default(false),
-		managed_v1_steering: z.boolean().optional(),
 		display_name: text,
 		transport: z.enum(["local", "remote"]),
 		...modelCapabilities.shape,
 	})
 	.refine((r) => {
 		if (r.agent_default && (r.transport !== "local" || r.model_id !== "default")) return false;
-		if (r.managed_v1_steering && (r.transport !== "local" || r.agent_default)) return false;
 		const id = `${r.target}/${r.model_id}`;
 		return r.key === id || r.key === `acpx/${id}`;
 	});
@@ -207,7 +205,6 @@ export async function registerCatalog(
 			local: boolean;
 			restore: boolean;
 			synthesize: boolean;
-			managed: boolean;
 			facts: ReturnType<typeof capabilitiesOf>;
 			remove: () => void;
 		}
@@ -375,13 +372,6 @@ export async function registerCatalog(
 			const restore = unlisted || (agentDefault && restoreTargets.has(target));
 			// Roger adapts local v1 in open; remote v1 is forwarded as-is.
 			const synthesize = !local && version === 1;
-			// Existing tool and review grants take precedence over optional steering.
-			const managed =
-				!!model.managed_v1_steering &&
-				!(config.piTools?.[target] ?? config.defaultPiTools)?.length &&
-				!config.mcp?.[target]?.length &&
-				!config.mcpOverAcp?.[target]?.length &&
-				!config.piNativePermissions?.[target]?.length;
 			const label = target === model.harness ? model.harness_label : `${model.harness_label} · ${target}`;
 			const current = registered.get(id);
 			if (
@@ -392,7 +382,6 @@ export async function registerCatalog(
 				current.local === local &&
 				current.restore === restore &&
 				current.synthesize === synthesize &&
-				current.managed === managed &&
 				isDeepStrictEqual(current.facts, facts)
 			)
 				continue;
@@ -412,8 +401,7 @@ export async function registerCatalog(
 					start: "select",
 					mcp: config.mcp?.[target],
 					mcpOverAcp: config.mcpOverAcp?.[target],
-					managedRoger: managed,
-					piTools: managed ? [] : config.piTools?.[target],
+					piTools: config.piTools?.[target],
 					defaultPiTools: config.defaultPiTools,
 					piNativePermissions: config.piNativePermissions?.[target],
 					toolPolicy: local ? config.toolPolicy?.[target] : undefined,
@@ -436,7 +424,6 @@ export async function registerCatalog(
 				local,
 				restore,
 				synthesize,
-				managed,
 				facts,
 				remove,
 			});

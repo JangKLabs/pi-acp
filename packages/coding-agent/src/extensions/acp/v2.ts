@@ -153,10 +153,7 @@ export const acpV2: AcpFamily = {
 				connection.close(error);
 			},
 			async listSessions(cwd, options) {
-				const init = await ensureInitialized(options);
-				if (init.capabilities?._meta?.["roger.managed"]) {
-					throw new Error("ACP session listing requires an independent, unmanaged Roger launch");
-				}
+				await ensureInitialized(options);
 				const sessions: DonorSessionSummary[] = [];
 				let cursor: string | undefined;
 				for (let page = 0; page < 10; page++) {
@@ -175,10 +172,7 @@ export const acpV2: AcpFamily = {
 				return sessions;
 			},
 			async previewSession(targetSessionId, cwd, options) {
-				const init = await ensureInitialized(options);
-				if (init.capabilities?._meta?.["roger.managed"]) {
-					throw new Error("ACP session preview requires an independent, unmanaged Roger launch");
-				}
+				await ensureInitialized(options);
 				const collector = createPreviewCollector();
 				preview = { sessionId: targetSessionId, receive: collector.receive };
 				summarizing = true;
@@ -207,10 +201,6 @@ export const acpV2: AcpFamily = {
 					statuses = new ConnectionProjections(target.ui, notify);
 				}
 				const result = await ensureInitialized(options);
-				// A manual managed command may attach to an existing binding, where session/new
-				// means reattach. Only an independent launch may receive summary input.
-				if (target.ephemeral && result.capabilities?._meta?.["roger.managed"])
-					throw new Error("ACP summaries require an independent, unmanaged Roger launch");
 				// Some v2 peers omit the session marker but accept session/new. Try the
 				// requested setup without assuming support for any optional capabilities.
 				const sessionCaps = result.capabilities?.session ?? {};
@@ -230,7 +220,7 @@ export const acpV2: AcpFamily = {
 				// Such a donor reads its registry once, when it starts: only a session/new that is
 				// the first setup request can carry native declarations. A resume (or its fallback)
 				// starts the donor first, so the subset is not declared for this session; it stays
-				// reachable only where the route offers Pi's loan, and a managed cascade offers none.
+				// reachable only where the route offers Pi's loan.
 				const nativeSubset =
 					!target.ephemeral && nativeMcpProfile(result.capabilities?._meta)
 						? resolveNativeMcpDeclarations(cwd)
@@ -378,7 +368,7 @@ export const acpV2: AcpFamily = {
 								}
 							: undefined,
 						steer:
-							!target.ephemeral && !lending && sessionCaps._meta?.[STEERING] === STEERING_VERSION
+							!target.ephemeral && sessionCaps._meta?.[STEERING] === STEERING_VERSION
 								? (text, record) => active.steer(text, record)
 								: undefined,
 						get commands() {

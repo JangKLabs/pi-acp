@@ -204,23 +204,17 @@ export function registerAgent(
 	launch: Omit<Launch, "cwd"> & {
 		cwd?: string;
 		start?: "select" | "prompt";
-		managedRoger?: boolean;
 		catalogModel?: VirtualModelDefinition["catalogModel"];
 	},
 	name = id,
 	label?: string,
 ): () => void {
-	// A Roger owner is bound to a particular model and Pi conversation. Summaries
-	// keep the plain launch so they cannot take the writer or use its conversation.
-	function primaryLaunch(ctx: ExtensionContext): Launch {
-		const cwd = launch.cwd ?? ctx.cwd;
-		if (!launch.managedRoger) return { ...launch, cwd };
-		const args = [...launch.args, "--managed", "--binding", `pi-${ctx.sessionManager.getSessionId()}`];
-		return { ...launch, cwd, args, endpointArgs: undefined };
+	function launchFor(ctx: ExtensionContext): Launch {
+		return { ...launch, cwd: launch.cwd ?? ctx.cwd };
 	}
 	async function open(ctx: ExtensionContext): Promise<LiveEndpoint> {
 		const manager = ctx.sessionManager;
-		const primary = primaryLaunch(ctx);
+		const primary = launchFor(ctx);
 		const target = {
 			...primary,
 			mcpAccess: {
@@ -410,7 +404,7 @@ export function registerAgent(
 	const routeId = `${family.provider}/${id}`;
 	const routeControl: DonorRouteControl = {
 		async browseSessions(ctx, requestedSessionId) {
-			const plainLaunch: Launch = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+			const plainLaunch = launchFor(ctx);
 			await AcpConnection.inspectDonorSessions(family, plainLaunch, async ({ listSessions, previewSession }) => {
 				let targetId = requestedSessionId;
 				if (!targetId) {
@@ -443,7 +437,7 @@ export function registerAgent(
 			await ctx.fork(leafId, {
 				position: "at",
 				withSession: async (nextCtx) => {
-					const primary = primaryLaunch(nextCtx);
+					const primary = launchFor(nextCtx);
 					const route = routeKey(family, id, primary);
 					const endpoint = endpointKey(family, id, primary);
 					const newLocal = nextCtx.sessionManager.getSessionId();
@@ -612,7 +606,7 @@ export function registerAgent(
 						const run = async () => {
 							const abort = options?.signal;
 							abort?.throwIfAborted();
-							const target = { ...launch, cwd: launch.cwd ?? ctx.cwd };
+							const target = launchFor(ctx);
 							const active = endpoints.get(manager);
 							const live =
 								active?.key === endpointKey(family, id, target) && !active.connection.disconnected
@@ -698,7 +692,7 @@ export function registerAgent(
 						prompt,
 						response,
 						() => {
-							const target = primaryLaunch(ctx);
+							const target = launchFor(ctx);
 							if (reason === "user") steer = live.connection.steering;
 							const route = routeKey(family, id, target);
 							live.turn = {

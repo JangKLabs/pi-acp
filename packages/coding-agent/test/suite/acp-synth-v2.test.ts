@@ -1,16 +1,5 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
-import {
-	accessSync,
-	constants,
-	existsSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -79,6 +68,7 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 		);
 		vi.stubEnv("ROGER_ACP_CONFIG", config);
 		vi.stubEnv("ROGER_ACP_CACHE", join(dir, "cache"));
+		vi.stubEnv("XDG_STATE_HOME", dir);
 		vi.stubEnv("PI_ACP_CODING_AGENT_DIR", dir);
 	});
 
@@ -399,93 +389,69 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 		},
 	);
 
-	async function managed(
+	async function openFixture(
 		steering: boolean,
 		check: (h: Awaited<ReturnType<typeof createHarness>>, notices: string[]) => Promise<void>,
 	) {
 		if (steering) {
 			const spec = JSON.parse(readFileSync(config, "utf8"));
-			spec.targets[0].managed_v1_steering = true;
+			spec.targets[0].v1_steering = true;
 			spec.targets[0].command.push("--steering");
 			writeFileSync(config, JSON.stringify(spec));
 		}
-		const state = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "pi-m-"));
-		vi.stubEnv("HOME", state);
-		vi.stubEnv("XDG_CONFIG_HOME", join(state, "config"));
-		vi.stubEnv("XDG_CACHE_HOME", join(state, "cache"));
-		vi.stubEnv("XDG_STATE_HOME", state);
-		vi.stubEnv("ROGER_ACP_OWNER_EPOCH", undefined);
-		const key = "fixture/fixture";
-		const owners = join(state, "roger-acp", "owner");
-		const owner = spawn(binary!, ["acpx", "owner", "--key", key], { stdio: "ignore", timeout: 15_000 });
-		const finished = once(owner, "close");
-		try {
-			await vi.waitFor(
-				() => {
-					const [slot] = readdirSync(owners);
-					expect(existsSync(join(owners, slot, "sock"))).toBe(true);
+		const notices: string[] = [];
+		const h = await createHarness({
+			sessionManager: SessionManager.create(dir, join(dir, "disk")),
+			extensionFactories: [
+				acpExtension,
+				(pi) => {
+					pi.on("input", (event) =>
+						event.text === "transform" ? { action: "transform", text: "early" } : undefined,
+					);
+					registerAgent(pi, acpV2, "fixture", {
+						command: binary!,
+						args: launchArgs(acpV2),
+						cwd: dir,
+						piTools: [],
+						start: "select",
+					});
 				},
-				{ timeout: 5000 },
-			);
-			const notices: string[] = [];
-			const h = await createHarness({
-				sessionManager: SessionManager.create(dir, join(dir, "disk")),
-				extensionFactories: [
-					acpExtension,
-					(pi) => {
-						pi.on("input", (event) =>
-							event.text === "transform" ? { action: "transform", text: "early" } : undefined,
-						);
-						registerAgent(pi, acpV2, "managed", {
-							command: binary!,
-							args: ["acpx", "open", "--managed", key],
-							cwd: dir,
-							piTools: [],
-							start: "select",
-						});
-					},
-				],
+			],
+		});
+		try {
+			await h.session.bindExtensions({
+				mode: "tui",
+				uiContext: createTestUiContext({ notify: (text) => notices.push(text) }),
 			});
-			try {
-				await h.session.bindExtensions({
-					mode: "tui",
-					uiContext: createTestUiContext({ notify: (text) => notices.push(text) }),
-				});
-				await h.session.setModel(h.session.modelRuntime.getModel("ACPx", "managed")!);
-				await check(h, notices);
-			} finally {
-				await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-				h.cleanup();
-			}
-			expect((await finished)[0]).toBe(0);
-			expect(trace().flatMap((frame) => frame.method ?? [])).toEqual([
-				"initialize",
-				"session/new",
-				"session/set_config_option", // The managed key selects the fixture model.
-				"session/prompt",
-				...(steering ? ["session/prompt"] : []),
-				"session/close",
-			]);
+			await h.session.setModel(h.session.modelRuntime.getModel("ACPx", "fixture")!);
+			await check(h, notices);
 		} finally {
-			if (owner.exitCode === null && owner.signalCode === null) owner.kill();
-			await finished;
-			rmSync(state, { recursive: true, force: true });
+			await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			h.cleanup();
 		}
+		expect(trace().flatMap((frame) => frame.method ?? [])).toEqual([
+			"initialize",
+			"session/new",
+			"session/set_config_option", // The key selects the fixture model.
+			"session/prompt",
+			...(steering ? ["session/prompt"] : []),
+			"session/close",
+		]);
 	}
 
-	it("runs a managed no-loan session through Pi's strict ACPv2 client", async () => {
-		await managed(false, async (h, notices) => {
+	it("runs an ordinary no-loan session through Pi's strict ACPv2 client", async () => {
+		await openFixture(false, async (h, notices) => {
 			await h.session.prompt("/acpx-options");
 			expect(notices.at(-1)).not.toContain("Steering:");
-			await h.session.prompt("managed input");
-			expect(getAssistantTexts(h)).toEqual(["echo:managed input"]);
+			await h.session.prompt("fixture input");
+			expect(getAssistantTexts(h)).toEqual(["echo:fixture input"]);
 		});
 	}, 20_000);
 
 	it.each(["early", "late", "reject"])(
-		"steers a running managed turn once: %s reply",
+		"steers a running turn once: %s reply",
 		async (kind) => {
-			await managed(true, async (h, notices) => {
+			await openFixture(true, async (h, notices) => {
 				await h.session.prompt("/acpx-options");
 				expect(notices.at(-1)).toContain("Steering: one text instruction");
 				const first = h.session.prompt("hold");
@@ -534,19 +500,13 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 		20_000,
 	);
 
-	it("opens an opted-in picker model on its own binding and summarizes outside the owner", async () => {
+	it("steers a picker model with tools lent and summarizes in a separate session", async () => {
 		const spec = JSON.parse(readFileSync(config, "utf8"));
-		spec.targets[0].managed_v1_steering = true;
+		spec.targets[0].v1_steering = true;
 		spec.targets[0].command.push("--steering");
 		writeFileSync(config, JSON.stringify(spec));
 		symlinkSync(binary!, join(dir, "roger"));
 		vi.stubEnv("PATH", `${dir}:${dirname(binary!)}:${process.env.PATH}`);
-		vi.stubEnv("ROGER_ACP_OWNER_EPOCH", undefined);
-		const state = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "pi-p-"));
-		vi.stubEnv("HOME", state);
-		vi.stubEnv("XDG_STATE_HOME", state);
-		vi.stubEnv("XDG_CONFIG_HOME", join(state, "config"));
-		vi.stubEnv("XDG_CACHE_HOME", join(state, "cache"));
 		const notices: string[] = [];
 		const h = await createHarness({
 			settings: { compaction: { keepRecentTokens: 1 } },
@@ -576,13 +536,12 @@ describe.skipIf(!binary)("Pi and the real Roger synthesized ACP2 face", () => {
 			const prompts = trace().filter((f) => f.method === "session/prompt");
 			expect(prompts.slice(0, 3).map((f) => f.input)).toEqual(["hold", "early", "next"]);
 			expect(prompts).toHaveLength(4);
-			expect(prompts[3].pid).not.toBe(prompts[0].pid);
+			expect(prompts[3].pid).toBe(prompts[0].pid);
 			expect(prompts[3].sessionId).not.toBe(prompts[0].sessionId);
 		} finally {
 			if (h.session.isStreaming) await h.session.abort();
 			await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			h.cleanup();
-			rmSync(state, { recursive: true, force: true });
 		}
 	}, 20_000);
 
