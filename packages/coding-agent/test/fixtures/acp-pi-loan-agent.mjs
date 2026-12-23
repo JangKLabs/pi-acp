@@ -128,7 +128,7 @@ async function prompt(id, params) {
  }
  if (text.startsWith("inspect") || text==="repeat") {
  const toolCallId="observe-"+turn;
- const usage=text.startsWith("inspect-usage ")?JSON.parse(text.slice(14)):{inputTokens:7,outputTokens:2,totalTokens:12,cachedReadTokens:2,thoughtTokens:1};
+ const usage={inputTokens:7,outputTokens:2,totalTokens:12,cachedReadTokens:2,thoughtTokens:1};
  const report = fields=>update("tool_call_update",{toolCallId,...fields});
  update("usage_update",{used:60,size:100,cost:{amount:2,currency:"USD"}});
  report({name:"write",rawInput:{path:"not-local.txt"},status:"in_progress",locations:[{path:"p"}],capabilities:{cancel:{}},_meta:claim("write",{requestId:"missing"})});

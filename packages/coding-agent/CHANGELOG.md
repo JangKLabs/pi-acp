@@ -41,7 +41,6 @@
 ### Fixed
 
 - Switching from one ACPx agent to another and back resumes the first agent's own session instead of silently opening a new one. Its next prompt includes what happened in between, once, with the other agent's replies marked as another agent's. A prompt that never got an answer now blocks resuming only the agent it was sent to
-- Token counts for ACPx agents whose input already includes cached tokens (Grok) no longer count those tokens twice, which showed false "Cache miss" notices and inflated input totals
 - ACPx checks `--thinking` and model suffixes such as `:xhigh` against the selected model before the first prompt, even when the catalog has no levels for it. Pi shows the live level and rechecks explicit choices after reconnecting instead of silently sending at a different level
 - `/acpx-options thought_level` accepts newly offered levels on unpinned routes. Pi keeps the choice with the live model, including native-only values, and blocks a send if the agent withdraws an explicit choice
 - A copied Pi-ACP bundle without package metadata now uses the fork's profile and Roger settings instead of stock Pi's
