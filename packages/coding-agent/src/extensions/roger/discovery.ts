@@ -70,7 +70,7 @@ const settings = z.strictObject({
 	piNativePermissions: routeOverrides(z.array(z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/))),
 	/** Predeclared guest tool bans for local Roger opens, keyed by target. */
 	toolPolicy: routeOverrides(z.strictObject({ deny: z.array(z.string().trim().min(1)) })),
-	/** Elicitation handling on local Roger targets: forward forms/URLs (default) or text+cancel. */
+	/** Elicitation handling on local Roger targets: cancel+text (default) or opt-in form/URL forwarding. */
 	elicitation: routeOverrides(z.enum(["forward", "text"])),
 	/** Explicit session controls by target. */
 	sessionOptions: routeOverrides(sessionOptions),

@@ -48,7 +48,7 @@ export interface Launch {
 	piNativePermissions?: string[];
 	/** Consumed during Roger initialization, not an interactive reviewer. */
 	toolPolicy?: { deny: string[] };
-	/** Local Roger elicitation handling: round-trip forms/URLs (default) or render as text and cancel. */
+	/** Local Roger elicitation handling: cancel+render as text (default) or opt-in form/URL round-trip ("forward"). */
 	elicitation?: "forward" | "text";
 	/** Explicit session controls for a direct local ACP2 target. */
 	sessionOptions?: AcpSessionOptions;
