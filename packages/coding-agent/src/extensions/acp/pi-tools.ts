@@ -14,6 +14,7 @@ import * as z from "zod/v4";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { createCodemodeSection } from "../codemode/tool.ts";
+import { TOOL_SEARCH_TOOL_NAME } from "../tool-search/tool.ts";
 import { attribution } from "./observation.ts";
 import type { AcpResponse } from "./response.ts";
 
@@ -21,6 +22,7 @@ export const PI_TOOL_SERVER = "pi";
 /** Lends every active Pi tool that does not itself reach other tools. */
 export const ALL_TOOLS = "*";
 const CODEMODE = "codemode";
+const TOOL_SEARCH = TOOL_SEARCH_TOOL_NAME;
 /** Lending is on by default for ACP2 routes: every active tool and codemode. */
 export const DEFAULT_LENT_TOOLS: readonly string[] = [ALL_TOOLS, CODEMODE];
 
@@ -318,14 +320,14 @@ export class PiToolLoan {
 
 	private activeTools() {
 		const active = new Set(this.pi.getActiveTools());
-		return this.pi
-			.getAllTools()
-			.filter(
-				(tool) =>
-					(this.names.has(ALL_TOOLS) || this.names.has(tool.name)) &&
-					active.has(tool.name) &&
-					(!tool.reachesTools || tool.name === CODEMODE),
-			);
+		return this.pi.getAllTools().filter(
+			(tool) =>
+				(this.names.has(ALL_TOOLS) || this.names.has(tool.name)) &&
+				active.has(tool.name) &&
+				// The two discovery surfaces ride along like codemode: deferred exposure relies on
+				// tool_search, and codemode scripts carry their own searchTools() inside Pi.
+				(!tool.reachesTools || tool.name === CODEMODE || tool.name === TOOL_SEARCH),
+		);
 	}
 
 	private describe(tool: { name: string; description: string }): string {

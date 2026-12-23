@@ -12,6 +12,7 @@ import { createTool } from "../../src/core/tools/index.ts";
 import acp from "../../src/extensions/acp/index.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import roger from "../../src/extensions/roger/index.ts";
+import { createToolSearchExtension } from "../../src/extensions/tool-search/index.ts";
 import { createHarness, createTestUiContext } from "./harness.ts";
 
 const peer = fileURLToPath(new URL("../fixtures/acp-pi-loan-agent.mjs", import.meta.url));
@@ -38,6 +39,8 @@ export async function createLoanFixture(options: {
 	synth?: boolean;
 	/** Registers Pi's codemode extension and lends the given tools (default: read and write). */
 	codemode?: boolean;
+	/** Registers the tool_search extension and a deferred `probe` tool it can load. */
+	toolSearch?: boolean;
 	piTools?: string[];
 	defaultPiTools?: string[];
 	active?: string[];
@@ -90,7 +93,18 @@ esac
 			roger,
 			...(options.commands ? [acp] : []),
 			...(options.codemode ? [createCodemodeExtension()] : []),
+			...(options.toolSearch ? [createToolSearchExtension()] : []),
 			(pi) => {
+				if (options.toolSearch) {
+					pi.registerTool({
+						name: "probe",
+						label: "Probe",
+						description: "Probe the deferred lab instrument",
+						parameters: Type.Object({}),
+						exposure: "deferred",
+						execute: async () => ({ content: [{ type: "text", text: "from probe" }], details: undefined }),
+					});
+				}
 				if (options.namespaces) {
 					pi.registerPendingNamespace(
 						{ name: "warming", description: "Pending namespace" },

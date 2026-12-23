@@ -180,6 +180,16 @@ trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inve
 		textReply(result.result?.result?.isError ? "Pi veto" : "script done", `answer-${turn}`);
 		return;
 	}
+	if (text === "tool-search") {
+		const search = await mcp("tools/call", { name: "tool_search", arguments: { query: "deferred instrument" } });
+		trace({ search: search.result?.result ?? search.result?.error ?? search.error ?? "no result" });
+		const after = (await mcp("tools/list", {})).result?.result?.tools?.map((t) => t.name);
+		trace({ afterSearch: after });
+		const probe = await mcp("tools/call", { name: "probe", arguments: {} });
+		trace({ probe: probe.result?.result ?? probe.result?.error ?? probe.error ?? "no result" });
+		textReply("search done", `answer-${turn}`);
+		return;
+	}
 	const wrongSession = await permission("mcp_pi_write", args, "wrong-session");
 	trace({ wrongSession: wrongSession.result?.outcome });
 	const lazy = await permission("call_mcp_tool", {ServerName:"pi",ToolName:"write",Arguments:args});

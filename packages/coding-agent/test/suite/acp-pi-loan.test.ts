@@ -477,6 +477,52 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			}
 		},
 	);
+	it("lends tool_search when active so deferred tools stay reachable, and search loads them into the loan", async () => {
+		const f = await fixture({
+			loan: false,
+			codemode: true,
+			toolSearch: true,
+			active: ["read", "write", "tool_search"],
+		});
+		try {
+			await f.select();
+			await f.harness.session.prompt("tool-search");
+			const wire = f.readWire();
+			const inventory = wire.find((e) => e.inventory)?.inventory as string[];
+			// The discovery tool rides the loan; the deferred tool itself stays undeclared.
+			expect(inventory).toContain("tool_search");
+			expect(inventory).not.toContain("probe");
+			const search = wire.find((e) => e.search)?.search as { isError?: boolean; content?: { text: string }[] };
+			expect(search.isError).toBe(false);
+			expect(search.content?.[0]?.text).toContain("probe");
+			// A loaded tool is declared on the next listing and callable through the same loan.
+			expect(wire.find((e) => e.afterSearch)?.afterSearch).toContain("probe");
+			const probe = wire.find((e) => e.probe)?.probe as { isError?: boolean; content?: { text: string }[] };
+			expect(probe.isError).toBe(false);
+			expect(probe.content?.[0]?.text).toBe("from probe");
+			expect(f.hook.mock.calls).toEqual(expect.arrayContaining([["tool_search"], ["probe"]]));
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("keeps an active but unlent tool_search out of a named loan", async () => {
+		const f = await fixture({
+			loan: true,
+			codemode: true,
+			toolSearch: true,
+			piTools: ["read", "codemode"],
+			active: ["read", "write", "tool_search"],
+		});
+		try {
+			await f.select();
+			await f.harness.session.prompt("codemode-list");
+			expect(f.readWire()).toContainEqual(expect.objectContaining({ inventory: ["read", "codemode"] }));
+		} finally {
+			await f.close();
+		}
+	});
+
 	it("lends active tools and codemode by default", async () => {
 		const f = await fixture({ loan: false, codemode: true, active: ["read", "write"] });
 		try {
