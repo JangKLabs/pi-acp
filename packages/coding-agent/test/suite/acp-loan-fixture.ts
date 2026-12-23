@@ -39,6 +39,8 @@ export async function createLoanFixture(options: {
 	synth?: boolean;
 	/** Registers Pi's codemode extension and lends the given tools (default: read and write). */
 	codemode?: boolean;
+	/** Registers a pending `late` namespace whose tool registers when codemode runs. */
+	lateNamespace?: boolean;
 	/** Registers the tool_search extension and a deferred `probe` tool it can load. */
 	toolSearch?: boolean;
 	piTools?: string[];
@@ -85,6 +87,8 @@ esac
 	const entered = Promise.withResolvers<void>();
 	const releasePolicy = Promise.withResolvers<void>();
 	const policyAborted = vi.fn();
+	const lateReady = Promise.withResolvers<void>();
+	let registerLateTool: (() => void) | undefined;
 	const harness = await createHarness({
 		sessionManager: options.persist ? SessionManager.create(dir, dir) : undefined,
 		tools: [createTool("read", dir), createTool("write", dir)],
@@ -105,6 +109,26 @@ esac
 						execute: async () => ({ content: [{ type: "text", text: "from probe" }], details: undefined }),
 					});
 				}
+				if (options.lateNamespace) {
+					pi.registerPendingNamespace(
+						{ name: "late", description: "Late connecting namespace" },
+						lateReady.promise,
+					);
+					registerLateTool = () => {
+						if (!registerLateTool) return;
+						registerLateTool = undefined;
+						pi.registerTool({
+							name: "late__ping",
+							label: "Late ping",
+							description: "Ping the late namespace",
+							parameters: Type.Object({}),
+							namespace: { name: "late", description: "Late connecting namespace" },
+							exposure: "codemode",
+							execute: async () => ({ content: [{ type: "text", text: "from late" }], details: undefined }),
+						});
+						lateReady.resolve();
+					};
+				}
 				if (options.namespaces) {
 					pi.registerPendingNamespace(
 						{ name: "warming", description: "Pending namespace" },
@@ -122,6 +146,7 @@ esac
 				}
 				pi.on("tool_call", async (event, ctx) => {
 					hook(event.toolName);
+					if (event.toolName === "codemode" && registerLateTool) registerLateTool();
 					if (event.toolName === "write" && event.input.path === "veto.txt")
 						return { block: true, reason: "Pi policy veto" };
 					if (

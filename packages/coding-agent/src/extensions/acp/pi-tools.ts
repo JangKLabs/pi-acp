@@ -60,6 +60,9 @@ export class PiToolLoan {
 	>;
 	private sessionId?: string;
 	private serverId?: string;
+	/** First tools/list snapshot for the bound session; kept pinned so late tools and
+	 *  tool_search activations cannot mutate donor-declared MCP listings mid-session. */
+	private listedTools?: { name: string; description: string; inputSchema: Record<string, unknown> }[];
 
 	private turn?: Turn;
 	private yielded?: Pick<Turn, "signal" | "response">;
@@ -75,6 +78,7 @@ export class PiToolLoan {
 	}
 
 	bind(sessionId: string): void {
+		if (this.sessionId !== undefined && this.sessionId !== sessionId) this.listedTools = undefined;
 		this.sessionId = sessionId;
 	}
 
@@ -216,16 +220,17 @@ export class PiToolLoan {
 					},
 				};
 			case "tools/list":
+				this.listedTools ??= this.activeTools().map((tool) => ({
+					name: tool.name,
+					description: this.describe(tool),
+					inputSchema: JSON.parse(JSON.stringify(tool.parameters)) as Record<string, unknown>,
+				}));
 				return {
 					result: {
 						resultType: "complete",
 						cacheScope: "private",
 						ttlMs: 0,
-						tools: this.activeTools().map((tool) => ({
-							name: tool.name,
-							description: this.describe(tool),
-							inputSchema: tool.parameters,
-						})),
+						tools: this.listedTools,
 					},
 				};
 			case "tools/call": {

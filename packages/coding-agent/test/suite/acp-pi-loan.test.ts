@@ -495,12 +495,41 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			const search = wire.find((e) => e.search)?.search as { isError?: boolean; content?: { text: string }[] };
 			expect(search.isError).toBe(false);
 			expect(search.content?.[0]?.text).toContain("probe");
-			// A loaded tool is declared on the next listing and callable through the same loan.
-			expect(wire.find((e) => e.afterSearch)?.afterSearch).toContain("probe");
+			// After tool_search loads probe, tools/list stays pinned (no cache bust), while
+			// tools/call still routes to the newly active probe tool through Pi's loop.
+			expect(wire.find((e) => e.afterTools)?.afterTools).toEqual(wire.find((e) => e.beforeTools)?.beforeTools);
+			expect(wire.find((e) => e.afterSearch)?.afterSearch).not.toContain("probe");
 			const probe = wire.find((e) => e.probe)?.probe as { isError?: boolean; content?: { text: string }[] };
 			expect(probe.isError).toBe(false);
 			expect(probe.content?.[0]?.text).toBe("from probe");
 			expect(f.hook.mock.calls).toEqual(expect.arrayContaining([["tool_search"], ["probe"]]));
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("keeps tools/list and codemode description pinned when a pending namespace resolves mid-session", async () => {
+		const f = await fixture({
+			loan: false,
+			codemode: true,
+			lateNamespace: true,
+			active: ["read", "write"],
+		});
+		try {
+			await f.select();
+			await f.harness.session.prompt("late-namespace");
+			const wire = f.readWire();
+			const before = wire.find((e) => e.beforeTools)?.beforeTools;
+			const after = wire.find((e) => e.afterTools)?.afterTools;
+			expect(after).toEqual(before);
+			expect(lastScript(wire)).toMatchObject({
+				returned: expect.objectContaining({
+					isError: false,
+					content: expect.arrayContaining([
+						expect.objectContaining({ text: expect.stringContaining("from late") }),
+					]),
+				}),
+			});
 		} finally {
 			await f.close();
 		}
