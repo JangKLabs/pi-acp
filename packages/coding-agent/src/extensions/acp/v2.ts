@@ -227,7 +227,8 @@ export const acpV2: AcpFamily = {
 				}
 				// Such a donor reads its registry once, when it starts: only a session/new that is
 				// the first setup request can carry native declarations. A resume (or its fallback)
-				// starts the donor first, so those servers stay on Pi's loan, as before this offer.
+				// starts the donor first, so the subset is not declared for this session; it stays
+				// reachable only where the route offers Pi's loan, and a managed cascade offers none.
 				const nativeSubset =
 					!target.ephemeral && nativeMcpProfile(result.capabilities?._meta)
 						? resolveNativeMcpDeclarations(cwd)
@@ -235,7 +236,7 @@ export const acpV2: AcpFamily = {
 				const native = resumeId ? [] : nativeSubset;
 				if (nativeSubset.length && !native.length) {
 					target.notify?.(
-						`ACP agent takes native MCP servers only on a new session; ${nativeSubset.map((server) => server.name).join(", ")} stay on Pi's tool loan for this session`,
+						`ACP agent takes native MCP servers only on a new session; ${nativeSubset.map((server) => server.name).join(", ")} are not declared to the donor for this session and remain reachable only where this route offers Pi's tool loan`,
 					);
 				}
 				const tools = sessionTools(
@@ -298,10 +299,10 @@ export const acpV2: AcpFamily = {
 								);
 							} catch (error) {
 								// A donor that already read its registry refuses late declarations. The
-								// session still opens, with those servers behind Pi's loan.
+								// session still opens; the subset is not declared for it.
 								if (!native.length || !(error instanceof RequestError) || error.code !== -32602) throw error;
 								target.notify?.(
-									`ACP agent refused native MCP servers; ${native.map((server) => server.name).join(", ")} stay on Pi's tool loan for this session`,
+									`ACP agent refused native MCP servers; ${native.map((server) => server.name).join(", ")} are not declared to the donor for this session and remain reachable only where this route offers Pi's tool loan`,
 								);
 								return await agent.request("session/new", { cwd, mcpServers, ...setup }, options);
 							}

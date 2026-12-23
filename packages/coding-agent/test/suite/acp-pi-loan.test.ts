@@ -575,7 +575,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
-	it("opens the session on the loan when the donor refuses late native declarations", async () => {
+	it("opens the session without the native subset when the donor refuses late declarations", async () => {
 		const f = await fixture({ loan: true, nativeProfile: true, refuseNative: true });
 		const notify = vi.fn();
 		try {
@@ -587,6 +587,9 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			expect(declared).toEqual([expect.objectContaining({ type: "acp", name: "pi" })]);
 			expect(notify).toHaveBeenCalledTimes(1);
 			expect(notify.mock.calls[0][0]).toContain("notes, web");
+			// The warning must not point at a loan this route may not offer.
+			expect(notify.mock.calls[0][0]).toContain("are not declared to the donor for this session");
+			expect(notify.mock.calls[0][0]).toContain("only where this route offers Pi's tool loan");
 			expect(getAssistantTexts(f.harness).filter(Boolean)).toEqual(["Pi accepted"]);
 		} finally {
 			await f.close();
