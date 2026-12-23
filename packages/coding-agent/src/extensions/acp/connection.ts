@@ -146,7 +146,7 @@ interface AcpSession {
 	readonly commands?: readonly AvailableCommand[];
 	readonly firstCommands?: Promise<void>;
 	/** Collects what the donor reports about compaction from here on. */
-	watchCompaction?(): () => DonorCompaction;
+	watchCompaction?(): (signal?: AbortSignal) => Promise<DonorCompaction>;
 	readonly donorCaps?: DonorCaps;
 	steer?(text: string, record: () => Promise<void>): Promise<void>;
 	cancelTool?(key: string): Promise<void>;
@@ -369,7 +369,7 @@ export class AcpConnection {
 		const { content } = await response.stream.result();
 		const said = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
 		return {
-			...reported(),
+			...(await reported(signal)),
 			...(said.trim() && { said: said.trim() }),
 			...(wanted && !command.input && { uninstructed: true }),
 		};

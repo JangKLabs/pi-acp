@@ -20,6 +20,7 @@ import {
 
 import { VERSION } from "../../config.ts";
 import type { ExtensionUIContext } from "../../core/extensions/types.ts";
+import { raceWithAbortSignal } from "../../utils/abort.ts";
 import type {
 	AcpFamily,
 	AcpPrompt,
@@ -444,7 +445,7 @@ class SessionReader {
 	private readonly agent: ClientContext;
 	private readonly usage: AcpUsage;
 	private lastResponse?: AcpResponse;
-	private compaction?: DonorCompaction;
+	private compaction?: { seen: DonorCompaction; changed: () => void };
 	/** The donor's last reported state, also between turns. */
 	private working = false;
 	private readonly nativePermissions?: AcpNativePermissions;
@@ -550,13 +551,35 @@ class SessionReader {
 		);
 	}
 
-	watchCompaction(): () => DonorCompaction {
-		const watched: DonorCompaction = { before: this.usage.snapshot().used };
+	/** The returned function waits for the end of a compaction that goes on after the donor's turn. */
+	watchCompaction(): (signal?: AbortSignal) => Promise<DonorCompaction> {
+		const seen: DonorCompaction = { before: this.usage.snapshot().used };
+		const settled = Promise.withResolvers<void>();
+		const started = Promise.withResolvers<void>();
+		const changed = () => {
+			if (seen.status || seen.error) started.resolve();
+			if (seen.error || (seen.status && seen.status !== "in_progress")) settled.resolve();
+		};
+		const watched = { seen, changed };
 		this.compaction = watched;
-		return () => {
-			if (this.compaction === watched) this.compaction = undefined;
-			watched.after = this.usage.snapshot().used;
-			return watched;
+		const shrank = () => (this.usage.snapshot().used ?? Infinity) < (seen.before ?? 0);
+		return async (signal) => {
+			const ended = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
+			let grace: NodeJS.Timeout | undefined;
+			try {
+				if (!shrank()) {
+					const late = new Promise<void>((resolve) => {
+						grace = setTimeout(resolve, lateCompactionMs);
+					});
+					await raceWithAbortSignal(Promise.race([started.promise, late]), ended);
+				}
+				if (seen.status === "in_progress") await raceWithAbortSignal(settled.promise, ended);
+			} finally {
+				clearTimeout(grace);
+				if (this.compaction === watched) this.compaction = undefined;
+			}
+			seen.after = this.usage.snapshot().used;
+			return seen;
 		};
 	}
 
@@ -571,7 +594,10 @@ class SessionReader {
 
 	receive(event: SessionUpdate): void {
 		if (SessionUpdate.isStateUpdate(event)) this.working = !StateUpdate.isIdle(event);
-		if (this.compaction) updateCompaction(this.compaction, event);
+		if (this.compaction) {
+			updateCompaction(this.compaction.seen, event);
+			this.compaction.changed();
+		}
 		if (this.stopped || this.project(event)) return;
 		if (SessionUpdate.isConfigOptionUpdate(event)) {
 			this.onConfig?.(event.configOptions);
@@ -743,6 +769,9 @@ function lateSink(onLate: LateAnswer): (event: SessionUpdate) => void {
 		}
 	};
 }
+
+/** How long after its turn a donor may take to report that it began to compact. */
+const lateCompactionMs = 3000;
 
 function updateCompaction(compaction: DonorCompaction, event: SessionUpdate): void {
 	if (SessionUpdate.isCompactionUpdate(event)) {

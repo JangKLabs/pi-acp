@@ -121,6 +121,14 @@ async function prompt(id, params) {
 	if (text.startsWith("/compact")) {
 		const report = (fields) => update("compaction_update", { compactionId: `compact-${turn}`, ...fields });
 		const how = process.env.PI_ACP_LOAN_COMPACT;
+		if (how === "later") {
+			// Kimi 2.10.2: it answers, ends its turn, and only then compacts.
+			textReply("Context compaction started", `answer-${turn}`);
+			report({ status: "in_progress" });
+			await sleep(400);
+			update("usage_update", { used: 43851, size: 200000 });
+			return report({ status: "completed" });
+		}
 		if (how !== "silent" && how !== "unreported") report({ status: "in_progress" });
 		if (how === "bare") report({ status: "completed" });
 		if (["completed", "bare", "unreported"].includes(how)) update("usage_update", { used: 43851, size: 200000 });
