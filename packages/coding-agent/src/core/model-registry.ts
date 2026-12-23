@@ -25,7 +25,7 @@ import type {
 	Provider,
 	ProviderHeaders,
 } from "@earendil-works/pi-ai";
-import type { ModelRuntime } from "./model-runtime.ts";
+import type { ModelRuntime, PickerRefresh } from "./model-runtime.ts";
 import type { AuthStatus, ProviderConfigInput } from "./provider-composer.ts";
 import type { VirtualModelDefinition } from "./virtual-models.ts";
 
@@ -224,7 +224,7 @@ export class ModelRegistry {
 	}
 
 	/** Refresh on-demand virtual models without launching agents during background provider refreshes. */
-	onModelPickerOpen(refresh: (signal: AbortSignal) => Promise<void>): () => void {
+	onModelPickerOpen(refresh: PickerRefresh): () => void {
 		return this.runtime.onModelPickerOpen(refresh);
 	}
 

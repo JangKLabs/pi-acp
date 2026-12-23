@@ -73,6 +73,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
 	private errorMessage?: string;
 	private refreshStatusMessage = "Refreshing model catalogs…";
 	private refreshStatusSuccess = false;
+	private catalogStatus = "";
 	private tui: TUI;
 	private scopedModels: ReadonlyArray<ScopedModelItem>;
 	private defaultModel?: DefaultModelReference;
@@ -202,7 +203,12 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			const { signal } = this.refreshAbortController;
 			const [result] = await Promise.all([
 				refreshModelCatalogs(this.modelRuntime, signal),
-				this.modelRuntime.refreshPickerModels(signal),
+				this.modelRuntime.refreshPickerModels(signal, (status) => {
+					if (this.closed) return;
+					this.catalogStatus = status;
+					if (status) this.refreshStatusMessage = status;
+					this.reloadModels();
+				}),
 			]);
 			if (this.closed) return;
 			this.refreshStatusMessage = "";
@@ -215,15 +221,11 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			} else {
 				this.errorMessage = this.modelRuntime.getError();
 				if (!this.errorMessage) {
-					this.refreshStatusMessage = "Model catalogs refreshed.";
-					this.refreshStatusSuccess = true;
+					this.refreshStatusMessage = this.catalogStatus || "Model catalogs refreshed.";
+					this.refreshStatusSuccess = !this.catalogStatus;
 				}
 			}
-			const selectedModel = this.filteredModels[this.selectedIndex]?.model;
-			this.loadModelsFromSnapshot();
-			// The user may have moved while the refresh was in flight, and the refresh can shift rows.
-			this.filterModels(this.searchInput.getValue(), selectedModel);
-			this.tui.requestRender();
+			this.reloadModels();
 		} catch (error) {
 			if (this.closed) return;
 			this.refreshStatusMessage = "";
@@ -235,6 +237,14 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		} finally {
 			if (this.refreshTimeout) clearTimeout(this.refreshTimeout);
 		}
+	}
+
+	/** The user may have moved while a refresh was in flight, and new rows can shift the list. */
+	private reloadModels(): void {
+		const selectedModel = this.filteredModels[this.selectedIndex]?.model;
+		this.loadModelsFromSnapshot();
+		this.filterModels(this.searchInput.getValue(), selectedModel);
+		this.tui.requestRender();
 	}
 
 	dispose(): void {

@@ -97,7 +97,7 @@ export async function createLoanFixture(options: {
 		`#!/bin/sh
 D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
-  'acp list --json --no-probe') exec cat "$D/catalog" ;;
+  'acp list --stream') exec sed '1s/^{/{"event":"listing",/' "$D/catalog" ;;
   'acp open fixture/fixture') exec "$PI_ACP_LOAN_NODE" "$PI_ACP_LOAN_FIXTURE" "$D/wire" ;;
   *) exit 1 ;;
 esac

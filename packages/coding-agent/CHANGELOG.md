@@ -22,6 +22,8 @@
 
 ### Changed
 
+- The ACPx picker fills from one `roger acp list --stream`. Roger decides which agents to check and how many at once; Pi adds each agent's models as they arrive and names the agents still being checked. Pi no longer lists models it only guessed an agent would have. Signed-out agents show how to sign in, in the picker and with `--list-models`. Needs a Roger with `list --stream`
+- `modelRegistry.onModelPickerOpen` callbacks receive a second argument, `changed(status)`, to redraw an open picker and show a short status
 - The Pi tool loan keeps one MCP `serverId` for a live registration: repeated setup attempts reuse the declaration instead of re-registering the lent `pi` / `pi-acp` servers, and only a resume rejected as `-32002` or a disposed registration mints a fresh one. A pinned `inputSchema` falls back to a structural clone for schemas that reference themselves, so a session's first `tools/list` cannot fail
 - Pi offers ACPv2 even on explicit `acp-v1` routes. Those routes still expect the peer to select v1. A peer that rejects the v2 offer no longer gets a v1 retry from Roger.
 - ACPx uses Pi’s provider catalog across the picker as well as exact CLI routes, matching donor aliases, prefixes and contributor variants while avoiding disposable discovery sessions for known harnesses. Refreshed store metadata overrides stale discovery snapshots, and real `roger acp open` sessions warm the catalog cache. Pi rejects unavailable catalog levels at selection without turning discovery snapshots into permanent restrictions, then checks live controls before dispatch

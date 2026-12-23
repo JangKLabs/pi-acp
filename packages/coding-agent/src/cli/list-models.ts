@@ -34,7 +34,12 @@ export async function listModels(
 	// An explicit listing is a catalog request: converge picker-only catalogs first, so
 	// probe-only ACPx targets (agy and friends) are present rather than silently absent.
 	// A timeout or failure leaves whatever converged; the roger path warns about the rest.
-	if (signal) await modelRuntime.refreshPickerModels(signal).catch(() => {});
+	let status = "";
+	const note = (text: string) => {
+		status = text;
+	};
+	if (signal) await modelRuntime.refreshPickerModels(signal, note).catch(() => {});
+	if (status) console.error(status);
 	const models = (await modelRuntime.getAvailable(undefined, { signal })).filter(
 		(m) => !modelRuntime.isExplicitOnly(m),
 	);

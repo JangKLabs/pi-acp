@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,38 +84,26 @@ async function endurance() {
 				throw new Error("Fixture registry-only model should not route");
 			},
 		});
-	const catalog = (pi: ExtensionAPI) =>
-		roger({
-			...pi,
-			exec: async () => ({
-				code: 0,
-				stderr: "",
-				killed: false,
-				truncated: false,
-				stdout: JSON.stringify({
-					version: 1,
-					models: [
-						{
-							key: "retired/model",
-							target: "retired",
-							harness: "retired",
-							harness_label: "Retired Roger",
-							acp_version: 2,
-							model_id: "model",
-							display_name: "Retired Roger model",
-							transport: "local",
-						},
-					],
-				}),
-			}),
-		});
+	const retired = {
+		key: "retired/model",
+		target: "retired",
+		harness: "retired",
+		harness_label: "Retired Roger",
+		acp_version: 2,
+		model_id: "model",
+		display_name: "Retired Roger model",
+		transport: "local",
+	};
+	const listing = JSON.stringify({ event: "listing", version: 1, models: [retired] });
+	writeFileSync(join(dir, "roger"), `#!/bin/sh\necho '${listing}'\n`, { mode: 0o755 });
+	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
 	let harness: Harness | undefined;
 	async function setup(manager: SessionManager) {
 		vi.stubEnv("PI_ACP_X_AGENTS", JSON.stringify({ endurance: config, retired: config }));
 		let result = await createTestExtensionsResult(
 			[
 				acp,
-				catalog,
+				roger,
 				(pi) => {
 					register(pi, "retired", "Retired model");
 					register(pi, "replaced", "Old model");

@@ -113,6 +113,9 @@ interface ModelRuntimeSnapshot {
 	auth: ReadonlyMap<string, AuthCheck | undefined>;
 }
 
+/** Refresh a picker-only catalog; `changed` reports new rows, with a short status to show or "". */
+export type PickerRefresh = (signal: AbortSignal, changed: (status: string) => void) => Promise<void>;
+
 export interface CreateModelRuntimeOptions {
 	/** Credential storage. Defaults to the file at authPath. */
 	credentials?: CredentialStore;
@@ -186,7 +189,7 @@ export class ModelRuntime implements Models {
 	private readonly extensionProviders = new Map<string, ProviderConfigInput>();
 	/** Virtual models by provider id, then model id. */
 	private readonly virtualModels = new Map<string, Map<string, RegisteredVirtualModel>>();
-	private readonly pickerRefreshers = new Set<(signal: AbortSignal) => Promise<void>>();
+	private readonly pickerRefreshers = new Set<PickerRefresh>();
 	private readonly compositionErrors = new Map<string, string>();
 	private readonly modelsPath: string | undefined;
 	private readonly modelNetworkEnabled: boolean;
@@ -1056,15 +1059,15 @@ export class ModelRuntime implements Models {
 	}
 
 	/** Add a catalog that should only be queried when the user opens the picker. */
-	onModelPickerOpen(refresh: (signal: AbortSignal) => Promise<void>): () => void {
+	onModelPickerOpen(refresh: PickerRefresh): () => void {
 		this.pickerRefreshers.add(refresh);
 		return () => this.pickerRefreshers.delete(refresh);
 	}
 
-	async refreshPickerModels(signal: AbortSignal): Promise<void> {
+	async refreshPickerModels(signal: AbortSignal, changed: (status: string) => void = () => {}): Promise<void> {
 		const active = this.withLifetime(signal);
 		active.throwIfAborted();
-		await Promise.all(Array.from(this.pickerRefreshers, (refresh) => refresh(active)));
+		await Promise.all(Array.from(this.pickerRefreshers, (refresh) => refresh(active, changed)));
 	}
 
 	/**

@@ -8,7 +8,7 @@ Register virtual models from an [extension](extensions.md). They appear in `/mod
 
 With `roger` on `PATH`, open `/model` and search for a model or harness, for example `Gemini 4 Hydrogen`, `Grok` or `Muse`. The row shows the model name, harness and `[ACPx]` badge. Local targets need neither Wilco nor a separate `serve` process.
 
-Pi reads pinned and cached rows with `roger acp list --json --no-probe` before resolving saved defaults. Opening the picker runs `roger acp list --json`, which can probe uncached local targets. Roger owns the launch commands, environment and cache. Use `roger acp list --json --refresh` to reprobe, then reopen `/model`.
+Pi runs `roger acp list --stream` at startup and when you open the picker. Pinned and cached models appear at once. The picker names the agents Roger is still checking and adds each one's models as it answers. For a signed-out agent it shows how to sign in. Closing the picker does not stop the check. Roger owns the launch commands, environment, cache and probes. Use `roger acp list --json --refresh` to reprobe, then reopen `/model`.
 
 Select `ACPx/<id>`, for example `ACPx/claude/sonnet` or `ACPx/codex/gpt-6.3-astra`. Use the ID shown in the picker or the model column of `--list-models`. Replace `roger`, `ACP1` or `ACP2` in older selections with `ACPx`. Saved `acpx/<id>` selections still resolve without adding a second row. Codex lists base models, not a separate row for each reasoning effort.
 

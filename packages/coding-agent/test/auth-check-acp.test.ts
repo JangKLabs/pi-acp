@@ -49,7 +49,7 @@ describe("auth check for keyless ACP routes", () => {
 				join(dir, "roger"),
 				`#!/bin/sh
 echo "$*" >> "$PI_ACP_CODING_AGENT_DIR/log"
-echo '${JSON.stringify({ version: 1, models: [model] })}'
+echo '${JSON.stringify({ event: "listing", version: 1, models: [model] })}'
 `,
 				{ mode: 0o755 },
 			);
@@ -58,9 +58,7 @@ echo '${JSON.stringify({ version: 1, models: [model] })}'
 			await expect(check("ACPx/local/vendor/carbon")).resolves.toEqual({ status: "ready", provider: "ACPx" });
 			await expect(check("acpx/local/vendor/carbon")).resolves.toEqual({ status: "ready", provider: "acpx" });
 			await expect(check("ACPx/local/vendor/car")).resolves.toMatchObject({ status: "not_ready" });
-			expect(readFileSync(join(dir, "log"), "utf8").trim().split("\n")).toEqual(
-				Array(3).fill("acp list --json --no-probe"),
-			);
+			expect(readFileSync(join(dir, "log"), "utf8").trim().split("\n")).toEqual(Array(3).fill("acp list --stream"));
 		},
 	);
 });

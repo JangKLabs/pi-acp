@@ -1,5 +1,8 @@
 /** Direct Roger targets are independent of Wilco discovery and its expiring offers. */
 
+import { spawn } from "node:child_process";
+import { basename } from "node:path";
+import { createInterface } from "node:readline";
 import { isDeepStrictEqual } from "node:util";
 import * as z from "zod/v4";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
@@ -35,22 +38,33 @@ const row = z
 		const id = `${r.target}/${r.model_id}`;
 		return r.key === id || r.key === `acpx/${id}`;
 	});
-const unprobedTarget = z.object({
-	target: targetId,
-	harness: text,
-	harness_label: text,
-	acp_version: z.union([z.literal(1), z.literal(2)]),
-	managed_v1_steering: z.boolean().optional(),
-	allow_models: z.array(text).optional(),
-	exclude_models: z.array(text).default([]),
-});
 const listing = z.object({
 	version: z.literal(1),
 	models: z.array(row),
 	candidate: row.optional(),
 	restore_agent_defaults: z.array(targetId).default([]),
-	unprobed_targets: z.array(unprobedTarget).default([]),
+	unprobed_targets: z.array(z.object({ target: targetId, harness_label: text })).default([]),
 });
+const authMethod = z.object({
+	name: text.catch("Sign in"),
+	_meta: z
+		.object({ "terminal-auth": z.object({ command: text, args: z.array(text).default([]) }) })
+		.optional()
+		.catch(undefined),
+});
+/** Lines of `roger acp list --stream`: what Roger knows, then each target it had to ask. */
+const listEvent = z.discriminatedUnion("event", [
+	listing.extend({ event: z.literal("listing") }),
+	z.object({
+		event: z.literal("target"),
+		target: targetId,
+		status: z.enum(["ready", "auth_required", "failed"]),
+		models: z.array(row),
+		restore_agent_defaults: z.array(targetId).default([]),
+		auth_methods: z.array(authMethod).default([]),
+		reason: z.string().default("no reason given"),
+	}),
+]);
 
 type PhysicalFind = ModelRuntime["getPhysicalModel"];
 type PhysicalList = (providerId: string) => readonly ReturnType<ModelRuntime["getPhysicalModels"]>[number][];
@@ -141,38 +155,6 @@ function catalogModel(
 	}
 }
 
-function harnessModels(list: PhysicalList, harness: string) {
-	switch (harness) {
-		case "agy":
-		case "antigravity":
-			return list("google-ai-ultra");
-		case "muse":
-			return list("meta");
-		case "codex":
-			return list("openai-codex");
-		case "grok":
-			return list("xai");
-		case "claude":
-			return list("anthropic");
-		case "kimi":
-			return list("kimi-coding");
-		case "gemini":
-			return list("google");
-		default:
-			return list(harness);
-	}
-}
-
-function listsModel(
-	target: { allow_models?: readonly string[]; exclude_models: readonly string[] },
-	id: string,
-): boolean {
-	const excluded = target.exclude_models.some((rule) =>
-		rule.endsWith("*") ? id.startsWith(rule.slice(0, -1)) : id === rule,
-	);
-	return !excluded && (!target.allow_models || target.allow_models.includes(id));
-}
-
 /** Register catalog and discovered models under ACPx (keeping `acpx` explicitOnly for saved/CLI compatibility). */
 export function registerRogerAgent(
 	pi: ExtensionAPI,
@@ -218,6 +200,7 @@ export async function registerCatalog(
 	const registered = new Map<
 		string,
 		{
+			target: string;
 			name: string;
 			harness: string;
 			label: string;
@@ -240,177 +223,118 @@ export async function registerCatalog(
 	const findPhysical = runtime ? runtime.getPhysicalModel.bind(runtime) : undefined;
 	const listPhysical = runtime?.getPhysicalModels ? runtime.getPhysicalModels.bind(runtime) : undefined;
 
-	async function queryListing(
-		args: string[],
-		signal?: AbortSignal,
-		timeout = 25_000,
-	): Promise<z.infer<typeof listing> | undefined> {
-		const result = await pi.exec("roger", args, {
-			signal,
-			timeout,
-			maxBuffer: 1024 * 1024,
-		});
-		if (stopped || signal?.aborted || result.code !== 0) return undefined;
-		try {
-			return listing.parse(JSON.parse(result.stdout));
-		} catch {
-			if (signal) throw new Error("Invalid ACPx catalog response");
-			return undefined;
-		}
+	/** Targets the running listing still waits for. */
+	const checking = new Map<string, { label: string; answered: PromiseWithResolvers<void> }>();
+	const signedOut = new Map<string, string>();
+	const watchers = new Set<(status: string) => void>();
+	let running: { known: Promise<void>; done: Promise<void> } | undefined;
+
+	function status(): string {
+		// Two targets can run the same agent.
+		const labels = new Set(Array.from(checking.values(), ({ label }) => label));
+		return [...(labels.size ? [`Checking ${[...labels].join(", ")}…`] : []), ...signedOut.values()].join(" · ");
 	}
 
-	/** The last successful probe of each target: what its donor really lists. */
-	const probed = new Map<string, z.infer<typeof listing>>();
-	/** Targets being probed or queued for a probe, shared so no target is probed twice at once. */
-	const probing = new Map<string, Promise<void>>();
-	const waiting: (() => void)[] = [];
-	// Roger does not serialize probes, so bound how many donors start at once.
-	let slots = 2;
-
-	/** Probe one target and apply the result to that target alone, replacing any filled-in rows. */
-	function probe(target: string, restoreDefaults: readonly string[]): Promise<void> {
-		let pending = probing.get(target);
-		if (pending) return pending;
-		pending = (async () => {
-			if (slots) slots--;
-			else await new Promise<void>((resolve) => waiting.push(resolve));
-			try {
-				if (stopped) return;
-				// No caller signal: a closing picker must not cancel a probe others are waiting on.
-				const result = await queryListing(["acp", "list", "--json", "--target", target]);
-				if (stopped) return;
-				if (!result) {
-					warn(
-						`ACPx: ${target} could not be probed yet; still listed as available and retried on the next catalog refresh`,
-					);
-					return;
-				}
-				probed.set(target, result);
-				const restore = new Set([...restoreDefaults, ...result.restore_agent_defaults]);
-				applyCatalog({ ...result, restore_agent_defaults: [...restore] }, undefined, target);
-			} finally {
-				const next = waiting.shift();
-				if (next) next();
-				else slots++;
-			}
-		})().finally(() => probing.delete(target));
-		probing.set(target, pending);
-		return pending;
-	}
-
-	function probeUnprobed(catalog: z.infer<typeof listing>): Promise<unknown> {
-		return Promise.all(catalog.unprobed_targets.map((t) => probe(t.target, catalog.restore_agent_defaults)));
-	}
-
-	/** Show each unprobed target as last probed, else filled in from the physical catalogs until it is. */
-	function fillUnprobed(catalog: z.infer<typeof listing>): z.infer<typeof listing> {
-		const models = [...catalog.models];
-		const restore = new Set(catalog.restore_agent_defaults);
-		for (const target of catalog.unprobed_targets) {
-			const known = probed.get(target.target);
-			if (known) {
-				models.push(...known.models.filter((m) => m.target === target.target));
-				for (const t of known.restore_agent_defaults) restore.add(t);
-				continue;
-			}
-			if (!listPhysical) continue;
-			for (const m of harnessModels(listPhysical, target.harness)) {
-				if (!listsModel(target, m.id)) continue;
-				models.push({
-					key: `${target.target}/${m.id}`,
-					target: target.target,
-					harness: target.harness,
-					harness_label: target.harness_label,
-					acp_version: target.acp_version,
-					model_id: m.id,
-					agent_default: false,
-					managed_v1_steering: target.managed_v1_steering,
-					display_name: m.name,
-					transport: "local",
-				});
-			}
-		}
-		return { ...catalog, models, restore_agent_defaults: [...restore] };
-	}
-
-	/** Wait for probes on a caller's behalf; its signal ends the wait, not the probes. */
-	async function waitFor(probes: Promise<unknown>, signal: AbortSignal): Promise<void> {
-		if (signal.aborted) return;
-		let stopWaiting = () => {};
-		const aborted = new Promise<void>((resolve) => {
-			stopWaiting = resolve;
-			signal.addEventListener("abort", stopWaiting, { once: true });
-		});
-		try {
-			await Promise.race([probes, aborted]);
-		} finally {
-			signal.removeEventListener("abort", stopWaiting);
-		}
-	}
-
-	async function list(signal?: AbortSignal, onlyTarget?: string, candidate?: string): Promise<void> {
-		// An explicit route whose target is already being probed waits for that probe.
-		const running = onlyTarget && !candidate ? probing.get(onlyTarget) : undefined;
-		if (running) return running;
-		let catalog: z.infer<typeof listing> | undefined;
-		if (signal && !onlyTarget && !candidate && listPhysical) {
-			catalog = await queryListing(["acp", "list", "--json", "--no-probe"], signal, 25_000);
-			if (stopped || signal.aborted) return;
-			if (!catalog) return;
-			if (!catalog.models.length && !catalog.unprobed_targets.length) {
-				// Older Roger builds omit unprobed_targets; fall back to full listing when cold.
-				catalog = await queryListing(["acp", "list", "--json"], signal, 25_000);
-				if (stopped || signal.aborted || !catalog) return;
-			} else {
-				applyCatalog(fillUnprobed(catalog));
-				await waitFor(probeUnprobed(catalog), signal);
-				return;
-			}
+	function receive(line: string): void {
+		const event = listEvent.parse(JSON.parse(line));
+		if (event.event === "listing") {
+			for (const { target, harness_label: label } of event.unprobed_targets)
+				checking.set(target, { label, answered: Promise.withResolvers<void>() });
+			// Rows of a target being asked again stay until it answers.
+			applyCatalog(event.models, event.restore_agent_defaults, (target) => !checking.has(target));
 		} else {
-			const args = ["acp", "list", "--json"];
-			if (onlyTarget) {
-				args.push("--target", onlyTarget);
-				if (candidate) args.push("--candidate", candidate);
-			} else if (!signal) args.push("--no-probe");
-			const result = await pi.exec("roger", args, {
-				signal,
-				timeout: signal || onlyTarget ? 25_000 : 1500,
-				maxBuffer: 1024 * 1024,
-			});
-			if (stopped || signal?.aborted) return;
-			// Older Roger builds do not know --candidate. Keep their exact targeted lookup.
-			if (result.code !== 0) {
-				if (candidate) await list(signal, onlyTarget);
-				return;
+			const { target, auth_methods: methods } = event;
+			const label = checking.get(target)?.label ?? target;
+			signedOut.delete(target);
+			if (event.status === "auth_required") {
+				const login = methods.map(({ name, _meta }) => {
+					const terminal = _meta?.["terminal-auth"];
+					return terminal ? `run "${[basename(terminal.command), ...terminal.args].join(" ")}"` : name;
+				});
+				signedOut.set(target, `${label} is signed out: ${login.join(" or ")}`);
 			}
-			try {
-				catalog = listing.parse(JSON.parse(result.stdout));
-			} catch {
-				// A bad local catalog should not prevent explicit /discover from loading.
-				if (signal) throw new Error("Invalid ACPx catalog response");
-				return;
-			}
-			// Startup renders the fast --no-probe output now; every unprobed target is then
-			// checked against its donor in the background.
-			if (!signal && !onlyTarget && !candidate) {
-				applyCatalog(fillUnprobed(catalog));
-				void probeUnprobed(catalog);
-				return;
-			}
+			if (event.status === "failed") warn(`ACPx: ${label} could not be checked: ${event.reason}`);
+			else applyCatalog(event.models, event.restore_agent_defaults, (t) => t === target);
+			checking.get(target)?.answered.resolve();
+			checking.delete(target);
 		}
-		applyCatalog(catalog, signal, onlyTarget, candidate);
+		for (const changed of watchers) changed(status());
 	}
 
+	/** Start Roger's listing, or join the running one. Nobody who stops waiting stops the listing. */
+	function refresh() {
+		if (running) return running;
+		const known = Promise.withResolvers<void>();
+		const child = spawn("roger", ["acp", "list", "--stream"], { stdio: ["ignore", "pipe", "ignore"] });
+		// Without Roger there is nothing to list.
+		child.on("error", () => {});
+		const read = async () => {
+			try {
+				for await (const line of createInterface({ input: child.stdout })) {
+					if (stopped) return;
+					receive(line);
+					known.resolve();
+					// Everyone answered: a picker opened from here on wants a new listing.
+					if (!checking.size) return;
+				}
+				if (child.pid && !stopped) warn("ACPx: Roger stopped before it finished listing agents");
+			} catch {
+				throw new Error("Invalid ACPx catalog response");
+			} finally {
+				running = undefined;
+				for (const { answered } of checking.values()) answered.resolve();
+				checking.clear();
+				known.resolve();
+			}
+		};
+		running = { known: known.promise, done: read() };
+		running.done.catch(() => {});
+		return running;
+	}
+
+	/** Wait on a caller's behalf; its signal ends the wait, not the listing. */
+	async function waitFor(done: Promise<void> | undefined, signal: AbortSignal): Promise<void> {
+		if (signal.aborted) return;
+		const aborted = Promise.withResolvers<void>();
+		signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+		await Promise.race([done, aborted.promise]);
+	}
+
+	/** Resolve one route the listing does not have, without waiting for other targets. */
+	async function lookup(target: string, candidate?: string): Promise<void> {
+		const asked = checking.get(target);
+		if (asked && !candidate) return asked.answered.promise;
+		const args = ["acp", "list", "--json", "--target", target, ...(candidate ? ["--candidate", candidate] : [])];
+		const result = await pi.exec("roger", args, { timeout: 25_000, maxBuffer: 1024 * 1024 });
+		if (stopped || result.code !== 0) return;
+		let catalog: z.infer<typeof listing>;
+		try {
+			catalog = listing.parse(JSON.parse(result.stdout));
+		} catch {
+			return;
+		}
+		const { models, candidate: proposed } = catalog;
+		if (!candidate || models.length || !proposed || proposed.target !== target || !findPhysical) {
+			applyCatalog(models, catalog.restore_agent_defaults, (t) => t === target);
+			return;
+		}
+		const physical = catalogModel(findPhysical, listPhysical, proposed.harness, candidate, proposed.display_name);
+		if (!physical) return lookup(target);
+		const row = { ...proposed, key: `${target}/${candidate}`, model_id: candidate, display_name: physical.name };
+		applyCatalog([row], [], (t) => t === target, true);
+	}
+
+	/** Replace the rows of every target `owns` accepts. Unlisted rows resolve but stay out of the picker. */
 	function applyCatalog(
-		catalog: z.infer<typeof listing>,
-		signal?: AbortSignal,
-		onlyTarget?: string,
-		candidate?: string,
+		models: z.infer<typeof row>[],
+		restoreDefaults: readonly string[],
+		owns: (target: string) => boolean,
+		unlisted = false,
 	): void {
 		const live = new Map<string, z.infer<typeof row>>();
-		const restoreTargets = new Set(catalog.restore_agent_defaults);
-		for (const model of catalog.models) {
-			if (onlyTarget && model.target !== onlyTarget) continue;
+		const restoreTargets = new Set(restoreDefaults);
+		for (const model of models) {
+			if (!owns(model.target)) continue;
 			// The reserved prefix cannot be a Roger target. A saved agent choice
 			// therefore stays distinct from a subsequent literal model named default.
 			const agentId = `@agent/${model.target}`;
@@ -437,32 +361,8 @@ export async function registerCatalog(
 				live.set(id, model);
 			}
 		}
-		const proposed = catalog.candidate;
-		if (
-			candidate &&
-			proposed &&
-			proposed.target === onlyTarget &&
-			(proposed.model_id === candidate || targetId.safeParse(proposed.target).success) &&
-			proposed.transport === "local" &&
-			!proposed.agent_default &&
-			!live.size &&
-			findPhysical
-		) {
-			const physical = catalogModel(findPhysical, listPhysical, proposed.harness, candidate, proposed.display_name);
-			if (!physical) {
-				void list(signal, onlyTarget);
-				return;
-			}
-			live.set(`${onlyTarget}/${candidate}`, {
-				...proposed,
-				key: `${onlyTarget}/${candidate}`,
-				model_id: candidate,
-				display_name: physical.name,
-			});
-		}
 		for (const [id, entry] of registered) {
-			if (onlyTarget && !id.startsWith(`${onlyTarget}/`) && id !== `@agent/${onlyTarget}`) continue;
-			if (!live.has(id)) {
+			if (!live.has(id) && owns(entry.target)) {
 				entry.remove();
 				registered.delete(id);
 			}
@@ -472,8 +372,7 @@ export async function registerCatalog(
 			const facts = capabilitiesOf(model);
 			const local = model.transport === "local";
 			const agentDefault = model.agent_default;
-			const restore =
-				(agentDefault && restoreTargets.has(target)) || (candidate !== undefined && !catalog.models.length);
+			const restore = unlisted || (agentDefault && restoreTargets.has(target));
 			// Roger adapts local v1 in open; remote v1 is forwarded as-is.
 			const synthesize = !local && version === 1;
 			// Existing tool and review grants take precedence over optional steering.
@@ -530,6 +429,7 @@ export async function registerCatalog(
 				restore ? "restore" : "picker",
 			);
 			registered.set(id, {
+				target,
 				name,
 				harness: model.harness,
 				label,
@@ -544,9 +444,12 @@ export async function registerCatalog(
 	}
 
 	// An explicit listing has no session, so no session_start: let it wait for the startup probes.
-	const detachSettle = runtime?.onModelPickerOpen?.((signal) => waitFor(Promise.all(probing.values()), signal));
+	const detachSettle = runtime?.onModelPickerOpen?.(async (signal, changed) => {
+		await waitFor(running?.done, signal);
+		changed(status());
+	});
 	// Pinned and cached rows must be available before Pi resolves --model and saved defaults.
-	await list();
+	await waitFor(refresh().known, AbortSignal.timeout(1500));
 	// Only an explicit, uncached CLI route can probe at startup. Consume its
 	// result directly: the catalog cache can be read-only or absent.
 	if (cliRoute?.includes("/") && !registered.has(cliRoute)) {
@@ -560,14 +463,23 @@ export async function registerCatalog(
 				base === cliRoute &&
 				!base.startsWith("@agent/") &&
 				catalogModel(findPhysical, listPhysical, target, id);
-			await list(undefined, target, known ? id : undefined);
+			await lookup(target, known ? id : undefined);
 		}
 	}
 	let unsubscribe: (() => void) | undefined;
 	pi.on("session_start", (_event, ctx) => {
 		unsubscribe?.();
 		warnUi = (message, type) => ctx.ui.notify(message, type);
-		unsubscribe = ctx.modelRegistry.onModelPickerOpen(list);
+		unsubscribe = ctx.modelRegistry.onModelPickerOpen(async (signal, changed) => {
+			watchers.add(changed);
+			const { done } = refresh();
+			changed(status());
+			try {
+				await waitFor(done, signal);
+			} finally {
+				watchers.delete(changed);
+			}
+		});
 	});
 	pi.on("session_shutdown", () => {
 		stopped = true;

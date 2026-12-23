@@ -8,7 +8,6 @@ import { setKeybindings, type TUI } from "@earendil-works/pi-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { listModels } from "../../src/cli/list-models.ts";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
-import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import {
 	findInitialModel,
@@ -64,7 +63,6 @@ const refused = [
 describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 	let dir: string;
 	let harness: Harness;
-	let execCalls: Parameters<ExtensionAPI["exec"]>[];
 	let registered: Map<string, { provider: string; id: string; explicitOnly?: boolean }>;
 	let selector: ModelSelectorComponent | undefined;
 
@@ -104,12 +102,12 @@ describe.skipIf(process.platform === "win32")("Roger direct picker", () => {
 			`#!/bin/sh
 D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
-  'acp list --json --no-probe') echo "$$ $*" >> "$D/log"; exec cat "$D/pinned" ;;
-  'acp list --json') echo "$$ $*" >> "$D/log"; exec cat "$D/catalog" ;;
+  'acp list --stream')
+    echo "$$ $*" >> "$D/log"
+    if [ -f "$D/picker" ]; then listing=catalog; else listing=pinned; fi
+    sed '1s/^{/{"event":"listing",/' "$D/$listing"; echo
+    if [ -f "$D/reports" ]; then exec cat "$D/reports"; fi ;;
   'acp list --json --target muse') echo "$$ $*" >> "$D/log"; exec cat "$D/target" ;;
-  'acp list --json --target custom') echo "$$ $*" >> "$D/log"; exec cat "$D/custom-target" ;;
-  'acp list --json --target grok') echo "$$ $*" >> "$D/log"; exec cat "$D/grok-target" ;;
-  'acp list --json --target codex') echo "$$ $*" >> "$D/log"; exec cat "$D/codex-target" ;;
   'acp list --json --target agy --candidate gemini-4-carbon') echo "$$ $*" >> "$D/log"; exec cat "$D/candidate" ;;
   'acp open --agent-default agy/default') echo "$$ $*" >> "$D/log"; exec node "$FIXTURES/acp-session-options-agent.mjs" "$D/wire" mode-only ;;
   'acp open agy/gemini-4-neon') echo "$$ $*" >> "$D/log"; exec node "$D/loan-peer.mjs" "$D/wire" ;;
@@ -129,7 +127,6 @@ esac\n`,
 			extensionFactories: [
 				acp,
 				(pi) => {
-					execCalls = vi.spyOn(pi, "exec").mock.calls;
 					return roger({
 						...pi,
 						registerVirtualModel(model) {
@@ -159,6 +156,15 @@ esac\n`,
 		return readFileSync(join(dir, "log"), "utf8").trim().split("\n");
 	}
 
+	/** From here on, Roger lists `catalog` instead of `pinned`. */
+	function refreshPicker(runtime: Harness["session"]["modelRuntime"]) {
+		writeFileSync(join(dir, "picker"), "");
+		return runtime.refreshPickerModels(new AbortController().signal);
+	}
+
+	const report = (target: string, fields: object) =>
+		`${JSON.stringify({ event: "target", target, status: "ready", models: [], ...fields })}\n`;
+
 	it("restores pinned rows before session start, then lists on demand and opens only the chosen target", async () => {
 		const { session } = harness;
 		const runtime = session.modelRuntime;
@@ -166,7 +172,8 @@ esac\n`,
 		expect(hydrogen).toMatchObject({ provider: "ACPx", name: "Gemini 4 Hydrogen" });
 		expect(getModelProviderLabel(hydrogen!.provider)).toBe("ACPx");
 		await session.bindExtensions({ uiContext: createTestUiContext() });
-		expect(log()).toEqual([expect.stringMatching(/ list --json --no-probe$/)]);
+		expect(log()).toEqual([expect.stringMatching(/ list --stream$/)]);
+		writeFileSync(join(dir, "picker"), "");
 		let selection: Promise<void> | undefined;
 		selector = new ModelSelectorComponent(
 			{ requestRender() {} } as TUI,
@@ -206,8 +213,8 @@ esac\n`,
 			),
 		]);
 		expect(log().map((line) => line.slice(line.indexOf(" ") + 1))).toEqual([
-			"acp list --json --no-probe",
-			"acp list --json",
+			"acp list --stream",
+			"acp list --stream",
 			"acp open muse/hydrogen",
 			"acp open agy/hydrogen",
 		]);
@@ -222,7 +229,7 @@ esac\n`,
 			JSON.stringify({ version: 1, models: [neon, { ...refused[1], key: "acpx/codex/gpt-6.3-astra" }] }),
 		);
 		await session.bindExtensions({ uiContext: createTestUiContext() });
-		await modelRuntime.refreshPickerModels(new AbortController().signal);
+		await refreshPicker(modelRuntime);
 		expect(
 			modelRuntime
 				.getModels("ACPx")
@@ -255,7 +262,7 @@ esac\n`,
 			}),
 		);
 		await session.bindExtensions({ uiContext: createTestUiContext() });
-		await modelRuntime.refreshPickerModels(new AbortController().signal);
+		await refreshPicker(modelRuntime);
 		expect([...registered.values()].filter((row) => row.id === id)).toEqual([
 			{ provider: "ACPx", id, explicitOnly: false },
 			{ provider: "acpx", id, explicitOnly: true },
@@ -309,7 +316,7 @@ esac\n`,
 				}),
 			);
 			await session.bindExtensions({ uiContext: createTestUiContext() });
-			await runtime.refreshPickerModels(new AbortController().signal);
+			await refreshPicker(runtime);
 			await session.setModel(runtime.getModel("ACPx", id)!);
 			await session.prompt("remote via ACPx");
 			expect(getAssistantTexts(harness)).toEqual(["echo:remote via ACPx"]);
@@ -328,9 +335,7 @@ esac\n`,
 			join(dir, "catalog"),
 			JSON.stringify({ version: 1, models: [{ ...neon, key: `acp${version}/${neon.key}`, acp_version: version }] }),
 		);
-		await expect(runtime.refreshPickerModels(new AbortController().signal)).rejects.toThrow(
-			"Invalid ACPx catalog response",
-		);
+		await expect(refreshPicker(runtime)).rejects.toThrow("Invalid ACPx catalog response");
 		expect(runtime.getModel("ACPx", "agy/hydrogen")).toBe(pinned);
 		expect(runtime.getModel("ACPx", neon.key)).toBeUndefined();
 	});
@@ -341,7 +346,7 @@ esac\n`,
 		const row = { ...agy, key: "agy/direct", model_id: "direct", display_name: "direct" };
 		writeFileSync(join(dir, "catalog"), JSON.stringify({ version: 1, models: [row] }));
 		await session.bindExtensions({ uiContext: createTestUiContext() });
-		await runtime.refreshPickerModels(new AbortController().signal);
+		await refreshPicker(runtime);
 		vi.spyOn(Discovery.prototype, "scan").mockResolvedValueOnce({
 			servers: [
 				{
@@ -432,25 +437,6 @@ esac\n`,
 		expect(cycled.sort()).toEqual(visible.map(key).sort());
 	});
 
-	it("allows longer for an interactive probe than for startup's cached catalog", async () => {
-		const { session } = harness;
-		await session.bindExtensions({ uiContext: createTestUiContext() });
-		const { signal } = new AbortController();
-		await session.modelRuntime.refreshPickerModels(signal);
-		expect(execCalls.filter(([command]) => command === "roger")).toEqual([
-			[
-				"roger",
-				["acp", "list", "--json", "--no-probe"],
-				expect.objectContaining({ signal: undefined, timeout: 1500 }),
-			],
-			[
-				"roger",
-				["acp", "list", "--json"],
-				expect.objectContaining({ signal: expect.any(AbortSignal), timeout: 25_000 }),
-			],
-		]);
-	});
-
 	it("accepts a Claude boolean fast selector with no sibling capability fields", async () => {
 		const row = {
 			...muse2,
@@ -464,7 +450,7 @@ esac\n`,
 		writeFileSync(join(dir, "catalog"), JSON.stringify({ version: 1, models: [row] }));
 		const runtime = harness.session.modelRuntime;
 		await harness.session.bindExtensions({ uiContext: createTestUiContext() });
-		await runtime.refreshPickerModels(new AbortController().signal);
+		await refreshPicker(runtime);
 		expect(runtime.getModel("ACPx", "claude/default")).toMatchObject({ input: ["text"], contextWindow: 0 });
 	});
 	it("refreshes capabilities without a label change and keeps registration lazy", async () => {
@@ -484,7 +470,7 @@ esac\n`,
 				join(dir, "catalog"),
 				JSON.stringify({ version: 1, models: [{ ...row, context_window: size }] }),
 			);
-			await runtime.refreshPickerModels(new AbortController().signal);
+			await refreshPicker(runtime);
 			return runtime.getModel("ACPx", "muse/hydrogen");
 		};
 		expect(await refresh(12000)).toMatchObject({
@@ -503,7 +489,7 @@ esac\n`,
 		const literal = { ...agy, key: "agy/default", model_id: "default", display_name: "Literal" };
 		const agent = { ...literal, agent_default: true, display_name: "Agent default" };
 		writeFileSync(join(dir, "catalog"), JSON.stringify({ version: 1, models: [agent] }));
-		await runtime.refreshPickerModels(new AbortController().signal);
+		await refreshPicker(runtime);
 		const id = "@agent/agy";
 		const choice = runtime.getModel("ACPx", id)!;
 		expect(choice.name).toBe("Agent default");
@@ -514,7 +500,7 @@ esac\n`,
 			join(dir, "catalog"),
 			JSON.stringify({ version: 1, models: [literal], restore_agent_defaults: ["agy"] }),
 		);
-		await runtime.refreshPickerModels(new AbortController().signal);
+		await refreshPicker(runtime);
 		expect(runtime.getModel("ACPx", "agy/default")?.name).toBe("Literal");
 		expect(runtime.getAvailableSnapshot("fallback").some((m) => m.id === id)).toBe(false);
 		const saved = await findInitialModel({
@@ -548,7 +534,7 @@ esac\n`,
 					log()
 						.slice(1)
 						.map((line) => line.slice(line.indexOf(" ") + 1)),
-				).toEqual(["acp list --json --no-probe", "acp list --json --target muse"]);
+				).toEqual(["acp list --stream", "acp list --json --target muse"]);
 			} finally {
 				await probe.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 				probe.cleanup();
@@ -670,7 +656,7 @@ esac\n`,
 			expect(result.status, result.stderr).toBe(0);
 			expect(result.stdout).toContain(flag === "--help" ? "Usage:" : "agy/hydrogen");
 			expect(result.stderr).not.toContain("muse/hydrogen");
-			expect(log().slice(start)).toEqual([expect.stringMatching(/^\d+ acp list --json --no-probe$/)]);
+			expect(log().slice(start)).toEqual([expect.stringMatching(/^\d+ acp list --stream$/)]);
 		},
 		20_000,
 	);
@@ -710,7 +696,7 @@ esac\n`,
 			expect(run.status).toBe(1);
 			expect(run.stderr).toMatch(/xhigh.*low, medium, high/);
 		}
-		expect(log().slice(start)).toEqual(Array(3).fill(expect.stringMatching(/ list --json --no-probe$/)));
+		expect(log().slice(start)).toEqual(Array(3).fill(expect.stringMatching(/ list --stream$/)));
 	}, 30000);
 
 	it("uses a local cold candidate only for an exact physical model and keeps it out of the picker", async () => {
@@ -732,7 +718,7 @@ esac\n`,
 				log()
 					.slice(start)
 					.map((line) => line.slice(line.indexOf(" ") + 1)),
-			).toEqual(["acp list --json --no-probe", `acp list --json --target agy --candidate ${id}`]);
+			).toEqual(["acp list --stream", `acp list --json --target agy --candidate ${id}`]);
 		} finally {
 			await client.stop();
 		}
@@ -806,7 +792,7 @@ esac\n`,
 			await client.newSession();
 			expect((await client.getState()).model).toBeUndefined();
 			await expect(client.prompt("blocked")).rejects.toThrow("muse/hydrogen");
-			const lookup = ["acp list --json --no-probe", "acp list --json --target muse"];
+			const lookup = ["acp list --stream", "acp list --json --target muse"];
 			expect(
 				log()
 					.slice(start)
@@ -924,7 +910,7 @@ esac\n`,
 		}
 	});
 
-	it("seeds unprobed picker targets from physical catalogs, resolves donor aliases, and lets refreshed store metadata override discovery snapshots", async () => {
+	it("resolves donor aliases, and lets refreshed store metadata override discovery snapshots", async () => {
 		writeFileSync(
 			join(dir, "pinned"),
 			JSON.stringify({
@@ -987,58 +973,23 @@ esac\n`,
 					},
 				],
 				unprobed_targets: [
-					{
-						target: "grok",
-						harness: "grok",
-						harness_label: "Grok",
-						acp_version: 1,
-						allow_models: ["grok-4.7"],
-					},
-					{
-						target: "codex",
-						harness: "codex",
-						harness_label: "Codex",
-						acp_version: 2,
-						exclude_models: ["gpt-5.6-*", "gpt-6-*", "gpt-6.1-*", "gpt-6.2-*"],
-					},
-					{
-						target: "custom",
-						harness: "custom-unseeded",
-						harness_label: "Custom Unseeded",
-						acp_version: 2,
-					},
+					{ target: "grok", harness_label: "Grok" },
+					{ target: "codex", harness_label: "Codex" },
 				],
 			}),
 		);
 		writeFileSync(
-			join(dir, "custom-target"),
-			JSON.stringify({
-				version: 1,
-				models: [
-					{
-						key: "custom/probed",
-						target: "custom",
-						harness: "custom-unseeded",
-						harness_label: "Custom Unseeded",
-						acp_version: 2,
-						model_id: "probed",
-						display_name: "Probed Custom",
-						transport: "local",
-					},
-				],
-			}),
+			join(dir, "reports"),
+			[
+				["grok", "grok-4.7"],
+				["codex", "gpt-6.3-astra"],
+			]
+				.map(([target, model_id]) => {
+					const donor = { ...agy, key: `${target}/${model_id}`, target, harness: target, model_id };
+					return report(target, { models: [{ ...donor, display_name: `Donor ${target}` }] });
+				})
+				.join(""),
 		);
-
-		for (const [target, model_id] of [
-			["grok", "grok-4.7"],
-			["codex", "gpt-6.3-astra"],
-		]) {
-			const donor = { ...agy, key: `${target}/${model_id}`, target, harness: target, model_id };
-			writeFileSync(
-				join(dir, `${target}-target`),
-				JSON.stringify({ version: 1, models: [{ ...donor, display_name: `Donor ${target}` }] }),
-			);
-		}
 
 		const start = log().length;
 		const seeded = await createHarness({
@@ -1078,13 +1029,12 @@ esac\n`,
 			seeded.session.agent.state.model = unknownModel;
 			expect(() => seeded.session.setThinkingLevel("xhigh")).not.toThrow();
 
-			// The background pass probes every unprobed target; donor rows replace the filled ones.
+			// Targets Roger had to ask follow in the same listing.
 			await vi.waitFor(() =>
-				expect(
-					["grok/grok-4.7", "codex/gpt-6.3-astra", "custom/probed"].map(
-						(id) => runtime.getModel("ACPx", id)?.name,
-					),
-				).toEqual(["Donor grok", "Donor codex", "Probed Custom"]),
+				expect(["grok/grok-4.7", "codex/gpt-6.3-astra"].map((id) => runtime.getModel("ACPx", id)?.name)).toEqual([
+					"Donor grok",
+					"Donor codex",
+				]),
 			);
 			await runtime.refreshPickerModels(new AbortController().signal);
 			expect(runtime.getModel("ACPx", "grok/grok-4.7")?.contextWindow).toBe(
@@ -1094,98 +1044,44 @@ esac\n`,
 			expect(runtime.getModel("ACPx", "codex/gpt-6.3-astra")?.contextWindow).toBe(
 				runtime.getPhysicalModel("openai-codex", "gpt-6.3-astra")!.contextWindow,
 			);
-			expect(runtime.getModel("ACPx", "custom/probed")?.name).toBe("Probed Custom");
-			// Both the startup pass and the refresh probe all three: the fake roger never warms its cache.
-			const calls = ["--no-probe", "--target codex", "--target custom", "--target grok"];
 			expect(
 				log()
 					.slice(start)
-					.map((line) => line.replace(/^\d+ acp list --json /, ""))
-					.sort(),
-			).toEqual([...calls, ...calls].sort());
+					.map((line) => line.replace(/^\d+ /, "")),
+			).toEqual(["acp list --stream", "acp list --stream"]);
 		} finally {
 			await seeded.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			seeded.cleanup();
 		}
 	});
 
-	/** Cold-cache premise: --no-probe reports agy only as an unprobed target, with no models. */
-	function coldFake(agyProbe: "ok" | "fail") {
+	const unprobed = (...targets: string[]) => targets.map((target) => ({ target, harness_label: target }));
+
+	it("shows known rows at once and each target as Roger reports it, however the picker comes and goes", async () => {
 		writeFileSync(
 			join(dir, "pinned"),
-			JSON.stringify({
-				version: 1,
-				models: [],
-				unprobed_targets: [
-					{ target: "agy", harness: "agy", harness_label: "Antigravity", acp_version: 1, exclude_models: [] },
-				],
-			}),
+			JSON.stringify({ version: 1, models: [muse], unprobed_targets: unprobed("agy", "codex", "Kimi", "grok") }),
 		);
-		writeFileSync(join(dir, "agy-target"), JSON.stringify({ version: 1, models: [agy] }));
+		const login = { name: "Log in", _meta: { "terminal-auth": { command: "/opt/kimi", args: ["login"] } } };
+		writeFileSync(join(dir, "first"), report("agy", { models: [agy] }));
 		writeFileSync(
-			join(dir, "roger"),
-			`#!/bin/sh
-D="$PI_ACP_CODING_AGENT_DIR"
-case "$*" in
-  'acp list --json --no-probe') echo "$*" >> "$D/log"; exec cat "$D/pinned" ;;
-  'acp list --json --target agy') echo "$*" >> "$D/log"; ${agyProbe === "ok" ? 'exec cat "$D/agy-target"' : "exit 1"} ;;
-  'acp list --json') echo "$*" >> "$D/log"; ${agyProbe === "ok" ? 'exec cat "$D/agy-target"' : "exit 1"} ;;
-  *) echo "$*" >> "$D/log"; exit 1 ;;
-esac\n`,
-			{ mode: 0o755 },
+			join(dir, "rest"),
+			report("codex", { status: "failed", reason: "probe timed out after 8s" }) +
+				report("Kimi", { status: "auth_required", auth_methods: [login] }) +
+				report("grok", {}),
 		);
-	}
-
-	it("cold no-parameter startup renders fast, then converges probe-only agy in the background", async () => {
-		coldFake("ok");
-		const start = log().length;
-		const cold = await createHarness({ extensionFactories: [acp, (pi) => roger(pi)] });
-		try {
-			const runtime = cold.session.modelRuntime;
-			// The fast --no-probe render has no agy row: nothing blocked startup on a probe.
-			expect(runtime.getModel("ACPx", "agy/hydrogen")).toBeUndefined();
-			expect(log().slice(start)[0]).toBe("acp list --json --no-probe");
-			await vi.waitFor(() => expect(runtime.getModel("ACPx", "agy/hydrogen")).toBeDefined());
-			expect(log().slice(start)).toEqual(["acp list --json --no-probe", "acp list --json --target agy"]);
-		} finally {
-			await cold.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-			cold.cleanup();
-		}
-	});
-
-	it("cold startup fills probe-only targets, then each donor probe replaces its own filled rows", async () => {
-		const target = (name: string, allow?: string[]) => ({
-			target: name,
-			harness: name,
-			harness_label: name,
-			acp_version: 1,
-			allow_models: allow,
-		});
-		const unprobed = [
-			target("agy", ["gemini-4-carbon"]),
-			target("codex", ["gpt-6.3-astra"]),
-			target("grok", ["grok-4.7"]),
-		];
-		writeFileSync(join(dir, "pinned"), JSON.stringify({ version: 1, models: [], unprobed_targets: unprobed }));
-		writeFileSync(join(dir, "agy-target"), JSON.stringify({ version: 1, models: [agy] }));
-		// Like kimi: a probe that succeeds with no models and leaves no cache entry behind.
-		writeFileSync(join(dir, "grok-target"), JSON.stringify({ version: 1, models: [] }));
 		writeFileSync(
 			join(dir, "roger"),
 			`#!/bin/sh
 D="$PI_ACP_CODING_AGENT_DIR"
 echo "$*" >> "$D/log"
-case "$*" in
-  'acp list --json --no-probe') exec cat "$D/pinned" ;;
-  'acp list --json --target '*) while [ -d "$D" ] && [ ! -f "$D/release" ]; do sleep 0.02; done; exec cat "$D/$5-target" ;;
-  *) exit 1 ;;
-esac\n`,
+hold() { while [ -d "$D" ] && [ ! -f "$D/release-$1" ]; do sleep 0.02; done; cat "$D/$1"; }
+[ "$*" = 'acp list --stream' ] || exit 1
+sed '1s/^{/{"event":"listing",/' "$D/pinned"; echo; hold first; hold rest\n`,
 			{ mode: 0o755 },
 		);
 		const notify = vi.fn();
 		const start = log().length;
-		const calls = () => log().slice(start);
-		const probes = () => calls().filter((line) => line.includes("--target"));
 		const cold = await createHarness({
 			extensionFactories: [acp, (pi) => roger(pi, undefined, harness.session.modelRuntime)],
 		});
@@ -1193,67 +1089,60 @@ esac\n`,
 			await cold.session.bindExtensions({ uiContext: createTestUiContext({ notify }) });
 			const runtime = cold.session.modelRuntime;
 			const has = (id: string) => runtime.getModel("ACPx", id) !== undefined;
-			const filled = ["agy/gemini-4-carbon", "codex/gpt-6.3-astra", "grok/grok-4.7"];
-			// First render does not wait for any donor.
-			expect(filled.map(has)).toEqual([true, true, true]);
-			await vi.waitFor(() => expect(probes()).toHaveLength(2));
-			// A picker opened and closed mid-probe starts no second probe and cancels none.
-			const picker = new AbortController();
-			const open = runtime.refreshPickerModels(picker.signal);
-			await vi.waitFor(() => expect(calls().filter((line) => line.endsWith("--no-probe"))).toHaveLength(2));
-			picker.abort();
-			await open.catch(() => {});
-			expect(probes().sort()).toEqual(["acp list --json --target agy", "acp list --json --target codex"]);
-			writeFileSync(join(dir, "release"), "");
-			// The donor lists hydrogen and not the filled-in carbon; an empty donor listing clears its rows.
+			// Startup waits for no agent, and invents no rows for those it is still asking.
+			expect([has("muse/hydrogen"), has("agy/hydrogen"), has("agy/gemini-4-carbon")]).toEqual([true, false, false]);
+			const open = () => {
+				selector?.dispose();
+				const tui = { requestRender() {} } as TUI;
+				selector = new ModelSelectorComponent(tui, undefined, runtime, [], vi.fn(), vi.fn(), "hydrogen");
+			};
+			const rows = () => stripAnsi(selector!.render(140).join("\n"));
+			open();
+			await vi.waitFor(() => expect(rows()).toContain("Checking agy, codex, Kimi, grok…"));
+			expect(rows()).not.toContain("Antigravity");
+			// Closing the picker cancels nothing; the next one joins the same listing.
+			open();
+			writeFileSync(join(dir, "release-first"), "");
 			await vi.waitFor(() =>
-				expect([has("agy/hydrogen"), has("agy/gemini-4-carbon"), has("grok/grok-4.7")]).toEqual([
-					true,
-					false,
-					false,
-				]),
+				expect(rows()).toMatch(/Gemini 4 Hydrogen · Antigravity.*Checking codex, Kimi, grok…/s),
 			);
-			// codex has no reply file, so its probe fails: the filled rows stay, with a warning.
-			await vi.waitFor(() =>
-				expect(notify).toHaveBeenCalledWith(expect.stringMatching(/codex could not be probed/), "warning"),
-			);
-			expect(has("codex/gpt-6.3-astra")).toBe(true);
-			expect(probes()).toHaveLength(3);
-			// Roger still calls grok unprobed; the refill must not bring back rows the donor denied.
-			await runtime.refreshPickerModels(new AbortController().signal);
-			expect([has("agy/hydrogen"), has("grok/grok-4.7"), has("codex/gpt-6.3-astra")]).toEqual([true, false, true]);
-		} finally {
-			await cold.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-			cold.cleanup();
-		}
-	});
+			expect(log().slice(start)).toEqual(["acp list --stream"]);
+			writeFileSync(join(dir, "release-rest"), "");
+			await vi.waitFor(() => expect(rows()).toContain('Kimi is signed out: run "kimi login"'));
+			expect(rows()).not.toContain("Checking");
+			expect(notify).toHaveBeenCalledWith("ACPx: codex could not be checked: probe timed out after 8s", "warning");
 
-	it("a failed probe warns instead of silently omitting, and the next refresh retries it", async () => {
-		coldFake("fail");
-		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-		const notify = vi.fn();
-		const cold = await createHarness({ extensionFactories: [acp, (pi) => roger(pi)] });
-		try {
-			await cold.session.bindExtensions({ uiContext: createTestUiContext({ notify }) });
-			const runtime = cold.session.modelRuntime;
-			// The warning lands on the session UI once bound, else on stderr; either is honest.
-			const warned = () =>
-				errors.mock.calls.some((c) => String(c[0]).includes("could not be probed")) ||
-				notify.mock.calls.some((c) => String(c[0]).includes("could not be probed"));
-			await vi.waitFor(() => expect(warned()).toBe(true));
-			expect(runtime.getModel("ACPx", "agy/hydrogen")).toBeUndefined();
-			coldFake("ok");
+			// Roger still has to ask agy. Its rows stay until it answers, and a failed answer keeps them.
+			rmSync(join(dir, "release-first"));
+			writeFileSync(join(dir, "first"), report("agy", { status: "failed" }));
+			open();
+			await vi.waitFor(() => expect(rows()).toContain("Checking agy"));
+			expect(has("agy/hydrogen")).toBe(true);
+			writeFileSync(join(dir, "release-first"), "");
+			await vi.waitFor(() => expect(rows()).not.toContain("Checking"));
+			expect(has("agy/hydrogen")).toBe(true);
+			writeFileSync(join(dir, "first"), report("agy", {}));
 			await runtime.refreshPickerModels(new AbortController().signal);
-			expect(runtime.getModel("ACPx", "agy/hydrogen")).toBeDefined();
+			expect(has("agy/hydrogen")).toBe(false);
+			expect(log().slice(start)).toEqual(Array(3).fill("acp list --stream"));
+
+			writeFileSync(join(dir, "roger"), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+			await runtime.refreshPickerModels(new AbortController().signal);
+			expect(notify).toHaveBeenLastCalledWith("ACPx: Roger stopped before it finished listing agents", "warning");
+			expect(has("muse/hydrogen")).toBe(true);
 		} finally {
-			errors.mockRestore();
 			await cold.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			cold.cleanup();
 		}
 	});
 
 	it("--list-models prints what the donor lists for a cold probe-only target", () => {
-		coldFake("ok");
+		writeFileSync(
+			join(dir, "pinned"),
+			JSON.stringify({ version: 1, models: [], unprobed_targets: unprobed("agy", "kimi") }),
+		);
+		const kimi = report("kimi", { status: "auth_required", auth_methods: [{ name: "Log in" }] });
+		writeFileSync(join(dir, "reports"), report("agy", { models: [agy] }) + kimi);
 		const result = spawnSync(process.execPath, [cliPath, "--list-models"], {
 			cwd: dir,
 			encoding: "utf8",
@@ -1263,6 +1152,7 @@ esac\n`,
 		expect(result.status, result.stderr).toBe(0);
 		expect(result.stdout).toContain("agy/hydrogen");
 		expect(result.stdout).not.toContain("agy/gemini");
+		expect(result.stderr).toContain("kimi is signed out: Log in");
 	}, 20_000);
 
 	it("--help documents ACPx statically, without any catalog call", async () => {

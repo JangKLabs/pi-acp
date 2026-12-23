@@ -56,7 +56,7 @@ function fixture(scenario = "normal", remote = false) {
 		`#!/bin/sh
 D="$PI_ACP_CODING_AGENT_DIR"
 case "$*" in
-  'acp list --json --no-probe') exec cat "$D/catalog" ;;
+  'acp list --stream') exec sed '1s/^{/{"event":"listing",/' "$D/catalog" ;;
   'acp open fixture/'*) exec "$PI_ACP_OPTIONS_NODE" "$PI_ACP_OPTIONS_FIXTURE" "$D/wire" "$PI_ACP_OPTIONS_SCENARIO" ;;
   *) exit 1 ;;
 esac
