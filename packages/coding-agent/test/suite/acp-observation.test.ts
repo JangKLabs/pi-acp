@@ -211,6 +211,26 @@ describe("ACP observed actions", () => {
 			expect(session.messages.at(-1)).toMatchObject({ usage: { totalTokens: 0 } });
 			await session.prompt("inspect-fallback");
 			expect(session.messages.at(-1)).toMatchObject({ usage: { totalTokens: 99 } });
+			// Counts recorded from live turns. Grok's input includes its cache reads; the others report them apart.
+			for (const [input, output, cacheRead, cacheWrite, thought, total, uncached] of [
+				[165496, 407, 163968, undefined, undefined, 165903, 1528], // grok
+				[2, 137, 13852, 13884, undefined, 27875, 2], // claude
+				[3308, 276, 22260, 0, 63, 25844, 3308], // codex
+				[12342, 1959, 86340, 0, 1351, 100641, 12342], // agy
+			]) {
+				const usage = {
+					inputTokens: input,
+					outputTokens: output,
+					cachedReadTokens: cacheRead,
+					cachedWriteTokens: cacheWrite,
+					thoughtTokens: thought,
+					totalTokens: total,
+				};
+				await session.prompt(`inspect-usage ${JSON.stringify(usage)}`);
+				expect(session.messages.at(-1)).toMatchObject({
+					usage: { input: uncached, output, cacheRead, cacheWrite: cacheWrite ?? 0, totalTokens: total },
+				});
+			}
 		} finally {
 			await f.close();
 		}

@@ -11,6 +11,9 @@ import type { sessionTools } from "./mcp.ts";
 
 export const ACP_SESSION = "acp.session";
 
+/** Written before each prompt. Without a later checkpoint, the remote may hold input Pi never saw answered. */
+const dispatch = z.object({ route: z.string(), endpoint: z.string() });
+
 const checkpoint = z.object({
 	local: z.string(),
 	route: z.string(),
@@ -106,15 +109,30 @@ export function unsentUserInputs(manager: ReadonlySessionManager, pending: reado
 }
 
 /** A native reply does not advance the remote. A dispatch without a settlement
- * invalidates the old checkpoint; a sibling's later checkpoint cannot be rewound. */
+ * invalidates the old checkpoint of the agent it was sent to, not of others;
+ * a sibling's later checkpoint cannot be rewound. */
 export function resumeCheckpoint(manager: ReadonlySessionManager, route: string, endpoint: string) {
 	const entries = manager.getEntries();
+	let settledElsewhere = false;
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
 		if (entry.type !== "custom" || entry.customType !== ACP_SESSION) continue;
 		const saved = checkpoint.safeParse(entry.data);
-		if (!saved.success) return;
-		if (saved.data.route !== route && saved.data.endpoint !== endpoint) continue;
+		if (!saved.success) {
+			const sent = dispatch.safeParse(entry.data);
+			// Older sessions wrote null, which names no agent. Turns do not overlap, so a null belongs
+			// to the checkpoint right after it; without one, any agent may have received the prompt.
+			const elsewhere = sent.success
+				? sent.data.route !== route && sent.data.endpoint !== endpoint
+				: settledElsewhere;
+			if (!elsewhere) return;
+			settledElsewhere = false;
+			continue;
+		}
+		if (saved.data.route !== route && saved.data.endpoint !== endpoint) {
+			settledElsewhere = true;
+			continue;
+		}
 		if (saved.data.local !== manager.getSessionId() || !manager.getBranch().some((e) => e.id === entry.id)) return;
 		return { remote: saved.data.remote, watermark: entry.id };
 	}
@@ -125,8 +143,13 @@ export function resumeId(manager: ReadonlySessionManager, route: string, endpoin
 }
 
 /** Use branch order for the cursor, projection order for the text: a new
- * compaction summary precedes retained messages even though it was written later. */
-export function unseenHistory(manager: ReadonlySessionManager, watermark?: string): string {
+ * compaction summary precedes retained messages even though it was written later.
+ * Replies that did not come from `reader` are marked, so it does not claim them. */
+export function unseenHistory(
+	manager: ReadonlySessionManager,
+	watermark?: string,
+	reader?: { provider: string; model: string },
+): string {
 	const branch = manager.getBranch();
 	const unseen = new Set<string>();
 	const watermarkIdx = branch.findIndex((entry) => entry.id === watermark);
@@ -135,7 +158,8 @@ export function unseenHistory(manager: ReadonlySessionManager, watermark?: strin
 	let completed = false;
 	for (const entry of branch.slice(watermarkIdx + 1)) {
 		// A dispatch or intermediate tool entry can survive a crash before the reply.
-		if (entry.type === "custom" && entry.customType === ACP_SESSION && !entry.data) started = true;
+		if (entry.type === "custom" && entry.customType === ACP_SESSION && !checkpoint.safeParse(entry.data).success)
+			started = true;
 		if (entry.type === "message") {
 			const message = entry.message;
 			if (message.role === "user") {
@@ -177,7 +201,11 @@ export function unseenHistory(manager: ReadonlySessionManager, watermark?: strin
 		.buildSessionProjection()
 		.entries.flatMap(({ sourceEntry, messages }) => (unseen.has(sourceEntry.id) ? messages : []));
 	// A handoff carries the projected results, not the shorter excerpts used for summaries.
-	return serializeConversation(convertToLlm(messages), Number.POSITIVE_INFINITY);
+	return serializeConversation(convertToLlm(messages), Number.POSITIVE_INFINITY, ({ provider, model }) =>
+		!reader || (provider === reader.provider && model === reader.model)
+			? "Assistant"
+			: `Another agent, ${provider}/${model}`,
+	);
 }
 
 type Register = ReturnType<typeof sessionTools>["register"];

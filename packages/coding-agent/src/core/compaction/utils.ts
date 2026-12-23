@@ -3,7 +3,7 @@
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { contentText, type Message } from "@earendil-works/pi-ai";
+import { type AssistantMessage, contentText, type Message } from "@earendil-works/pi-ai";
 import { sliceHead } from "../tools/truncate.ts";
 
 // ============================================================================
@@ -117,8 +117,14 @@ function truncateForSummary(text: string, maxChars: number): string {
  * a block that does not match its request is dropped. Including it can make the
  * summarization request larger than the context it summarizes. Visible text,
  * tool calls, and tool results record what happened.
+ *
+ * `speaker` names the author of an assistant message, for readers that did not write all of them.
  */
-export function serializeConversation(messages: Message[], toolResultLimit = TOOL_RESULT_MAX_CHARS): string {
+export function serializeConversation(
+	messages: Message[],
+	toolResultLimit = TOOL_RESULT_MAX_CHARS,
+	speaker: (message: AssistantMessage) => string = () => "Assistant",
+): string {
 	const parts: string[] = [];
 
 	for (const msg of messages) {
@@ -139,10 +145,10 @@ export function serializeConversation(messages: Message[], toolResultLimit = TOO
 			}
 
 			if (msg.content.some((block) => block.type === "text")) {
-				parts.push(`[Assistant]: ${contentText(msg.content)}`);
+				parts.push(`[${speaker(msg)}]: ${contentText(msg.content)}`);
 			}
 			if (toolCalls.length > 0) {
-				parts.push(`[Assistant tool calls]: ${toolCalls.join("; ")}`);
+				parts.push(`[${speaker(msg)} tool calls]: ${toolCalls.join("; ")}`);
 			}
 		} else if (msg.role === "toolResult") {
 			const content = contentText(msg.content, "");

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), "pi-acp-resume-"));
 		file = undefined;
+		mkdirSync(join(dir, "other"));
 		vi.stubEnv("PI_ACP_CODING_AGENT_DIR", dir);
 		writeFileSync(
 			join(dir, "mcp.json"),
@@ -31,7 +32,7 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-	async function turn(text: string, mode = "default", next?: string) {
+	async function turn(text: string, mode = "default", next?: string, agent: "worker" | "other" = "worker") {
 		const sessionManager = file ? SessionManager.open(file) : SessionManager.create(dir, join(dir, "sessions"));
 		const harness = await createHarness({
 			sessionManager,
@@ -40,21 +41,25 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 					pi.on("turn_end", ({ entries }) => ({
 						entries: [...entries, { type: "custom", customType: "other.extension", data: true }],
 					}));
-					registerAgent(pi, family, "worker", {
-						command: process.execPath,
-						args: [fixture("acp-resume-agent"), dir, mode],
-						cwd: dir,
-						modelId: "selected",
-						mcpOverAcp: ["checks"],
-						start: "select",
-					});
+					for (const [id, home] of [
+						["worker", dir],
+						["other", join(dir, "other")],
+					])
+						registerAgent(pi, family, id, {
+							command: process.execPath,
+							args: [fixture("acp-resume-agent"), home, mode],
+							cwd: dir,
+							modelId: "selected",
+							mcpOverAcp: ["checks"],
+							start: "select",
+						});
 				},
 			],
 		});
 		const { session } = harness;
 		try {
 			writeFileSync(join(dir, "secret"), `read ${text}`);
-			await session.setModel(session.modelRuntime.getModel(family.provider, "worker")!);
+			await session.setModel(session.modelRuntime.getModel(family.provider, agent)!);
 			await session.prompt(text);
 			if (next) {
 				// The first peer exited after its answer. Wait until Pi has released its MCP subprocess.
@@ -70,8 +75,8 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 		}
 	}
 
-	function wire(method: string) {
-		return readFileSync(join(dir, "wire"), "utf8")
+	function wire(method: string, home = dir) {
+		return readFileSync(join(home, "wire"), "utf8")
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line))
@@ -116,7 +121,10 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 				);
 				expect(users).toEqual(["one", "two", "three"]);
 				const checkpoints = branch.filter(
-					(entry) => entry.type === "custom" && entry.customType === ACP_SESSION && entry.data,
+					(entry) =>
+						entry.type === "custom" &&
+						entry.customType === ACP_SESSION &&
+						(entry.data as { remote?: string } | null)?.remote,
 				);
 				expect(checkpoints).toHaveLength(3);
 				for (const entry of checkpoints) expect(entry).toMatchObject({ data: { remote: prompts[0].sessionId } });
@@ -155,6 +163,52 @@ describe.each([acpV1, acpV2])("$name session continuity", (family) => {
 		await turn("after");
 		expect(wire("session/prompt")[2].prompt).toEqual([{ type: "text", text: "after" }]);
 	});
+	it("returns to its own session after another agent's turns and is told once whose work they were", async () => {
+		const other = (text: string) => turn(text, "default", undefined, "other");
+		const last = () => wire("session/prompt").at(-1).prompt[0].text;
+		await turn("one");
+		await other("two");
+		expect(await turn("three")).toMatchObject({ content: [{ text: "read three" }] });
+		expect(wire("session/new")).toHaveLength(1);
+		expect(new Set(wire("session/prompt").map((prompt) => prompt.sessionId)).size).toBe(1);
+		expect(last()).toContain("[User]: two");
+		expect(last()).toContain(`[Another agent, ${family.provider}/other]: read two`);
+		expect(last()).not.toContain("one");
+		await turn("four");
+		expect(last()).toBe("four");
+
+		// The other agent never settled this turn: only its own session is unsafe to resume.
+		expect(await other("fail")).toMatchObject({ stopReason: "error" });
+		await turn("five");
+		expect(wire("session/new")).toHaveLength(1);
+		expect(last()).toBe("five");
+		await other("six");
+		expect(wire("session/new", join(dir, "other"))).toHaveLength(2);
+		// In a replacement session, the agent's own earlier replies stay its own.
+		const handoff = wire("session/prompt", join(dir, "other")).at(-1).prompt[0].text;
+		expect(handoff).toContain("[Assistant]: read two");
+		expect(handoff).toContain(`[Another agent, ${family.provider}/worker]: read five`);
+
+		// Sessions written before dispatches named their agent hold null instead.
+		const lines = readFileSync(file!, "utf8").trimEnd().split("\n");
+		const older = lines.map((line) => {
+			const entry = JSON.parse(line);
+			return entry.customType === ACP_SESSION && !entry.data?.remote
+				? JSON.stringify({ ...entry, data: null })
+				: line;
+		});
+		writeFileSync(file!, `${older.join("\n")}\n`);
+		await turn("seven");
+		expect(wire("session/new")).toHaveLength(1);
+
+		// A later settled turn elsewhere does not make this agent's own unsettled turn safe.
+		expect(await turn("fail")).toMatchObject({ stopReason: "error" });
+		await other("eight");
+		await turn("nine");
+		expect(wire("session/new")).toHaveLength(2);
+		expect(last()).not.toContain("fail");
+	});
+
 	it("resumes on the next prompt if the peer exited between turns", async () => {
 		expect(await turn("one", "drop-idle", "two")).toMatchObject({ content: [{ text: "read two" }] });
 		expect(wire("session/new")).toHaveLength(1);

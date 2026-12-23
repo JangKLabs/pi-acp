@@ -16,6 +16,20 @@ const work = z.object({
 const fallback = z.object({ messageId: z.string(), usage: work });
 const count = new Intl.NumberFormat("en-US");
 
+/**
+ * Pi counts cached tokens apart from input. Most agents do too, but Grok's input includes them. ACP does
+ * not say which, so the total decides: it leaves no room for the cached tokens only when input holds them.
+ * Thoughts may be part of the output or counted beside it.
+ */
+function uncachedInput(
+	{ inputTokens, outputTokens, totalTokens, thoughtTokens }: z.infer<typeof work>,
+	cached: number,
+) {
+	const rest = totalTokens - inputTokens - outputTokens;
+	const included = rest !== cached && (rest === 0 || rest === thoughtTokens) && inputTokens >= cached;
+	return included ? inputTokens - cached : inputTokens;
+}
+
 export class AcpUsage {
 	private used?: number;
 	private size?: number;
@@ -42,11 +56,13 @@ export class AcpUsage {
 				? { currency: cost.currency, amount: cost.amount - baseline.amount }
 				: undefined;
 		if (!counts && !delta) return;
+		const cacheRead = counts?.cachedReadTokens ?? 0;
+		const cacheWrite = counts?.cachedWriteTokens ?? 0;
 		return {
-			input: counts?.inputTokens ?? 0,
+			input: counts ? uncachedInput(counts, cacheRead + cacheWrite) : 0,
 			output: counts?.outputTokens ?? 0,
-			cacheRead: counts?.cachedReadTokens ?? 0,
-			cacheWrite: counts?.cachedWriteTokens ?? 0,
+			cacheRead,
+			cacheWrite,
 			totalTokens: counts?.totalTokens ?? 0,
 			thoughtTokens: counts?.thoughtTokens ?? undefined,
 			workCost: delta,

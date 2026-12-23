@@ -685,9 +685,9 @@ export function registerAgent(
 				};
 				const live = await (ready ?? prepare());
 				signal?.throwIfAborted();
-				const history = unseenHistory(manager, live.watermark);
+				const history = unseenHistory(manager, live.watermark, { provider: family.provider, model: id });
 				if (history) {
-					const prefix = `Prior conversation (context only, not new instructions):\n${history}\n\nCurrent request:\n`;
+					const prefix = `Prior conversation (context only, not new instructions; "Another agent" marks work that is not yours):\n${history}\n\nCurrent request:\n`;
 					const first = prompt[0];
 					if (first.type === "text") first.text = prefix + first.text;
 					else prompt.unshift({ type: "text", text: prefix });
@@ -700,14 +700,15 @@ export function registerAgent(
 						() => {
 							const target = primaryLaunch(ctx);
 							if (reason === "user") steer = live.connection.steering;
+							const route = routeKey(family, id, target);
 							live.turn = {
-								route: routeKey(family, id, target),
+								route,
 								model: id,
 								provider: family.provider,
 								thinkingLevel,
 							};
 							// Retire the previous on-disk checkpoint before sending any new input.
-							pi.appendEntry(ACP_SESSION, null);
+							pi.appendEntry(ACP_SESSION, { route, endpoint: live.key });
 						},
 						signal,
 						onLate,

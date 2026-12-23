@@ -83,7 +83,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		if (params.sessionId !== sessionId || model.currentValue !== "selected")
 			throw new Error("wrong session or model");
 		writeFileSync(state, sessionId);
-		if (params.prompt[0].text === "fail") {
+		if (params.prompt[0].text.split("\n").at(-1) === "fail") {
 			send({ id, error: { code: -32002, message: "Prompt failed", data: { sessionId } } });
 			continue;
 		}

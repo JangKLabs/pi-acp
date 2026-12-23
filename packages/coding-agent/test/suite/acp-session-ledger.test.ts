@@ -77,7 +77,12 @@ describe("ACP session ledger", () => {
 	const checkpoints = (harness: Harness) =>
 		harness.sessionManager
 			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === ACP_SESSION && entry.data !== null);
+			.filter(
+				(entry) =>
+					entry.type === "custom" &&
+					entry.customType === ACP_SESSION &&
+					(entry.data as { remote?: string } | null)?.remote !== undefined,
+			);
 
 	// The turn is held once the peer has the prompt and Pi is streaming; the fixture never answers "wait" by itself.
 	async function hold(harness: Harness) {
