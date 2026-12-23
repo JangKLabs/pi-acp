@@ -478,7 +478,10 @@ export function registerAgent(
 		live.active = undefined;
 		await live.connection.selectModel(launch.modelId, signal);
 		const { selectors } = await live.connection.ready;
-		if (selectors && liveEffort) selectors.bindEfforts(routeEfforts(manager));
+		if (selectors && liveEffort) {
+			selectors.bindEfforts(routeEfforts(manager));
+			selectors.adoptEffort(pi.getThinkingLevel());
+		}
 		live.active = { provider: family.provider, model: id, config, levels: thinkingLevels, selectors };
 		return selectors;
 	}

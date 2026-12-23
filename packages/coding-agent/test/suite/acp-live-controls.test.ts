@@ -21,6 +21,7 @@ async function start(pinned = false, lazy = false, behavior = "") {
 	const drafts: string[] = [];
 	const local = vi.fn(async () => {});
 	const harness = await createHarness({
+		...(behavior === "unset-effort" && { settings: { defaultThinkingLevel: "high" } }),
 		extensionFactories: [
 			acp,
 			(pi) => {
@@ -32,7 +33,12 @@ async function start(pinned = false, lazy = false, behavior = "") {
 					start: lazy ? "prompt" : "select",
 					modelId: lazy || behavior === "agent-choice" ? undefined : "fixture",
 					piTools: [],
-					capabilities: behavior === "live-effort" ? { thinkingLevels: ["xhigh"] } : undefined,
+					capabilities:
+						behavior === "live-effort"
+							? { thinkingLevels: ["xhigh"] }
+							: behavior === "unset-effort"
+								? { thinkingLevels: ["low", "medium", "high"] }
+								: undefined,
 					sessionOptions: pinned ? { config: { mode: "default" }, thinkingLevels: ["low", "high"] } : undefined,
 				});
 			},
@@ -300,6 +306,25 @@ describe("Live ACPx controls", () => {
 			expect(f.session.cycleThinkingLevel()).toBe("xhigh");
 			await f.session.prompt("third");
 			expect(f.trace().at(-1)).toEqual({ effort: "xhigh" });
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("uses the level Pi shows from the first prompt where the donor has none set", async () => {
+		const f = await start(false, false, "unset-effort");
+		try {
+			// Claude starts on "default". Pi showed "high" while the model was asked with "medium".
+			await f.session.prompt("first");
+			expect(f.session.thinkingLevel).toBe("high");
+			expect(f.trace().findLast((frame) => frame.effort)).toEqual({ effort: "high" });
+			f.session.setThinkingLevel("low");
+			await f.session.prompt("second");
+			expect(f.trace().findLast((frame) => frame.effort)).toEqual({ effort: "low" });
+			// The donor's own default stays available to someone who asks for it.
+			await f.session.prompt("/acpx-options thought_level default");
+			await f.session.prompt("third");
+			expect(f.trace().findLast((frame) => frame.effort)).toEqual({ effort: "default" });
 		} finally {
 			await f.close();
 		}
