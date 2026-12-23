@@ -28,6 +28,23 @@ export const DEFAULT_LENT_TOOLS: readonly string[] = [ALL_TOOLS, CODEMODE];
 
 const callParams = z.object({ name: z.string(), arguments: z.record(z.string(), z.json()).optional() });
 
+/**
+ * A copy of a tool schema for the pinned listing: JSON when the schema serializes, a structural
+ * clone when it does not (a schema that references itself), and the live object only when even
+ * that fails, so a listing never fails on an unusual schema.
+ */
+function wireSchema(parameters: unknown): Record<string, unknown> {
+	try {
+		return JSON.parse(JSON.stringify(parameters)) as Record<string, unknown>;
+	} catch {
+		try {
+			return structuredClone(parameters) as Record<string, unknown>;
+		} catch {
+			return parameters as Record<string, unknown>;
+		}
+	}
+}
+
 interface Parked {
 	id: string;
 	settle: (result?: McpOutcome) => void;
@@ -78,6 +95,8 @@ export class PiToolLoan {
 	}
 
 	bind(sessionId: string): void {
+		// A snapshot taken before bind() stays: replacing it here would make the next listing differ
+		// from one the donor may already have rendered.
 		if (this.sessionId !== undefined && this.sessionId !== sessionId) this.listedTools = undefined;
 		this.sessionId = sessionId;
 	}
@@ -223,7 +242,7 @@ export class PiToolLoan {
 				this.listedTools ??= this.activeTools().map((tool) => ({
 					name: tool.name,
 					description: this.describe(tool),
-					inputSchema: JSON.parse(JSON.stringify(tool.parameters)) as Record<string, unknown>,
+					inputSchema: wireSchema(tool.parameters),
 				}));
 				return {
 					result: {

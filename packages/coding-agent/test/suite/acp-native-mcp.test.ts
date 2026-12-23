@@ -1,9 +1,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { RequestError } from "@agentclientprotocol/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
-import { classifyNativeMcpServers, resolveNativeMcpProfile } from "../../src/extensions/acp/mcp.ts";
+import { classifyNativeMcpServers, resolveNativeMcpProfile, sessionTools } from "../../src/extensions/acp/mcp.ts";
+import type { PiToolLoan } from "../../src/extensions/acp/pi-tools.ts";
+import { openSession } from "../../src/extensions/acp/resume.ts";
 
 describe("native donor MCP exposure classification", () => {
 	const dirs: string[] = [];
@@ -106,5 +109,102 @@ describe("native donor MCP exposure classification", () => {
 		expect(Object.keys(res.registry.mcpServers)).toEqual(["plain_direct"]);
 		expect(res.loaned).toEqual(["alias_cm"]);
 		expect(res.skipped).toEqual([]);
+	});
+});
+
+describe("session MCP registration identity", () => {
+	/** A provider that mints one id per registration and records what it disposed. */
+	const provider = () => {
+		const entries: { serverId: string; disposed: boolean }[] = [];
+		const registrations = {
+			registerServer(_context: unknown, options: { name: string }) {
+				const entry = { serverId: `${options.name}-${entries.length + 1}`, disposed: false };
+				entries.push(entry);
+				return {
+					declaration: { type: "acp", name: options.name, serverId: entry.serverId },
+					dispose: async () => {
+						entry.disposed = true;
+					},
+				};
+			},
+		};
+		return { entries, provider: registrations as unknown as Parameters<typeof sessionTools>[1] };
+	};
+
+	const loanFixture = () => {
+		const lent: string[] = [];
+		const loan = {
+			handle: () => {},
+			register: (id: string) => lent.push(id),
+		} as unknown as PiToolLoan;
+		return { lent, loan };
+	};
+
+	it("keeps one serverId for repeated setup attempts and mints one only for fresh or disposed", async () => {
+		const { entries, provider: fake } = provider();
+		const { lent, loan } = loanFixture();
+		const tools = sessionTools(
+			{ cwd: process.cwd() } as unknown as Parameters<typeof sessionTools>[0],
+			fake,
+			{} as unknown as Parameters<typeof sessionTools>[2],
+			{ name: "ACP v2", http: false, acp: true },
+			loan,
+		);
+		const first = await tools.register();
+		expect(await tools.register()).toEqual(first);
+		expect(await tools.register()).toEqual(first);
+		expect(first).toEqual([{ type: "acp", name: "pi", serverId: "pi-1" }]);
+		expect(entries).toEqual([{ serverId: "pi-1", disposed: false }]);
+		expect(lent).toEqual(["pi-1"]);
+
+		expect(await tools.register({ fresh: true })).toEqual([{ type: "acp", name: "pi", serverId: "pi-2" }]);
+		expect(entries).toEqual([
+			{ serverId: "pi-1", disposed: true },
+			{ serverId: "pi-2", disposed: false },
+		]);
+
+		await tools.dispose();
+		expect(await tools.register()).toEqual([{ type: "acp", name: "pi", serverId: "pi-3" }]);
+		expect(entries.map((entry) => entry.disposed)).toEqual([true, true, false]);
+		expect(lent).toEqual(["pi-1", "pi-2", "pi-3"]);
+	});
+
+	it("asks for a fresh declaration only when a resume is rejected as missing", async () => {
+		type Register = Parameters<typeof openSession>[1];
+		const calls: (boolean | undefined)[] = [];
+		const register: Register = async (options) => {
+			calls.push(options?.fresh);
+			return [];
+		};
+		const create = async () => ({ ok: true, sessionId: "new" });
+
+		const resumed = await openSession("s1", register, async () => ({ ok: true }), create);
+		expect(resumed).toEqual({ ok: true, sessionId: "s1", resumed: true });
+		expect(calls).toEqual([undefined]);
+
+		calls.length = 0;
+		const fallback = await openSession<{ ok: boolean }>(
+			"s1",
+			register,
+			async () => {
+				throw new RequestError(-32002, "missing session", { sessionId: "s1" });
+			},
+			create,
+		);
+		expect(fallback).toEqual({ ok: true, sessionId: "new", resumed: false });
+		expect(calls).toEqual([undefined, true]);
+
+		calls.length = 0;
+		await expect(
+			openSession<{ ok: boolean }>(
+				"s1",
+				register,
+				async () => {
+					throw new RequestError(-32002, "missing session", { sessionId: "other" });
+				},
+				create,
+			),
+		).rejects.toThrow("missing session");
+		expect(calls).toEqual([undefined]);
 	});
 });

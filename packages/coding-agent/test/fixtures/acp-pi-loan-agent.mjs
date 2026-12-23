@@ -207,6 +207,8 @@ trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inve
 	trace({ approval: approval.result?.outcome });
 	const unlisted = await mcp("tools/call", {name: "read", arguments: {path:"hidden.txt"}});
 	trace({ unlistedRejected: !!unlisted.error || !!unlisted.result?.error || !!unlisted.result?.result?.isError });
+	// The error a donor's tools/call failure carries: an inactive tool must stay -32602, never -32020.
+	trace({ unlistedError: unlisted.error ?? unlisted.result?.error ?? null });
 	const invalid = await mcp("tools/call", {name:"write", arguments:{}});
 	trace({ invalidRejected: !!invalid.result?.result?.isError });
 	const call = mcp("tools/call", {name:"write", arguments:args});

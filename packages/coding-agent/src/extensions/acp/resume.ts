@@ -190,6 +190,8 @@ export async function openSession<T>(
 	resume: (id: string, servers: Servers) => Promise<T>,
 	create: (servers: Servers) => Promise<T & { sessionId: string }>,
 ): Promise<T & { sessionId: string; resumed: boolean }> {
+	// A rejected resume consumed the first declaration, so its replacement setup asks for a fresh one.
+	let fresh = false;
 	if (id) {
 		const servers = await register();
 		try {
@@ -198,7 +200,8 @@ export async function openSession<T>(
 			if (!(error instanceof RequestError) || error.code !== -32002) throw error;
 			const data = error.data;
 			if (!data || typeof data !== "object" || !("sessionId" in data) || data.sessionId !== id) throw error;
+			fresh = true;
 		}
 	}
-	return { ...(await create(await register())), resumed: false };
+	return { ...(await create(await register({ fresh }))), resumed: false };
 }

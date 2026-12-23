@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
 import { createTool } from "../../src/core/tools/index.ts";
 import acp from "../../src/extensions/acp/index.ts";
+import { PiToolLoan } from "../../src/extensions/acp/pi-tools.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import { createLoanFixture as fixture } from "./acp-loan-fixture.ts";
 import { createHarness, getAssistantTexts, getToolResult } from "./harness.ts";
@@ -30,6 +31,7 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			expect(wire).toContainEqual({ wrongSession: { outcome: "cancelled" } });
 			expect(wire).toContainEqual({ approval: { outcome: "selected", optionId: "allow" } });
 			expect(wire).toContainEqual({ unlistedRejected: true });
+			expect(wire).toContainEqual({ unlistedError: expect.objectContaining({ code: -32602 }) });
 			expect(wire).toContainEqual({ invalidRejected: true });
 			expect(wire).toContainEqual({
 				returned: expect.objectContaining({
@@ -766,5 +768,37 @@ exit 1
 		} finally {
 			await f.close();
 		}
+	});
+});
+
+describe("pinned loan listing", () => {
+	it("lists a self-referencing schema once and keeps that listing", async () => {
+		const parameters: Record<string, unknown> = { type: "object", properties: {} };
+		(parameters.properties as Record<string, unknown>).self = parameters;
+		const loan = new PiToolLoan(
+			{
+				getActiveTools: () => ["cyclic"],
+				getAllTools: () => [{ name: "cyclic", description: "Cyclic schema tool", parameters }],
+				setToolCallScope: () => {},
+				getPendingNamespaces: () => [],
+				getSettings: () => ({}),
+			} as unknown as ConstructorParameters<typeof PiToolLoan>[0],
+			["*"],
+		);
+		const context = {
+			method: "tools/list",
+			params: {},
+			signal: new AbortController().signal,
+		} as unknown as Parameters<typeof loan.handle>[0];
+		type Listing = {
+			result: { cacheScope: string; ttlMs: number; tools: { name: string; inputSchema: Record<string, unknown> }[] };
+		};
+		const first = (await loan.handle(context)) as unknown as Listing;
+		const [tool] = first.result.tools;
+		expect(first.result.tools.map((entry) => entry.name)).toEqual(["cyclic"]);
+		expect(tool.inputSchema).not.toBe(parameters);
+		expect((tool.inputSchema.properties as Record<string, unknown>).self).toBe(tool.inputSchema);
+		const second = (await loan.handle(context)) as unknown as Listing;
+		expect(second.result.tools).toBe(first.result.tools);
 	});
 });

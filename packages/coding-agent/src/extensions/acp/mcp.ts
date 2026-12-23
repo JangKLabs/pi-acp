@@ -166,15 +166,22 @@ export function sessionTools(
 	let registration: McpServerRegistration | undefined;
 	let lent: McpServerRegistration | undefined;
 	return {
-		async register() {
+		/**
+		 * The declarations to send with a setup request. The inputs that decide a declaration
+		 * (`mcp`, `mcpOverAcp`, `caps`, `loan`) are captured here, so a held registration always
+		 * matches them and is reused as it is: re-declaring the same server only mints a new
+		 * `serverId`, which a donor may treat as a changed MCP block. `fresh` is for the setup
+		 * that follows a rejected resume, and dispose() drops what it holds.
+		 */
+		async register(options?: { fresh?: boolean }) {
 			const http = caps.http ? servers : [];
 			if (!caps.acp) return http;
-			if (mcpOverAcp?.length) {
+			if (mcpOverAcp?.length && (!registration || options?.fresh)) {
 				await registration?.dispose();
 				backend ??= await buildAcpMcpBackend(mcpOverAcp, cwd, mcpAccess);
 				registration = provider.registerServer(agent, { name: "pi-acp", handler: acpMcpHandler(backend) });
 			}
-			if (loan) {
+			if (loan && (!lent || options?.fresh)) {
 				await lent?.dispose();
 				lent = provider.registerServer(agent, { name: PI_TOOL_SERVER, handler: loan.handle });
 				loan.register(lent.declaration.serverId);
@@ -185,6 +192,10 @@ export function sessionTools(
 			await lent?.dispose().catch(() => {});
 			await registration?.dispose().catch(() => {});
 			await backend?.dispose().catch(() => {});
+			// Nothing survives disposal: a later register() needs fresh declarations and a fresh backend.
+			lent = undefined;
+			registration = undefined;
+			backend = undefined;
 		},
 	};
 }
