@@ -4687,6 +4687,9 @@ export class AgentSession {
 			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
 			const message = entry.message;
 			if (message.model !== model.id || message.provider !== model.provider) break;
+			// ACP can yield several host tools between occupancy updates. A prior receipt
+			// totals work across model calls, so it cannot estimate the missing reading.
+			if (message.observationId && message.stopReason === "toolUse" && !message.contextUsage) continue;
 			return message.contextUsage;
 		}
 	}

@@ -111,6 +111,28 @@ describe("AgentSession.getSessionStats", () => {
 			expect(stats.contextUsage?.tokens).toBe(200);
 			expect(stats.contextUsage?.contextWindow).toBe(model.contextWindow);
 			expect(stats.contextUsage?.percent).toBe((200 / model.contextWindow) * 100);
+
+			// An ACP receipt covers many model calls. Only the reported window measures occupancy.
+			sessionManager.appendMessage({
+				...createAssistantMessage("done", 6_392_673, 3),
+				contextUsage: { used: 477_031, size: 1_048_576 },
+			});
+			const tool = {
+				...createAssistantMessage("", 0, 4),
+				observationId: "turn",
+				stopReason: "toolUse" as const,
+			};
+			sessionManager.appendMessage({ ...tool, contextUsage: { used: 477_615, size: 1_048_576 } });
+			sessionManager.appendMessage(createToolResultMessage(createUsage(0)));
+			sessionManager.appendMessage({ ...tool, timestamp: 5 });
+			syncAgentMessages(session, sessionManager);
+			expect(session.getContextUsage()).toEqual({
+				tokens: 477_615,
+				contextWindow: 1_048_576,
+				percent: (477_615 / 1_048_576) * 100,
+			});
+			sessionManager.appendMessage({ ...tool, timestamp: 6, contextUsage: { used: 480_000, size: 1_048_576 } });
+			expect(session.getContextUsage()?.tokens).toBe(480_000);
 		} finally {
 			session.dispose();
 		}
