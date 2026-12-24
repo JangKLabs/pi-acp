@@ -73,6 +73,22 @@ describe("extension-controlled agent execution", () => {
 				{ type: "text", text: "answer 2: second" },
 			],
 		});
+
+		const before = harness.eventsOfType("message_update").length;
+		await session.prompt("silent-thought");
+		const activity = harness
+			.eventsOfType("message_update")
+			.slice(before)
+			.map((e) => e.assistantMessageEvent);
+		expect(activity.slice(0, 5).map((e) => e.type)).toEqual([
+			"thinking_start",
+			"thinking_end",
+			"thinking_start",
+			"thinking_end",
+			"observed_tools",
+		]);
+		expect(activity.some((e) => e.type === "thinking_delta")).toBe(false);
+		expect(session.messages.at(-1)).toMatchObject({ content: [{ type: "text", text: "answer 3: silent-thought" }] });
 	});
 
 	it.each(["PI_ACP_AGENTS", "PI_ACP_V2_AGENTS", "PI_ACP_X_AGENTS"])(

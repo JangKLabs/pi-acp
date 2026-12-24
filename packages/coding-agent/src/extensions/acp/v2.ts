@@ -828,14 +828,18 @@ function update(response: AcpResponse, event: SessionUpdate): void {
 		const kind = event.sessionUpdate === "agent_message_chunk" ? "text" : "thinking";
 		response.write(event.messageId, kind, event.content.text, "append");
 	} else if (SessionUpdate.isAgentMessage(event) || SessionUpdate.isAgentThought(event)) {
-		if (event.content === undefined) return;
 		const kind = event.sessionUpdate === "agent_message" ? "text" : "thinking";
-		const value =
-			event.content
-				?.filter(ContentBlock.isText)
-				.map((c) => c.text)
-				.join("") ?? "";
-		response.write(event.messageId, kind, value, "replace");
+		const phase = kind === "thinking" ? event._meta?.["roger/thought"] : undefined;
+		if (phase === "started") response.startThinking(event.messageId);
+		if (event.content !== undefined) {
+			const value =
+				event.content
+					?.filter(ContentBlock.isText)
+					.map((c) => c.text)
+					.join("") ?? "";
+			response.write(event.messageId, kind, value, "replace");
+		}
+		if (phase === "completed") response.endThinking(event.messageId);
 	}
 }
 

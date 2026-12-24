@@ -42,8 +42,15 @@ for await (const line of createInterface({ input: process.stdin })) {
 			}});
 			continue;
 		}
-		update("agent_thought_chunk", { messageId: "thought-" + turn, content: text("fixture") });
-		update("agent_thought_chunk", { messageId: "thought-" + turn, content: text(" summary") });
+		if (input === "silent-thought") {
+			for (const messageId of ["quiet", "another"]) {
+				update("agent_thought", { messageId, _meta: { "roger/thought": "started" } });
+				update("agent_thought", { messageId, _meta: { "roger/thought": "completed" } });
+			}
+		} else {
+			update("agent_thought_chunk", { messageId: "thought-" + turn, content: text("fixture") });
+			update("agent_thought_chunk", { messageId: "thought-" + turn, content: text(" summary") });
+		}
 		if (input === "wait") continue;
 		if (input === "drop") process.exit(0);
 		update("tool_call_update", { toolCallId: "remote-" + turn, name: "bash", status: "completed" });

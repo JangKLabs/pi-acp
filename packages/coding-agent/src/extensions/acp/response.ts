@@ -88,6 +88,22 @@ export class AcpResponse {
 		this.message = this.startMessage();
 	}
 
+	/** A peer can signal reasoning without sending any text. */
+	startThinking(id: string): void {
+		if (this.settled || this.thoughts.has(id) || this.closedThoughts.has(id)) return;
+		this.openThought(id);
+	}
+
+	private openThought(id: string) {
+		const block: ThinkingContent = { type: "thinking", thinking: "" };
+		const index = this.message.content.push(block) - 1;
+		const entry = { block, index };
+		this.thoughts.set(id, entry);
+		// Keep the event's block addressable after finishBlocks removes empty transcript entries.
+		this.stream.push({ type: "thinking_start", contentIndex: index, partial: { ...this.message } });
+		return entry;
+	}
+
 	write(id: string, kind: Block["type"], text: string, mode: "append" | "replace"): void {
 		if (this.settled) return;
 		const partial = this.message;
@@ -111,16 +127,15 @@ export class AcpResponse {
 		}
 		if (!entry) {
 			if (!text) return;
-			const index = partial.content.length;
 			if (kind === "thinking") {
-				entry = { block: { type: kind, thinking: "" }, index };
-				this.thoughts.set(id, entry);
+				entry = this.openThought(id);
 			} else {
+				const index = partial.content.length;
 				entry = { block: { type: kind, text: "" }, index };
 				this.answers.set(id, entry);
+				partial.content.push(entry.block);
+				this.stream.push({ type: "text_start", contentIndex: index, partial });
 			}
-			partial.content.push(entry.block);
-			this.stream.push({ type: `${kind}_start`, contentIndex: entry.index, partial });
 		}
 		const { block, index } = entry;
 		const before = block.type === "text" ? block.text : block.thinking;
@@ -162,19 +177,20 @@ export class AcpResponse {
 		this.message.workReceipt = { sessionId, messageId };
 	}
 
-	endThinking(): void {
+	endThinking(onlyId?: string): void {
 		for (const [id, { block, index }] of this.thoughts) {
+			if (onlyId !== undefined && id !== onlyId) continue;
+			this.thoughts.delete(id);
 			this.stream.push({
 				type: "thinking_end",
 				contentIndex: index,
 				content: block.thinking,
-				partial: this.message,
+				partial: { ...this.message },
 			});
 			const closed = this.closedThoughts.get(id) ?? [];
 			closed.push(block);
 			this.closedThoughts.set(id, closed);
 		}
-		this.thoughts.clear();
 	}
 
 	private finishBlocks(): void {
