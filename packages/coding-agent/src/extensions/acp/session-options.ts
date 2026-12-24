@@ -61,6 +61,13 @@ export class AcpSessionSelectors {
 		}
 	}
 
+	/** A donor on "default" has no level set: the one Pi shows applies, as for any other model. */
+	adoptEffort(shown: ModelThinkingLevel): void {
+		const option = this.selector("thought_level");
+		if (option?.currentValue !== "default" || this.efforts.has(this.selector("model")?.currentValue)) return;
+		if (selectChoices(option).some((choice) => choice.value === shown)) this.chosenEffort = shown;
+	}
+
 	get chosenEffort(): string | undefined {
 		// A Pi default clamped to an earlier catalog must not replace a native-only level.
 		return this.efforts.get(this.selector("model")?.currentValue) ?? this.liveThinking?.nativeLevel;

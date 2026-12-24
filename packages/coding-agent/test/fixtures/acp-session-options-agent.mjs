@@ -23,6 +23,10 @@ if (scenario === "mode-only") {
 	delete values.thought_level;
 }
 if (behavior === "cold-effort") delete values.thought_level;
+if (behavior === "unset-effort") {
+	values.thought_level = "default";
+	allowed.thought_level = ["default", "low", "medium", "high"];
+}
 const commands = ["one", "two", "three", "compact", "review"].map((name) => ({
 	type: "command", name, description: `Peer ${name}`,
 	...(name === "review" && { input: { type: "text", hint: "topic" } }),
@@ -123,7 +127,7 @@ for await (const line of createInterface({input:process.stdin})) {
 			update("available_commands_update", {availableCommands:[]});
 			update("config_option_update", {configOptions:configOptions().filter((o) => o.configId !== "thought_level")});
 		}
-		if (behavior === "cold-effort" || behavior === "agent-choice") trace({effort:values.thought_level});
+		if (["cold-effort", "agent-choice", "unset-effort"].includes(behavior)) trace({effort:values.thought_level});
 		if (behavior === "agent-choice" && input === "switch") {
 			values.model = "fixture";
 			values.thought_level = "low";

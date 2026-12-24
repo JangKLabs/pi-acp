@@ -146,7 +146,7 @@ interface AcpSession {
 	readonly commands?: readonly AvailableCommand[];
 	readonly firstCommands?: Promise<void>;
 	/** Collects what the donor reports about compaction from here on. */
-	watchCompaction?(): () => DonorCompaction;
+	watchCompaction?(): (signal?: AbortSignal) => Promise<DonorCompaction>;
 	readonly donorCaps?: DonorCaps;
 	steer?(text: string, record: () => Promise<void>): Promise<void>;
 	cancelTool?(key: string): Promise<void>;
@@ -368,8 +368,16 @@ export class AcpConnection {
 		this.checkpoint = checkpoint;
 		const { content } = await response.stream.result();
 		const said = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+		let seen: DonorCompaction;
+		try {
+			seen = await reported(signal);
+		} catch (error) {
+			// The donor compacts on after its turn. Tell it that the person stopped this.
+			if (signal?.aborted) await session.cancel().catch(() => {});
+			throw error;
+		}
 		return {
-			...reported(),
+			...seen,
 			...(said.trim() && { said: said.trim() }),
 			...(wanted && !command.input && { uninstructed: true }),
 		};

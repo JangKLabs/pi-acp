@@ -364,25 +364,31 @@ export function registerAgent(
 			const { before, after } = donor;
 			const shrank = before !== undefined && after !== undefined && after < before;
 			// The report is optional in ACP. Without one, a smaller context is the evidence.
-			if (donor.error || (donor.status !== "completed" && (donor.status || !shrank))) {
-				const why = donor.error || donor.said || donor.status || "its context is as large as before";
-				say(`${name} did not compact: ${why}`, "error");
+			if (donor.status === "in_progress") {
+				say(`${name} has not reported the end of its compaction. The session goes on without it.`, "warning");
+				return { cancel: true };
+			}
+			const known = donor.status === "completed" || (!donor.status && shrank);
+			if (donor.error || (donor.status && !known)) {
+				say(`${name} did not compact: ${donor.error || donor.said || donor.status}`, "error");
 				return { cancel: true };
 			}
 			const size = shrank
 				? ` from ${before.toLocaleString("en-US")} to ${after.toLocaleString("en-US")} tokens`
 				: "";
-			const done = `${name} compacted its own context${size}`;
+			const done = known
+				? `${name} compacted its own context${size}`
+				: `${name} took the compact command and did not say whether it compacted its context`;
 			say(
 				`${done}.${donor.uninstructed ? " Its command takes no instructions, so yours were not used." : ""}`,
-				"info",
+				known ? "info" : "warning",
 			);
 			const { firstKeptEntryId, previousSummary } = event.preparation;
 			// Pi's estimate adds up the donor's whole turn, tool rounds included.
 			const tokensBefore = before ?? event.preparation.tokensBefore;
 			if (donor.summary?.trim()) return { compaction: { summary: donor.summary, firstKeptEntryId, tokensBefore } };
 			// Nothing stands in for the older messages, so Pi's copy keeps them, for another model to read.
-			const note = `${done} and gave no summary. Nothing was removed here.`;
+			const note = `${done}${known ? " and gave no summary" : ""}. Nothing was removed here.`;
 			const last = event.branchEntries.findLast((entry) => entry.type === "compaction");
 			return {
 				compaction: {
@@ -472,7 +478,10 @@ export function registerAgent(
 		live.active = undefined;
 		await live.connection.selectModel(launch.modelId, signal);
 		const { selectors } = await live.connection.ready;
-		if (selectors && liveEffort) selectors.bindEfforts(routeEfforts(manager));
+		if (selectors && liveEffort) {
+			selectors.bindEfforts(routeEfforts(manager));
+			selectors.adoptEffort(pi.getThinkingLevel());
+		}
 		live.active = { provider: family.provider, model: id, config, levels: thinkingLevels, selectors };
 		return selectors;
 	}

@@ -9,6 +9,7 @@ import { createTool } from "../../src/core/tools/index.ts";
 import { AcpConnection } from "../../src/extensions/acp/connection.ts";
 import acp from "../../src/extensions/acp/index.ts";
 import { PiToolLoan } from "../../src/extensions/acp/pi-tools.ts";
+import { compactionLimits } from "../../src/extensions/acp/v2.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import { BACKGROUND_BASH_TEXT, createLoanFixture as fixture } from "./acp-loan-fixture.ts";
 import { createHarness, getAssistantTexts, getToolResult } from "./harness.ts";
@@ -320,7 +321,9 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		{ compact: "bare", summary: "no summary", asked: true, notice: /58,951 to 43,851 tokens/ },
 		{ compact: "unreported", summary: "no summary", asked: true, notice: /58,951 to 43,851 tokens/ },
 		{ compact: "failed", summary: undefined, asked: true, notice: /not enough to compact/ },
-		{ compact: "silent", summary: undefined, asked: true, notice: /did not compact/ },
+		{ compact: "later", summary: "no summary", asked: true, notice: /58,951 to 43,851 tokens/ },
+		// agy reports nothing, and its size falls only with the next prompt.
+		{ compact: "silent", summary: "did not say", asked: true, notice: /did not say whether it compacted/ },
 		{ compact: "absent", summary: "host summary", asked: false, notice: /no compact command/ },
 	] as const)("compacts the donor with the host: $compact", async ({ compact, summary, asked, notice }) => {
 		const f = await fixture({ loan: true, compact });
@@ -356,6 +359,56 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 			expect(f.readWire().filter((entry) => entry.setup)).toHaveLength(1);
 			expect(f.readWire().findLast((entry) => entry.prompt)).toEqual({ prompt: "plain three" });
 		} finally {
+			await f.close();
+		}
+	});
+
+	it("keeps a prompt until a donor that compacts after its turn is ready, also after the person cancelled", async () => {
+		const f = await fixture({ loan: true, compact: "later" });
+		const { session } = f.harness;
+		try {
+			await f.select();
+			await session.prompt("plain one");
+			const compacting = session.compact().catch((error: Error) => error);
+			await vi.waitFor(() => expect(f.readWire()).toContainEqual({ prompt: "/compact" }));
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			session.abortCompaction();
+			expect(await compacting).toBeInstanceOf(Error);
+			for (const text of ["plain two", "plain three", "plain four"]) await session.prompt(text);
+			expect(f.readWire().filter((entry) => entry.refused)).toEqual([]);
+			expect(f.readWire().flatMap((entry) => entry.prompt ?? [])).toEqual([
+				"plain one",
+				"/compact",
+				"plain two",
+				"plain three",
+				"plain four",
+			]);
+			// What the donor says about its compaction is no part of the next answer.
+			expect(getAssistantTexts(f.harness)).toEqual(
+				["one", "two", "three", "four"].map((n) => `answer to plain ${n}`),
+			);
+			// It was told that the person stopped it.
+			expect(f.readWire().filter((entry) => entry.cancel)).toHaveLength(1);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("goes on, and says so, when a donor never reports the end of its compaction", async () => {
+		const f = await fixture({ loan: true, compact: "endless" });
+		const { session } = f.harness;
+		const notify = vi.fn();
+		const { silenceMs } = compactionLimits;
+		compactionLimits.silenceMs = 200;
+		try {
+			await f.select({ notify });
+			await session.prompt("plain one");
+			expect(await session.compact().catch((error: Error) => error)).toBeInstanceOf(Error);
+			expect(notify.mock.calls.flat().join("\n")).toMatch(/has not reported the end of its compaction/);
+			await session.prompt("plain two");
+			expect(getAssistantTexts(f.harness)).toEqual(["answer to plain one", "answer to plain two"]);
+		} finally {
+			compactionLimits.silenceMs = silenceMs;
 			await f.close();
 		}
 	});
