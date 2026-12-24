@@ -273,30 +273,33 @@ describe("ACPx host projections over the SDK stream", () => {
 		await expect(session.cancelTool!("t")).rejects.toThrow("not cancellable");
 	});
 
-	it("renders compaction chunks and transitions without repeating completion notifications", async () => {
+	it("shows a compaction the donor starts by itself as one plain line, and its end once", async () => {
 		f = fixture();
 		await f.start();
-		const key = { compactionId: "compact" };
-		f.update({ sessionUpdate: "compaction_summary_chunk", ...key, content: text("First ") });
-		f.update({ sessionUpdate: "compaction_summary_chunk", ...key, content: text("second") });
+		const line = () => f.widgets.get("acp-compaction");
+		const compaction = (compactionId: string, fields: Record<string, unknown>) =>
+			f.update({ sessionUpdate: "compaction_update", compactionId, ...fields });
+		f.update({ sessionUpdate: "compaction_summary_chunk", compactionId: "c1", content: text("Secret summary") });
 		await f.flush();
-		expect(f.setWorkingMessage).toHaveBeenLastCalledWith(expect.stringContaining("Compacting"));
-		expect(f.widgets.get("acp-compaction")?.join(" ")).toContain("First second");
-		f.update({ sessionUpdate: "compaction_update", ...key, status: "completed", summary: [text("Authoritative")] });
-		f.update({ sessionUpdate: "compaction_update", ...key, status: "completed" });
-		f.update({
-			sessionUpdate: "compaction_update",
-			compactionId: "failed",
-			status: "failed",
-			error: "cannot compact",
-		});
+		// No ID and no piece of the summary.
+		expect(line()).toEqual(["Compacting context…"]);
+		compaction("c1", { status: "completed", summary: [text("Secret summary")] });
+		compaction("c1", { status: "completed" });
+		f.update({ sessionUpdate: "notice", severity: "info", title: "context 18.9k → ~16.1k · took 25s" });
 		await f.flush();
-		expect(f.widgets.get("acp-compaction")?.join(" ")).toContain("Authoritative");
-		expect(f.widgets.get("acp-compaction")?.join(" ")).not.toContain("First");
-		expect(f.setWorkingMessage).toHaveBeenLastCalledWith(undefined);
-		expect(f.notify).toHaveBeenCalledTimes(2);
-		expect(f.notify).toHaveBeenCalledWith(expect.stringContaining("completed"), "info");
-		expect(f.notify).toHaveBeenCalledWith(expect.stringContaining("cannot compact"), "error");
+		expect(line()).toBeUndefined();
+		expect(f.notify.mock.calls).toEqual([["context 18.9k → ~16.1k · took 25s", "info"]]);
+		// A donor that says nothing about it.
+		compaction("c2", { status: "in_progress" });
+		compaction("c2", { status: "completed" });
+		f.update({ sessionUpdate: "usage_update", used: 10, size: 100 });
+		compaction("c3", { status: "failed", error: "cannot compact" });
+		await f.flush();
+		expect(line()).toBeUndefined();
+		expect(f.notify.mock.calls.slice(1)).toEqual([
+			["Context compacted", "info"],
+			["Compaction failed: cannot compact", "error"],
+		]);
 	});
 
 	it("shows auth and quota snapshots, isolates summary traffic, and clears owned UI on EOF", async () => {
@@ -352,7 +355,6 @@ describe("ACPx host projections over the SDK stream", () => {
 		expect([...f.widgets.values()]).toEqual([undefined, undefined, undefined, undefined]);
 		expect([...f.statuses.values()]).toEqual([undefined, undefined, undefined]);
 		expect(f.setTitle).toHaveBeenLastCalledWith("");
-		expect(f.setWorkingMessage).toHaveBeenLastCalledWith(undefined);
 	});
 
 	it("uses the headless notification fallback for primary notices", async () => {
