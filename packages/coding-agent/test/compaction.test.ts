@@ -268,6 +268,12 @@ describe("estimateContextTokens", () => {
 		expect(estimate.lastUsageIndex).toBe(1);
 		expect(estimate.trailingTokens).toBeGreaterThan(0);
 		expect(estimate.tokens).toBe(150 + estimate.trailingTokens);
+
+		const receipt = createAssistantMessage("done", createMockUsage(583770, 1369));
+		receipt.contextUsage = { used: 65790, size: 475000 };
+		expect(estimateContextTokens([receipt]).tokens).toBe(65790);
+		receipt.contextUsage = {};
+		expect(estimateContextTokens([receipt]).lastUsageIndex).toBeNull();
 	});
 
 	it("does not count !! bash output that is excluded from the LLM context", () => {

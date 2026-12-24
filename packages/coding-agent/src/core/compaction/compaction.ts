@@ -181,10 +181,16 @@ export interface ContextUsageEstimate {
 	lastUsageIndex: number | null;
 }
 
-function getLastAssistantUsageInfo(messages: AgentMessage[]): { usage: Usage; index: number } | undefined {
+function getLastAssistantUsageInfo(messages: AgentMessage[]): { tokens: number; index: number } | undefined {
 	for (let i = messages.length - 1; i >= 0; i--) {
-		const usage = getAssistantUsage(messages[i]);
-		if (usage) return { usage, index: i };
+		const message = messages[i];
+		if (message.role === "assistant" && message.contextUsage) {
+			// An unknown reading invalidates older readings. Receipt totals measure work, not context.
+			const { used } = message.contextUsage;
+			return used === undefined ? undefined : { tokens: used, index: i };
+		}
+		const usage = getAssistantUsage(message);
+		if (usage) return { tokens: calculateContextTokens(usage), index: i };
 	}
 	return undefined;
 }
@@ -209,7 +215,7 @@ export function estimateContextTokens(messages: AgentMessage[]): ContextUsageEst
 		};
 	}
 
-	const usageTokens = calculateContextTokens(usageInfo.usage);
+	const usageTokens = usageInfo.tokens;
 	let trailingTokens = 0;
 	for (let i = usageInfo.index + 1; i < messages.length; i++) {
 		trailingTokens += estimateTokens(messages[i]);

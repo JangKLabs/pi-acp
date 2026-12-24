@@ -159,6 +159,10 @@ export function isContextOverflow(message: AssistantMessage, contextWindow?: num
 		}
 	}
 
+	// With a separate context gauge, usage can cover many calls. Even an unknown
+	// reading is not permission to treat their combined input as one prompt.
+	if (message.contextUsage) return false;
+
 	// Case 2: Silent overflow (z.ai style) - successful but usage exceeds context
 	if (contextWindow && message.stopReason === "stop") {
 		const inputTokens = message.usage.input + message.usage.cacheRead;

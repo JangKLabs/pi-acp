@@ -227,6 +227,15 @@ describe("isContextOverflow", () => {
 			model: "mimo-v2.6-pro",
 		});
 		expect(isContextOverflow(message, 1048576)).toBe(true);
+		expect(isContextOverflow({ ...message, contextUsage: {} }, 1048576)).toBe(false);
+	});
+
+	it("does not mistake work across a Codex turn for silent context overflow", () => {
+		const message = createLengthStopMessage({ input: 1718, cacheRead: 582052, output: 1369 });
+		message.stopReason = "stop";
+		expect(isContextOverflow(message, 475000)).toBe(true);
+		message.contextUsage = { used: 65790, size: 475000 };
+		expect(isContextOverflow(message, 475000)).toBe(false);
 	});
 
 	it("treats a length stop below the desired output limit as recoverable", () => {
