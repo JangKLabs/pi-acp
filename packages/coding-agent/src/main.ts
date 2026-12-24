@@ -839,6 +839,14 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 			: (cachedProjectTrust ?? parsed.projectTrustOverride ?? trustStore.get(cwd) ?? !hasTrustRequiringResources);
 		const runtimeSettingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
 		const modelRuntime = await createSessionModelRuntime(agentDir, AbortSignal.timeout(15_000));
+		const last = sessionManager.getBranch().findLast((entry) => entry.type === "model_change");
+		const savedRoute =
+			route || parsed.model || parsed.help || parsed.listModels !== undefined
+				? undefined
+				: (last
+						? acpxRoute(last.provider, last.modelId)
+						: acpxRoute(runtimeSettingsManager.getDefaultProvider(), runtimeSettingsManager.getDefaultModel())
+					)?.id;
 		const services = await createAgentSessionServices({
 			cwd,
 			agentDir,
@@ -884,7 +892,10 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 				noContextFiles: parsed.noContextFiles,
 				systemPrompt: parsed.systemPrompt,
 				appendSystemPrompt: parsed.appendSystemPrompt,
-				extensionFactories: [...builtInExtensions(route?.id, modelRuntime), ...(options?.extensionFactories ?? [])],
+				extensionFactories: [
+					...builtInExtensions(route?.id, modelRuntime, savedRoute),
+					...(options?.extensionFactories ?? []),
+				],
 			},
 		});
 		const { settingsManager, resourceLoader } = services;

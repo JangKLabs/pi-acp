@@ -48,9 +48,10 @@ export default async function roger(
 	pi: ExtensionAPI,
 	cliRoute?: string,
 	runtime?: Pick<ModelRuntime, "getPhysicalModel"> & Partial<Pick<ModelRuntime, "getPhysicalModels">>,
+	savedRoute?: string,
 ) {
 	const config = readSettings();
-	await registerCatalog(pi, config, cliRoute, runtime);
+	await registerCatalog(pi, config, cliRoute, runtime, savedRoute);
 	let discovery: Discovery | undefined;
 	let session: string | undefined;
 	let pending: Promise<void> | undefined;

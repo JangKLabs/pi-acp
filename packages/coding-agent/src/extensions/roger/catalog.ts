@@ -194,6 +194,8 @@ export async function registerCatalog(
 	>,
 	cliRoute?: string,
 	runtime?: CatalogRuntime,
+	/** The ACPx model of the session or the settings, which Pi starts on. */
+	savedRoute?: string,
 ): Promise<void> {
 	const registered = new Map<
 		string,
@@ -437,6 +439,12 @@ export async function registerCatalog(
 	});
 	// Pinned and cached rows must be available before Pi resolves --model and saved defaults.
 	await waitFor(refresh().known, AbortSignal.timeout(1500));
+	// Roger already asks the saved model's target when its cached rows no longer count, as after an update
+	// of the donor. Its answer decides whether Pi starts on that model or on none.
+	if (savedRoute && !registered.has(savedRoute)) {
+		const target = savedRoute.startsWith("@agent/") ? savedRoute.slice(7) : savedRoute.split("/", 1)[0];
+		await waitFor(checking.get(target)?.answered.promise, AbortSignal.timeout(5000));
+	}
 	// Only an explicit, uncached CLI route can probe at startup. Consume its
 	// result directly: the catalog cache can be read-only or absent.
 	if (cliRoute?.includes("/") && !registered.has(cliRoute)) {

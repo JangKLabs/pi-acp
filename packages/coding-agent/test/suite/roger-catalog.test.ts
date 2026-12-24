@@ -106,6 +106,7 @@ case "$*" in
     echo "$$ $*" >> "$D/log"
     if [ -f "$D/picker" ]; then listing=catalog; else listing=pinned; fi
     sed '1s/^{/{"event":"listing",/' "$D/$listing"; echo
+    if [ -f "$D/delay" ]; then sleep "$(cat "$D/delay")"; fi
     if [ -f "$D/reports" ]; then exec cat "$D/reports"; fi ;;
   'acp list --json --target muse') echo "$$ $*" >> "$D/log"; exec cat "$D/target" ;;
   'acp list --json --target agy --candidate gemini-4-carbon') echo "$$ $*" >> "$D/log"; exec cat "$D/candidate" ;;
@@ -1154,6 +1155,41 @@ sed '1s/^{/{"event":"listing",/' "$D/pinned"; echo; hold first; hold rest\n`,
 		expect(result.stdout).not.toContain("agy/gemini");
 		expect(result.stderr).toContain("kimi is signed out: Log in");
 	}, 20_000);
+
+	it.each(["settings", "session"])(
+		"starts on the ACPx model of the %s when Roger still has to ask its target",
+		async (source) => {
+			// After an update of the donor its cached models no longer count, and the answer takes a second.
+			writeFileSync(
+				join(dir, "pinned"),
+				JSON.stringify({ version: 1, models: [muse], unprobed_targets: unprobed("kimi", "agy") }),
+			);
+			writeFileSync(join(dir, "reports"), report("agy", { models: [agy] }));
+			writeFileSync(join(dir, "delay"), "0.7");
+			const args: string[] = [];
+			if (source === "settings")
+				writeFileSync(
+					join(dir, "settings.json"),
+					JSON.stringify({ defaultProvider: "ACPx", defaultModel: agy.key }),
+				);
+			else {
+				const saved = SessionManager.create(dir, join(dir, "sessions"));
+				saved.appendModelChange("ACPx", agy.key);
+				saved.appendMessage({ role: "user", content: "earlier", timestamp: 1 });
+				const { api, provider, id } = harness.getModel();
+				saved.appendMessage({ ...fauxAssistantMessage("prior answer"), api, provider, model: id });
+				args.push("--session", saved.getSessionFile()!);
+			}
+			const client = new RpcClient({ cliPath, cwd: dir, env: cliEnv(), args });
+			try {
+				await client.start();
+				expect((await client.getState()).model).toMatchObject({ provider: "ACPx", id: agy.key });
+			} finally {
+				await client.stop();
+			}
+		},
+		20_000,
+	);
 
 	it("--help documents ACPx statically, without any catalog call", async () => {
 		const { printHelp } = await import("../../src/cli/args.ts");
