@@ -601,7 +601,7 @@ class SessionReader {
 			this.setCommands(event.availableCommands);
 			return true;
 		}
-		return this.projections.receive(event);
+		return this.projections.receive(event, !!this.compaction);
 	}
 
 	receive(event: SessionUpdate): void {

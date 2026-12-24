@@ -1,7 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import {
 	type AuthStatusUpdateNotification,
-	ContentBlock,
 	PlanUpdateContent,
 	type QuotaStatusUpdateNotification,
 	SessionUpdate,
@@ -31,17 +30,20 @@ type Terminal = {
 	exitStatus?: TerminalExitStatus | null;
 	cancellable: boolean;
 };
-type Compaction = { status?: string | null; summary: string; error?: string | null };
 
 /** Primary-session UI only. Its updates don't participate in prompt insertion or settlement. */
 export class SessionProjections {
 	private readonly plans = new Map<string, string[]>();
 	private readonly subagents = new Map<string, Subagent>();
 	private readonly terminals = new Map<string, Terminal>();
-	private readonly compactions = new Map<string, Compaction>();
+	/** Compactions of the donor: when each began, or that it is over. */
+	private readonly compactions = new Map<string, number | "over">();
+	private clock?: NodeJS.Timeout;
+	private asked = false;
+	/** One the donor started by itself has ended, and nobody has said so yet. */
+	private untold = false;
 	private readonly widgets = new Set<string>();
 	private titled = false;
-	private working = false;
 	private readonly ui?: ExtensionUIContext;
 	private readonly notify?: Notify;
 
@@ -50,7 +52,14 @@ export class SessionProjections {
 		this.notify = notify;
 	}
 
-	receive(event: SessionUpdate): boolean {
+	/** `asked`: Pi itself is waiting for a compaction it asked the donor for. */
+	receive(event: SessionUpdate, asked = false): boolean {
+		this.asked = asked;
+		if (this.untold && !SessionUpdate.isCompactionUpdate(event)) {
+			this.untold = false;
+			// Roger's own notice follows at once and has the sizes. Other donors say nothing.
+			if (!SessionUpdate.isNotice(event)) showNotice(this.ui, this.notify, "Context compacted", "info");
+		}
 		if (SessionUpdate.isPlanUpdate(event)) {
 			const plan = event.plan;
 			if (PlanUpdateContent.isItems(plan)) {
@@ -100,38 +109,20 @@ export class SessionProjections {
 				replaceControlCharacters(title) + (description ? `\n${replaceControlCharacters(description)}` : "");
 			showNotice(this.ui, this.notify, message, severity === "error" || severity === "warning" ? severity : "info");
 		} else if (SessionUpdate.isCompactionUpdate(event)) {
-			const row = this.compactions.get(event.compactionId) ?? { summary: "" };
-			const oldStatus = row.status;
-			const oldError = row.error;
-			if (event.status !== undefined) row.status = event.status;
-			if (event.error !== undefined) row.error = event.error;
-			if (event.summary !== undefined)
-				row.summary = (
-					event.summary
-						?.filter(ContentBlock.isText)
-						.map(({ text }) => text)
-						.join("") ?? ""
-				).slice(-tailLength);
-			this.compactions.set(event.compactionId, row);
-			if (
-				(row.error && row.error !== oldError) ||
-				(row.status === "failed" && row.status !== oldStatus && !oldError)
-			) {
-				showNotice(
-					this.ui,
-					this.notify,
-					row.error ? `ACP compaction failed: ${compact(row.error)}` : "ACP compaction failed",
-					"error",
-				);
-			} else if (row.status === "completed" && row.status !== oldStatus) {
-				showNotice(this.ui, this.notify, "ACP compaction completed", "info");
+			const { compactionId: id, status, error } = event;
+			const over = !!error || (!!status && status !== "in_progress");
+			if (!over) this.compacting(id);
+			else if (this.compactions.get(id) !== "over") {
+				this.compactions.set(id, "over");
+				this.renderCompactions();
+				// Pi tells the end of a compaction it asked for itself.
+				if (asked) return true;
+				if (error || status === "failed")
+					showNotice(this.ui, this.notify, `Compaction failed${error ? `: ${compact(error)}` : ""}`, "error");
+				else this.untold = status === "completed";
 			}
-			this.renderCompactions();
 		} else if (SessionUpdate.isCompactionSummaryChunk(event)) {
-			const row = this.compactions.get(event.compactionId) ?? { status: "in_progress", summary: "" };
-			if (ContentBlock.isText(event.content)) row.summary = (row.summary + event.content.text).slice(-tailLength);
-			this.compactions.set(event.compactionId, row);
-			this.renderCompactions();
+			this.compacting(event.compactionId);
 		} else if (SessionUpdate.isSessionInfoUpdate(event)) {
 			const title = typeof event.title === "string" ? compact(event.title) : "";
 			if (title && this.ui) {
@@ -162,7 +153,7 @@ export class SessionProjections {
 	stop(): void {
 		for (const widget of this.widgets) this.ui?.setWidget(widget, undefined);
 		this.widgets.clear();
-		if (this.working) this.ui?.setWorkingMessage(undefined);
+		clearTimeout(this.clock);
 		if (this.titled) this.ui?.setTitle("");
 		this.plans.clear();
 		this.subagents.clear();
@@ -224,18 +215,21 @@ export class SessionProjections {
 		);
 	}
 
+	private compacting(id: string): void {
+		if (this.compactions.has(id)) return;
+		this.compactions.set(id, Date.now());
+		this.renderCompactions();
+	}
+
+	/** One plain line while the donor compacts by itself. For one that Pi asked for, Pi has its own. */
 	private renderCompactions(): void {
-		const working = Array.from(this.compactions.values()).some(({ status }) => status === "in_progress");
-		if (working !== this.working) this.ui?.setWorkingMessage(working ? "Compacting ACP context…" : undefined);
-		this.working = working;
-		this.widget(
-			"acp-compaction",
-			Array.from(
-				this.compactions,
-				([id, { status, summary, error }]) =>
-					`${id}${status ? ` · ${status}` : ""}${error || summary ? ` · ${error || summary}` : ""}`,
-			),
-		);
+		clearTimeout(this.clock);
+		const began = this.asked ? [] : [...this.compactions.values()].filter((at) => at !== "over");
+		const seconds = Math.floor((Date.now() - Math.min(...began)) / 1000);
+		this.widget("acp-compaction", began.length ? [`Compacting context…${seconds ? ` ${seconds}s` : ""}`] : []);
+		if (!began.length || !this.ui) return;
+		this.clock = setTimeout(() => this.renderCompactions(), 1000);
+		this.clock.unref();
 	}
 }
 
