@@ -209,6 +209,10 @@ export class AcpResponse {
 
 	finish(stopReason: string | null | undefined): void {
 		if (this.settled) return;
+		if (stopReason === "refusal") {
+			this.fail("The agent declined to continue.", false);
+			return;
+		}
 		if (stopReason === "cancelled") {
 			this.fail("Cancelled", true);
 			return;

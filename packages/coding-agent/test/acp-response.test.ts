@@ -67,7 +67,7 @@ describe("ACP thinking intervals", () => {
 		});
 	});
 
-	it.each(["end_turn", "cancelled"])("closes a final thought exactly once on %s", async (reason) => {
+	it.each(["end_turn", "cancelled", "refusal"])("closes a final thought exactly once on %s", async (reason) => {
 		const turn = response();
 		turn.write("t", "thinking", "one", "append");
 		turn.write("t", "thinking", " two", "append");
@@ -75,6 +75,16 @@ describe("ACP thinking intervals", () => {
 		turn.finish(reason);
 		const events = await collect(turn);
 		expect(events.at(-2)).toMatchObject({ type: "thinking_end", content: "one two" });
+		if (reason === "refusal") {
+			expect(events.at(-1)).toMatchObject({
+				type: "error",
+				error: {
+					retryable: false,
+					errorMessage: "The agent declined to continue.",
+					content: [{ thinking: "one two" }],
+				},
+			});
+		}
 		expect(events.filter((e) => e.type === "thinking_end")).toHaveLength(1);
 	});
 
