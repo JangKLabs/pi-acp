@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxToolCall, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
+import { isInsertedUserInput } from "../../src/core/messages.ts";
 import { createTool } from "../../src/core/tools/index.ts";
 import { AcpConnection } from "../../src/extensions/acp/connection.ts";
 import acp from "../../src/extensions/acp/index.ts";
@@ -54,41 +55,52 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		}
 	});
 
-	it("keeps a parked tool continuation at the dispatched thinking level without replaying its image", async () => {
-		const f = await fixture({ loan: true, thinking: true });
-		const { session } = f.harness;
-		const image = {
-			type: "image" as const,
-			mimeType: "image/png",
-			data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
-		};
-		let pending: Promise<void> | undefined;
-		try {
-			await f.select();
-			session.setThinkingLevel("medium");
-			pending = session.prompt("thinking", { images: [image] });
-			await f.entered;
-			session.setThinkingLevel("high");
-			f.releasePolicy();
-			await pending;
-			expect(session.messages.at(-1)).toMatchObject({ thinkingLevel: "medium", stopReason: "stop" });
-			await session.prompt("allow");
-			expect(f.readWire().filter((entry) => entry.thought || entry.prompt)).toEqual([
-				{ thought: "medium" },
-				{ prompt: "thinking", blocks: [{ type: "text", text: "thinking" }, image] },
-				{ thought: "high" },
-				{ prompt: "allow" },
-			]);
-			expect(session.messages.at(-1)).toMatchObject({ thinkingLevel: "high", stopReason: "stop" });
-		} finally {
-			f.releasePolicy();
+	it.each(["first", "second"])(
+		"continues a steered %s loan without replaying the image or instruction",
+		async (call) => {
+			vi.stubEnv("PI_ACP_LOAN_STEERING", call);
+			const f = await fixture({ loan: true, thinking: true });
+			const { session } = f.harness;
+			const image = {
+				type: "image" as const,
+				mimeType: "image/png",
+				data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+			};
+			let pending: Promise<void> | undefined;
 			try {
+				await f.select();
+				session.setThinkingLevel("medium");
+				pending = session.prompt("thinking", { images: [image] });
+				await f.entered;
+				expect(await session.steer("change course")).toBe("handled");
+				expect(f.readWire()).toContainEqual({ steer: "change course", target: "input-1" });
+				session.setThinkingLevel("high");
+				f.releasePolicy();
 				await pending;
+				expect(session.messages.at(-1)).toMatchObject({ thinkingLevel: "medium", stopReason: "stop" });
+				expect(session.messages.filter(isInsertedUserInput)).toHaveLength(1);
+				expect(f.readWire().filter((entry) => entry.returned)).toEqual([
+					{ returned: expect.objectContaining({ isError: false }) },
+				]);
+				await session.prompt("allow");
+				expect(f.readWire().filter((entry) => entry.thought || entry.prompt || entry.steer)).toEqual([
+					{ thought: "medium" },
+					{ prompt: "thinking", blocks: [{ type: "text", text: "thinking" }, image] },
+					{ steer: "change course", target: "input-1" },
+					{ thought: "high" },
+					{ prompt: "allow" },
+				]);
+				expect(session.messages.at(-1)).toMatchObject({ thinkingLevel: "high", stopReason: "stop" });
 			} finally {
-				await f.close();
+				f.releasePolicy();
+				try {
+					await pending;
+				} finally {
+					await f.close();
+				}
 			}
-		}
-	});
+		},
+	);
 
 	it("marks a real background bash handoff without mistaking the same plaintext for a handoff", async () => {
 		const f = await fixture({ loan: true, backgroundBash: true, piTools: ["bash"], active: ["bash"] });

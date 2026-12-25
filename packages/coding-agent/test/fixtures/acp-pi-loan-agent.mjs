@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const trace = (entry) => appendFileSync(process.argv[2], `${JSON.stringify(entry)}\n`);
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
 const sessionId = "loan-fixture";
+const steering = process.env.PI_ACP_LOAN_STEERING;
 const model = { configId: "model", category: "model", name: "Model", type: "select", currentValue: "fixture", options: [{ value: "fixture", name: "Fixture" }] };
 const thought = { configId: "thought_level", category: "thought_level", name: "Thought level", type: "select", currentValue: "low", options: ["low", "medium", "high"].map((value) => ({value, name:value})) };
 let server;
@@ -256,8 +257,11 @@ trace({ inventory: inventory?.map((tool) => tool.name), hasWriteParameters: inve
 	trace({ unlistedRejected: !!unlisted.error || !!unlisted.result?.error || !!unlisted.result?.result?.isError });
 	// The error a donor's tools/call failure carries: an inactive tool must stay -32602, never -32020.
 	trace({ unlistedError: unlisted.error ?? unlisted.result?.error ?? null });
-	const invalid = await mcp("tools/call", {name:"write", arguments:{}});
-	trace({ invalidRejected: !!invalid.result?.result?.isError });
+	// Park either the first call or the call after a tool result.
+	if (process.env.PI_ACP_LOAN_STEERING !== "first") {
+		const invalid = await mcp("tools/call", {name:"write", arguments:{}});
+		trace({ invalidRejected: !!invalid.result?.result?.isError });
+	}
 	const call = mcp("tools/call", {name:"write", arguments:args});
 	if (text === "correlate" || text === "correlate-clear") {
 		const ask = async (label, toolCall, requestMeta) => {
@@ -326,7 +330,9 @@ for await (const line of createInterface({ input: process.stdin })) {
 		// A synthesized v1 peer and an in-place native v2 upgrade differ only by this marker (NC-CAP-01).
 		const marker = process.env.PI_ACP_LOAN_SYNTH ? { "roger.synthesis": { from: 1 } } : {};
 		const nativeCaps = process.env.PI_ACP_LOAN_NATIVE_PROFILE ? {_meta:{roger:{nativeMcpProfile:true}}} : {};
-		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session:{mcp:{acp:{}},prompt:{image:{}}},...nativeCaps}, _meta: marker}});
+		const session = { mcp: { acp: {} }, prompt: { image: {} } };
+		if (steering) session._meta = { "pi.sameTurnSteering": "messageId/1" };
+		send({id,result:{protocolVersion:2,info:{name:"fixture",version:"1"},capabilities:{session,...nativeCaps}, _meta: marker}});
 	} else if (method === "session/new") {
 		// A donor that already read its registry refuses late native declarations once.
 		if (process.env.PI_ACP_LOAN_REFUSE_NATIVE && !refusedNative
@@ -345,6 +351,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 		thought.currentValue = params.value;
 		trace({ thought: params.value });
 		send({id,result:{configOptions:[model,thought]}});
+	} else if (method === "session/prompt" && steering && params._meta?.["pi.sameTurnSteering"]) {
+		trace({ steer: params.prompt[0].text, target: params._meta["pi.sameTurnSteering"] });
+		send({ id, result: { messageId: "inserted" } });
+		update("user_message", { messageId: "inserted", content: params.prompt });
 	} else if (method === "session/prompt" && busy) {
 		trace({ refused: params.prompt[0].text });
 		send({ id, error: { code: -32600, message: "Invalid request: another turn is already in progress", data: { code: "turn.agent_busy" } } });

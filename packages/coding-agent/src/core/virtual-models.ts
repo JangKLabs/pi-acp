@@ -43,7 +43,7 @@ const THINKING_LEVELS: readonly ModelThinkingLevel[] = ["off", "minimal", "low",
 
 /**
  * Why a request is being routed.
- * - `user`: first request after a message the user wrote (prompt, steering, or follow-up)
+ * - `user`: first request for new input (prompt, queued steering, or follow-up), not an already inserted instruction
  * - `continuation`: any other request in the agent loop, e.g. after tool results or extension messages
  * - `retry`: automatic retry after a failed request, including after compaction for a context overflow
  * - `direct`: a request outside the agent loop, e.g. a compaction summary or an extension call

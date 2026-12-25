@@ -13,7 +13,7 @@ import * as z from "zod/v4";
 import { THINKING_LEVEL_OPTIONS } from "../../core/defaults.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import type { ReadonlySessionManager } from "../../core/session-manager.ts";
-import type { VirtualModelDefinition } from "../../core/virtual-models.ts";
+import type { ModelRoute, VirtualModelDefinition } from "../../core/virtual-models.ts";
 import {
 	AcpConnection,
 	type AcpFamily,
@@ -154,7 +154,13 @@ interface LiveEndpoint {
 	ledger: AcpSessionLedger;
 	ledgerEntry: (remoteSessionId: string) => LedgerIdentity;
 	close(): Promise<void>;
-	turn?: { route: string; model: string; provider: string; thinkingLevel: ModelThinkingLevel };
+	turn?: {
+		route: string;
+		model: string;
+		provider: string;
+		thinkingLevel: ModelThinkingLevel;
+		steer?: ModelRoute["steer"];
+	};
 }
 
 // The same session manager is passed to both built-in ACP registration paths (env and Roger).
@@ -668,12 +674,18 @@ export function registerAgent(
 			) {
 				const { thinkingLevel } = current.turn;
 				const cancelled = loan.cancelledStream(signal);
-				// The peer owns the tool loop: a lent call's boundary cannot take new input, so steering
-				// waits for a reply that ends without a tool call.
+				// Queued input waits for the peer to finish. A negotiated insertion still
+				// targets the same primary receipt across the peer's tool calls.
 				const deferred = { deferSteering: true };
 				if (cancelled) return { model, thinkingLevel, stream: () => cancelled, ...deferred };
 				if (loan.awaitingResult)
-					return { model, thinkingLevel, stream: (messages) => loan.continue(messages), ...deferred };
+					return {
+						model,
+						thinkingLevel,
+						stream: (messages) => loan.continue(messages),
+						steer: current.turn.steer,
+						...deferred,
+					};
 			}
 			const liveChoice = activeSelectors(ctx.sessionManager)?.chosenEffort;
 			const thinkingLevel = levels || hasCatalogSource || liveChoice ? requestedLevel : "off";
@@ -782,6 +794,7 @@ export function registerAgent(
 							if (reason === "user") steer = live.connection.steering;
 							const route = routeKey(family, id, target);
 							live.turn = {
+								steer: steer && dispatch.steer,
 								route,
 								model: id,
 								provider: family.provider,
@@ -801,10 +814,11 @@ export function registerAgent(
 						live.ledger.record(live.ledgerEntry(remote), outcome === "completed" ? "settled" : "cancelled");
 				} finally {
 					settled = true;
+					if (live.turn) live.turn.steer = undefined;
 					live.loan?.finish();
 				}
 			}
-			return {
+			const dispatch: ModelRoute = {
 				model,
 				thinkingLevel,
 				deferSteering: true,
@@ -861,6 +875,7 @@ export function registerAgent(
 					return response.stream;
 				},
 			};
+			return dispatch;
 		},
 	});
 	return () => {

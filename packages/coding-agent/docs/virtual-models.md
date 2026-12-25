@@ -179,7 +179,7 @@ Registration follows the same queuing and reload rules as `pi.registerProvider()
 
 | `reason` | Request |
 |---|---|
-| `user` | First request after a message the user wrote, including steering and follow-up messages |
+| `user` | First request after a new prompt, queued instruction or follow-up. An instruction already inserted into a running stream does not start another request. |
 | `continuation` | Any other request in the agent loop, such as after tool results or extension messages |
 | `retry` | Automatic retry after a failed request, including after compaction for a context overflow |
 | `direct` | Request made outside the agent loop, such as a compaction summary or an extension calling `ctx.modelRegistry.streamSimple()` |

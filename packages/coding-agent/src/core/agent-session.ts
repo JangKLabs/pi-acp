@@ -964,7 +964,11 @@ export class AgentSession {
 			// failure rejects, which ends the run with an error response. Only messages the user wrote
 			// start a turn; extension messages can follow them, e.g. from before_agent_start.
 			const lastResponse = context.messages.findLastIndex((message) => message.role === "assistant");
-			const userTurn = context.messages.slice(lastResponse + 1).some((message) => message.role === "user");
+			// An instruction already inserted into the stream can land between a tool
+			// call and its result. That result still continues the original request.
+			const userTurn = context.messages
+				.slice(lastResponse + 1)
+				.some((message) => message.role === "user" && !isInsertedUserInput(message));
 			const state = getVirtualModelState(this.sessionManager.getBranch(), model.provider, model.id);
 			const route = await this._modelRuntime.resolveModel(model, convertToLlm(context.messages), {
 				reason: failed ? "retry" : userTurn ? "user" : "continuation",
