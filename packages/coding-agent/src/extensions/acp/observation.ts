@@ -80,7 +80,11 @@ export class Observations {
 		if (terminal(tool.status)) tool.cancellable = false;
 		const claim = update._meta?.["roger/mcp"];
 		if (update._meta === null || claim !== undefined) tool.mcp = attribution.safeParse(claim).data;
-		const link = this.loans.get(id);
+		// A callback can precede the first report and carry only the provider's ID.
+		// Prefer the item ID, including an ambiguous link, over an alias.
+		const alias = update._meta?.providerToolCallId;
+		const key = typeof alias === "string" && !this.loans.has(id) && !this.calls.has(alias) ? alias : id;
+		const link = this.loans.get(key);
 		const m = tool.mcp;
 		tool.localCallId =
 			link &&
@@ -91,6 +95,11 @@ export class Observations {
 			m.requestId === link.requestId
 				? link.id
 				: undefined;
+		if (key !== id && link && tool.localCallId) {
+			// Move a verified loan once. Later patches can omit the alias.
+			this.loans.set(key, null);
+			this.loans.set(id, link);
+		}
 		this.calls.set(id, tool);
 		this.publish(tool, previous);
 	}

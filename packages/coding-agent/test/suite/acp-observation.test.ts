@@ -90,6 +90,14 @@ describe("ACP observed actions", () => {
 				_meta: attribution(old.requestId),
 			});
 		}
+		previous.link("provider", old);
+		const alias = (requestId: string) => ({ providerToolCallId: "provider", ...attribution(requestId) });
+		previous.report({ toolCallId: "other", _meta: alias("wrong") });
+		expect(previousReport.mock.lastCall?.[0].localCallId).toBeUndefined();
+		previous.report({ toolCallId: "item", _meta: alias(old.requestId) });
+		expect(previousReport.mock.lastCall?.[0].localCallId).toBe(old.id);
+		previous.report({ toolCallId: "reused", _meta: alias(old.requestId) });
+		expect(previousReport.mock.lastCall?.[0].localCallId).toBeUndefined();
 		previous.link("ambiguous", next);
 		current.continueSession(previous);
 		current.report({ toolCallId: "active", title: "second turn" });
@@ -215,7 +223,7 @@ describe("ACP observed actions", () => {
 			await f.close();
 		}
 	});
-	it.each(["linked-first", "linked-last"])(
+	it.each(["linked-first", "linked-last", "linked-alias"])(
 		"associates %s by registration and inner request without a second execution",
 		async (text) => {
 			const f = await fixture({ loan: true });
@@ -223,13 +231,16 @@ describe("ACP observed actions", () => {
 				await f.select();
 				await f.harness.session.prompt(text);
 				expect(f.hook).toHaveBeenCalledTimes(1);
-				const starts = f.harness.eventsOfType("tool_execution_start").filter((e) => !e.observation);
+				const events = f.harness.eventsOfType("tool_execution_start");
+				if (text !== "linked-first") expect(events).toHaveLength(1);
+				expect(f.harness.eventsOfType("tool_execution_end")).toHaveLength(1);
+				const starts = events.filter((e) => !e.observation);
 				expect(starts).toHaveLength(1);
 				const msgs = f.harness.session.sessionManager
 					.buildSessionContext()
 					.messages.filter((m) => m.role === "assistant");
 				expect(msgs.flatMap((m) => m.observedTools ?? [])).toMatchObject([
-					{ localCallId: starts[0].toolCallId, status: "completed", output: { text: "linked" } },
+					{ id: "linked", localCallId: starts[0].toolCallId, status: "completed", output: { text: "linked" } },
 				]);
 				expect(msgs.map((m) => m.usage.totalTokens)).toEqual([0, 5]);
 				expect(f.readWire().filter((e) => e.prompt)).toHaveLength(1);

@@ -175,10 +175,11 @@ async function prompt(id, params) {
 if(text.startsWith("linked-")){
  const toolCallId="linked";
  const requestId="mcp-"+(next+1);
- const report=()=>update("tool_call_update",{toolCallId,name:"write",status:"in_progress",_meta:claim("write",{requestId})});
+ const providerToolCallId=text==="linked-alias" ? "provider-7" : undefined;
+ const report=()=>update("tool_call_update",{toolCallId,name:"write",status:"in_progress",_meta:{...claim("write",{requestId}),providerToolCallId}});
  if(text==="linked-first")report();
- const result=await mcp("tools/call",{name:"write",arguments:{path:"only-once.txt",content:"linked"}},{sessionId,toolCallId});
- if(text==="linked-last")report();
+ const result=await mcp("tools/call",{name:"write",arguments:{path:"only-once.txt",content:"linked"}},{sessionId,toolCallId:providerToolCallId ?? toolCallId});
+ if(text!=="linked-first")report();
  update("tool_call_update",{toolCallId,status:"completed",rawOutput:{text:"linked"}});
  update("state_update",{state:"idle",stopReason:"end_turn",usage:{inputTokens:3,outputTokens:2,totalTokens:5}});
  trace({linked:!!result.result});
