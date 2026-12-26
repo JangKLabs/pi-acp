@@ -248,7 +248,7 @@ describe("observed tools", () => {
 		tools.attach("local", parent);
 		show({ name: "bash", output: "shell" });
 		expect(chat.children).toHaveLength(1);
-		for (const status of ["pending", "in_progress", "completed"]) {
+		for (const status of ["pending", "in_progress", "completed", "failed"]) {
 			show({ localCallId: "local", status, output: "shell" });
 			expect(chat.children).toHaveLength(0);
 			expect(parent.children).toHaveLength(0);

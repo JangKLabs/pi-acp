@@ -165,7 +165,7 @@ class ReportView {
 
 	update(tool: ObservedToolCall, live: boolean): void {
 		this.cache = undefined;
-		this.note = tool.localCallId ? label(tool.error) || "Reported tool failed" : undefined;
+		this.note = tool.localCallId ? label(tool.error) || undefined : undefined;
 		if (this.note) return;
 		const { header, body, footer } = report(tool, live);
 		this.header.setText(header);
@@ -258,7 +258,7 @@ export class ObservedTools {
 
 	show(chat: Container, tool: ObservedToolCall, live = true): void {
 		const prior = this.rows.get(tool.key);
-		if (tool.localCallId && tool.status !== "failed" && !label(tool.error)) {
+		if (tool.localCallId && !label(tool.error)) {
 			prior?.parent.removeChild(prior.view);
 			this.rows.delete(tool.key);
 			return;
