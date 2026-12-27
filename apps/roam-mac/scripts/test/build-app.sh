@@ -22,12 +22,12 @@ build() {
 	env "$@" "$scratch/repo/apps/roam-mac/scripts/build-app.sh"
 }
 
-test_the_feed_alone_fails() {
-	expect_failure "PI_ACP_FEED_URL and PI_ACP_SPARKLE_PUBLIC_KEY go together" build PI_ACP_FEED_URL="$feed" PI_ACP_SPARKLE_PUBLIC_KEY=
-}
-
-test_the_key_alone_fails() {
-	expect_failure "PI_ACP_FEED_URL and PI_ACP_SPARKLE_PUBLIC_KEY go together" build PI_ACP_FEED_URL= PI_ACP_SPARKLE_PUBLIC_KEY="$key"
+test_the_feed_or_the_key_alone_fails() {
+	local alone
+	for alone in PI_ACP_FEED_URL="$feed" PI_ACP_SPARKLE_PUBLIC_KEY="$key"; do
+		expect_failure "PI_ACP_FEED_URL and PI_ACP_SPARKLE_PUBLIC_KEY go together" \
+			build PI_ACP_FEED_URL= PI_ACP_SPARKLE_PUBLIC_KEY= "$alone"
+	done
 }
 
 test_another_variant_fails() {

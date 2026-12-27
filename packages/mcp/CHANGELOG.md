@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-25
+
+## [1.11.0] - 2026-12-21
+
 ### Added
 
 - `startMcpSignIn()` and `completeMcpSignIn()` take a `fetch` option: discovery, client registration, the code exchange and a refresh before the browser step go through it, for applications whose requests must leave from another machine
