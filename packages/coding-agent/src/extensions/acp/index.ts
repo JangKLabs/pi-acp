@@ -791,7 +791,7 @@ export function registerAgent(
 						response,
 						() => {
 							const target = launchFor(ctx);
-							if (reason === "user") steer = live.connection.steering;
+							steer = live.connection.steering;
 							const route = routeKey(family, id, target);
 							live.turn = {
 								steer: steer && dispatch.steer,

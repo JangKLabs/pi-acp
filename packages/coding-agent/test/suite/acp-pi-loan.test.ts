@@ -102,6 +102,37 @@ describe.skipIf(process.platform === "win32")("local Roger ACP2 Pi tool lending"
 		},
 	);
 
+	it("steers a turn started by a visible custom message such as a background job result", async () => {
+		vi.stubEnv("PI_ACP_LOAN_STEERING", "first");
+		const f = await fixture({ loan: true });
+		const { session } = f.harness;
+		let pending: Promise<void> | undefined;
+		try {
+			await f.select();
+			pending = session.sendCustomMessage(
+				{
+					customType: "bash.background-result",
+					content: "thinking",
+					display: true,
+				},
+				{ triggerTurn: true },
+			);
+			await f.entered;
+			expect(await session.steer("steer-custom-turn")).toBe("handled");
+			expect(f.readWire()).toContainEqual({ steer: "steer-custom-turn", target: "input-1" });
+			f.releasePolicy();
+			await pending;
+			expect(session.messages.filter(isInsertedUserInput)).toHaveLength(1);
+		} finally {
+			f.releasePolicy();
+			try {
+				await pending;
+			} finally {
+				await f.close();
+			}
+		}
+	});
+
 	it("marks a real background bash handoff without mistaking the same plaintext for a handoff", async () => {
 		const f = await fixture({ loan: true, backgroundBash: true, piTools: ["bash"], active: ["bash"] });
 		try {
